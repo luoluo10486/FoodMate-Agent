@@ -87,7 +87,36 @@ public interface RuntimeRecoveryRepository {
             String digest,
             int budgetRevision,
             String currentNode,
-            String completedInvocationIdsJson) {}
+            String completedInvocationIdsJson,
+            String taskPlanJson,
+            String currentTaskId,
+            String completedTaskIdsJson,
+            String failedTaskIdsJson,
+            String skippedTaskIdsJson,
+            String pendingTaskIdsJson,
+            String taskResultsDigest) {
+        /** 兼容没有多任务摘要的旧 checkpoint。 */
+        public CheckpointFact(
+                int version,
+                String digest,
+                int budgetRevision,
+                String currentNode,
+                String completedInvocationIdsJson) {
+            this(
+                    version,
+                    digest,
+                    budgetRevision,
+                    currentNode,
+                    completedInvocationIdsJson,
+                    null,
+                    null,
+                    "[]",
+                    "[]",
+                    "[]",
+                    "[]",
+                    null);
+        }
+    }
 
     record RecoveryRequest(
             long userId,

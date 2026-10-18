@@ -1,6 +1,7 @@
 package com.foodmate.application.runtime.service.impl;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -16,6 +17,7 @@ import com.foodmate.application.runtime.service.V1RuntimeEventService;
 import com.foodmate.shared.id.IdGenerator;
 import com.foodmate.shared.runtime.V1IntentTask;
 import com.foodmate.shared.runtime.V1RunEvent;
+import com.foodmate.shared.runtime.V1TaskEvent;
 import com.foodmate.shared.runtime.enums.DispatchState;
 import com.foodmate.shared.runtime.enums.RunStatus;
 import com.foodmate.shared.trace.TraceContext;
@@ -26,8 +28,10 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringJoiner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,6 +50,8 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final Map<String, List<V1RunEvent>> memoryEvents = new HashMap<>();
     private final Map<String, Long> memorySequence = new HashMap<>();
+    private final Map<String, Set<String>> memoryTaskPlans = new HashMap<>();
+    private final Map<String, Map<String, V1TaskEvent.State>> memoryTaskStates = new HashMap<>();
 
     public V1RuntimeEventServiceImpl(
             ObjectProvider<RuntimeEventRepository> storeProvider, IdGenerator ids) {
@@ -137,6 +143,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
             throw new com.foodmate.shared.runtime.RuntimeException(
                     code, "event sequence is not contiguous");
         }
+        validateTaskFacts(event, runId);
         String status = statusFor(event);
         boolean changesRunStatus = !"unchanged".equals(status);
         JsonNode projectedPayload = visibleCitations(event.payload());
@@ -444,6 +451,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
                             ? "RUNTIME_EVENT_OUT_OF_ORDER"
                             : "RUNTIME_EVENT_GAP",
                     "event sequence is not contiguous");
+        validateMemoryTaskFacts(event);
         current.add(event);
         memorySequence.put(event.runId(), event.eventSeq());
         return new EventResult(event.runId(), event.eventId(), false, statusFor(event));
@@ -500,6 +508,10 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
             case "run.planned" -> RunStatus.PLANNING.code();
             case "run.retrieval_started", "run.retrieval_finished" -> RunStatus.RETRIEVING.code();
             case "run.tool_started", "run.tool_finished" -> RunStatus.EXECUTING.code();
+            case "run.task_started", "run.task_waiting_result" -> RunStatus.EXECUTING.code();
+            case "run.task_waiting_confirmation" -> RunStatus.WAITING_USER.code();
+            case "run.task_completed", "run.task_failed", "run.task_skipped", "run.tasks_planned" ->
+                    "unchanged";
             case "run.answer_stream" -> RunStatus.VALIDATING.code();
             case "run.completed" -> RunStatus.COMPLETED.code();
             case "run.failed" -> RunStatus.FAILED.code();
@@ -507,7 +519,6 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
             case "run.cancel_acknowledged",
                     "run.model_usage",
                     "run.checkpoint_saved",
-                    "run.tasks_planned",
                     "run.eval_decided",
                     "run.context_assembled" ->
                     "unchanged";
@@ -572,23 +583,215 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
 
     /** Java 重新校验 Python 的任务图；分类结果只能选择流程，不能直接获得执行权限。 */
     private void validateRoutedTasks(V1RunEvent event) {
-        if (!"run.routed".equals(event.eventType())
+        if (!("run.routed".equals(event.eventType())
+                        || "run.tasks_planned".equals(event.eventType()))
                 || event.payload() == null
-                || !event.payload().has("intent_tasks")) return;
-        JsonNode rawTasks = event.payload().path("intent_tasks");
+                || (!event.payload().has("intent_tasks") && !event.payload().has("tasks"))) return;
+        JsonNode rawTasks =
+                event.payload().has("tasks")
+                        ? event.payload().path("tasks")
+                        : event.payload().path("intent_tasks");
         if (!rawTasks.isArray())
             throw new com.foodmate.shared.runtime.RuntimeException(
                     "RUNTIME_CONTRACT_INVALID", "intent_tasks must be an array");
         List<V1IntentTask> tasks = new ArrayList<>();
         try {
-            for (JsonNode rawTask : rawTasks) {
-                tasks.add(mapper.treeToValue(rawTask, V1IntentTask.class));
-            }
+            tasks.addAll(parseTasks(rawTasks));
             V1IntentTask.validatePlan(tasks);
+        } catch (IllegalArgumentException exception) {
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "intent task plan is invalid");
+        }
+    }
+
+    /** 在同一事务内对任务 ID、状态迁移和 checkpoint 摘要做二次校验。 */
+    private void validateTaskFacts(V1RunEvent event, long runId) {
+        if (V1TaskEvent.isTaskEvent(event.eventType())) {
+            String taskId;
+            try {
+                taskId = V1TaskEvent.requireTaskId(event.payload());
+            } catch (IllegalArgumentException exception) {
+                reject(event, runId, "task_contract", "RUNTIME_CONTRACT_INVALID");
+                throw new com.foodmate.shared.runtime.RuntimeException(
+                        "RUNTIME_CONTRACT_INVALID", "task event payload is invalid");
+            }
+            String planJson = store.taskPlanJson(runId, event.dispatchId());
+            List<V1IntentTask> plan = parsePlanJson(planJson);
+            if (plan.stream().noneMatch(item -> item.taskId().equals(taskId))) {
+                reject(event, runId, "unknown_task", "RUNTIME_STATE_CONFLICT");
+                throw new com.foodmate.shared.runtime.RuntimeException(
+                        "RUNTIME_STATE_CONFLICT", "task is not in the active plan");
+            }
+            validateTaskMetadata(event, taskId, plan);
+            String previous = store.latestTaskEventType(runId, event.dispatchId(), taskId);
+            V1TaskEvent.State previousState = V1TaskEvent.stateOf(previous);
+            if (!V1TaskEvent.canTransition(previousState, event.eventType())) {
+                reject(event, runId, "task_state", "RUNTIME_STATE_CONFLICT");
+                throw new com.foodmate.shared.runtime.RuntimeException(
+                        "RUNTIME_STATE_CONFLICT", "task state transition is invalid");
+            }
+            validateTaskPayload(event, runId);
+        }
+        if ("run.checkpoint_saved".equals(event.eventType()))
+            validateCheckpointTaskSummary(event, runId);
+    }
+
+    /** 内存 Runtime 也执行任务事件的状态约束，避免测试路径与持久化路径语义分叉。 */
+    private void validateMemoryTaskFacts(V1RunEvent event) {
+        if ("run.routed".equals(event.eventType())
+                || "run.tasks_planned".equals(event.eventType())) {
+            JsonNode raw =
+                    event.payload().has("tasks")
+                            ? event.payload().path("tasks")
+                            : event.payload().path("intent_tasks");
+            if (raw.isArray())
+                memoryTaskPlans.put(
+                        event.runId(),
+                        parseTasks(raw).stream()
+                                .map(V1IntentTask::taskId)
+                                .collect(java.util.stream.Collectors.toSet()));
+        }
+        if (!V1TaskEvent.isTaskEvent(event.eventType())) return;
+        String taskId = V1TaskEvent.requireTaskId(event.payload());
+        Set<String> plan = memoryTaskPlans.get(event.runId());
+        if (plan != null && !plan.contains(taskId))
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_STATE_CONFLICT", "task is not in the active plan");
+        Map<String, V1TaskEvent.State> states =
+                memoryTaskStates.computeIfAbsent(event.runId(), ignored -> new HashMap<>());
+        V1TaskEvent.State previous = states.get(taskId);
+        if (!V1TaskEvent.canTransition(previous, event.eventType()))
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_STATE_CONFLICT", "task state transition is invalid");
+        states.put(taskId, V1TaskEvent.stateOf(event.eventType()));
+        validateTaskPayload(event, null);
+    }
+
+    private void validateTaskMetadata(V1RunEvent event, String taskId, List<V1IntentTask> plan) {
+        V1IntentTask expected =
+                plan.stream()
+                        .filter(item -> item.taskId().equals(taskId))
+                        .findFirst()
+                        .orElseThrow();
+        JsonNode payload = event.payload();
+        if (payload.has("source_order")
+                && payload.path("source_order").asInt() != expected.sourceOrder())
+            throw taskConflict(event, "task source order does not match plan");
+        if (payload.has("intent") && !payload.path("intent").asText().equals(expected.intent()))
+            throw taskConflict(event, "task intent does not match plan");
+    }
+
+    private void validateTaskPayload(V1RunEvent event, Long runId) {
+        JsonNode payload = event.payload();
+        switch (event.eventType()) {
+            case "run.task_waiting_result" -> {
+                requirePayloadText(payload, "proposal_id");
+                requirePayloadText(payload, "invocation_id");
+            }
+            case "run.task_waiting_confirmation" -> requirePayloadText(payload, "confirmation_ref");
+            case "run.task_failed", "run.task_skipped" -> requirePayloadText(payload, "error_code");
+            default -> {
+                // task_started/completed 只需 task_id；其它字段由计划和 Proposal/Result 契约校验。
+            }
+        }
+    }
+
+    private void validateCheckpointTaskSummary(V1RunEvent event, long runId) {
+        JsonNode payload = event.payload();
+        if (!payload.has("task_plan_version")
+                && !payload.has("current_task_id")
+                && !payload.has("completed_task_ids")) return;
+        String version = payload.path("task_plan_version").asText("");
+        if (!"task-plan-v1".equals(version))
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "checkpoint task plan version is invalid");
+        List<V1IntentTask> plan = parsePlanJson(store.taskPlanJson(runId, event.dispatchId()));
+        if (plan.isEmpty())
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_STATE_CONFLICT", "checkpoint task plan is not acknowledged");
+        Set<String> all =
+                plan.stream()
+                        .map(V1IntentTask::taskId)
+                        .collect(java.util.stream.Collectors.toSet());
+        Set<String> completed = taskIds(payload.path("completed_task_ids"), all);
+        Set<String> failed = taskIds(payload.path("failed_task_ids"), all);
+        Set<String> skipped = taskIds(payload.path("skipped_task_ids"), all);
+        Set<String> pending = taskIds(payload.path("pending_task_ids"), all);
+        Set<String> terminal = new HashSet<>(completed);
+        terminal.addAll(failed);
+        terminal.addAll(skipped);
+        if (terminal.size() != completed.size() + failed.size() + skipped.size())
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "checkpoint task summary overlaps");
+        Set<String> expectedPending = new HashSet<>(all);
+        expectedPending.removeAll(terminal);
+        if (!pending.equals(expectedPending))
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "checkpoint task summary is inconsistent");
+        String current = payload.path("current_task_id").asText("");
+        if (!current.isBlank() && !pending.contains(current))
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_STATE_CONFLICT", "checkpoint current task is not pending");
+        String digest = payload.path("task_results_digest").asText("");
+        if (!digest.isBlank() && !digest.matches("^sha256:[0-9a-f]{64}$"))
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "checkpoint task result digest is invalid");
+    }
+
+    private Set<String> taskIds(JsonNode values, Set<String> known) {
+        if (!values.isArray())
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "checkpoint task ids must be arrays");
+        Set<String> result = new HashSet<>();
+        for (JsonNode value : values) {
+            String id = value.asText("");
+            if (!known.contains(id) || !result.add(id))
+                throw new com.foodmate.shared.runtime.RuntimeException(
+                        "RUNTIME_CONTRACT_INVALID", "checkpoint task id is invalid");
+        }
+        return result;
+    }
+
+    private List<V1IntentTask> parsePlanJson(String json) {
+        if (json == null || json.isBlank() || "null".equals(json)) return List.of();
+        try {
+            JsonNode raw = mapper.readTree(json);
+            if (!raw.isArray()) throw new IllegalArgumentException("task plan must be an array");
+            List<V1IntentTask> tasks = parseTasks(raw);
+            V1IntentTask.validatePlan(tasks);
+            return tasks;
+        } catch (JsonProcessingException | IllegalArgumentException exception) {
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "task plan is invalid");
+        }
+    }
+
+    private List<V1IntentTask> parseTasks(JsonNode rawTasks) {
+        try {
+            ObjectMapper reader =
+                    mapper.copy()
+                            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+            List<V1IntentTask> tasks = new ArrayList<>();
+            for (JsonNode rawTask : rawTasks)
+                tasks.add(reader.treeToValue(rawTask, V1IntentTask.class));
+            return tasks;
         } catch (JsonProcessingException | IllegalArgumentException exception) {
             throw new com.foodmate.shared.runtime.RuntimeException(
                     "RUNTIME_CONTRACT_INVALID", "intent task plan is invalid");
         }
+    }
+
+    private void requirePayloadText(JsonNode payload, String field) {
+        if (payload.path(field).asText("").isBlank())
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "task event field is missing: " + field);
+    }
+
+    private com.foodmate.shared.runtime.RuntimeException taskConflict(
+            V1RunEvent event, String message) {
+        if (store != null)
+            reject(event, parseRunId(event.runId()), "task_contract", "RUNTIME_STATE_CONFLICT");
+        return new com.foodmate.shared.runtime.RuntimeException("RUNTIME_STATE_CONFLICT", message);
     }
 
     private void persistModelUsage(long runId, V1RunEvent event) {

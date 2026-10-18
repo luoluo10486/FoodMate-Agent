@@ -48,7 +48,33 @@ public interface RuntimeRecoveryMapper {
                    payload_json->>'checkpoint_digest' AS digest,
                    (payload_json->>'budget_revision')::int AS budgetRevision,
                    payload_json->>'current_node' AS currentNode,
-                   COALESCE(payload_json->'completed_invocation_ids','[]'::jsonb)::text AS completedInvocationIdsJson
+                   COALESCE(payload_json->'completed_invocation_ids','[]'::jsonb)::text AS completedInvocationIdsJson,
+                   COALESCE(
+                       (
+                           SELECT planned.payload_json
+                           FROM runtime_event_inbox_v2 planned
+                           WHERE planned.agent_run_id=#{runId}
+                             AND planned.dispatch_id=#{dispatchId}
+                             AND planned.event_type='run.tasks_planned'
+                           ORDER BY planned.event_seq DESC
+                           LIMIT 1
+                       ),
+                       (
+                           SELECT routed.payload_json->'task_plan'
+                           FROM runtime_event_inbox_v2 routed
+                           WHERE routed.agent_run_id=#{runId}
+                             AND routed.dispatch_id=#{dispatchId}
+                             AND routed.event_type='run.routed'
+                           ORDER BY routed.event_seq DESC
+                           LIMIT 1
+                       )
+                   )::text AS taskPlanJson,
+                   payload_json->>'current_task_id' AS currentTaskId,
+                   COALESCE(payload_json->'completed_task_ids','[]'::jsonb)::text AS completedTaskIdsJson,
+                   COALESCE(payload_json->'failed_task_ids','[]'::jsonb)::text AS failedTaskIdsJson,
+                   COALESCE(payload_json->'skipped_task_ids','[]'::jsonb)::text AS skippedTaskIdsJson,
+                   COALESCE(payload_json->'pending_task_ids','[]'::jsonb)::text AS pendingTaskIdsJson,
+                   payload_json->>'task_results_digest' AS taskResultsDigest
             FROM runtime_event_inbox_v2
             WHERE agent_run_id=#{runId}
               AND dispatch_id=#{dispatchId}
@@ -67,6 +93,7 @@ public interface RuntimeRecoveryMapper {
             SELECT jsonb_build_object(
                        'proposal_id', p.proposal_id,
                        'invocation_id', p.payload_json #>> '{payload,invocation_id}',
+                       'task_id', p.payload_json->>'task_id',
                        'request_hash', p.request_hash,
                        'status', COALESCE(p.result_json->>'status', 'failed'),
                        'error_code', COALESCE(p.result_json->>'errorCode', ''),

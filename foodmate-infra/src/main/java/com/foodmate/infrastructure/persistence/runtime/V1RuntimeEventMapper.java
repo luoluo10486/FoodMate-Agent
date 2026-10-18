@@ -28,6 +28,38 @@ public interface V1RuntimeEventMapper {
     DispatchRow dispatch(long runId, String dispatchId);
 
     @Select(
+            """
+            SELECT COALESCE(
+                (SELECT payload_json->'tasks'
+                 FROM runtime_event_inbox_v2
+                 WHERE agent_run_id=#{runId} AND dispatch_id=#{dispatchId}
+                   AND event_type='run.tasks_planned'
+                 ORDER BY event_seq DESC LIMIT 1),
+                (SELECT payload_json->'intent_tasks'
+                 FROM runtime_event_inbox_v2
+                 WHERE agent_run_id=#{runId} AND dispatch_id=#{dispatchId}
+                   AND event_type='run.routed'
+                 ORDER BY event_seq DESC LIMIT 1)
+            )::text
+            """)
+    String taskPlanJson(long runId, String dispatchId);
+
+    @Select(
+            """
+            SELECT event_type
+            FROM runtime_event_inbox_v2
+            WHERE agent_run_id=#{runId} AND dispatch_id=#{dispatchId}
+              AND event_type IN (
+                  'run.task_started', 'run.task_waiting_result',
+                  'run.task_waiting_confirmation', 'run.task_completed',
+                  'run.task_failed', 'run.task_skipped')
+              AND payload_json->>'task_id'=#{taskId}
+            ORDER BY event_seq DESC
+            LIMIT 1
+            """)
+    String latestTaskEventType(long runId, String dispatchId, String taskId);
+
+    @Select(
             "SELECT d.dispatch_id AS dispatchId,d.attempt,d.last_event_seq AS lastEventSeq FROM agent_runs r JOIN agent_run_dispatches d ON d.agent_run_dispatch_id=r.active_dispatch_id WHERE r.agent_run_id=#{runId} AND d.dispatch_arbitration_state='active'")
     ActiveDispatch activeDispatch(long runId);
 

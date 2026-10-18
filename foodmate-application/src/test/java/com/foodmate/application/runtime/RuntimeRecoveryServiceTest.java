@@ -60,11 +60,32 @@ class RuntimeRecoveryServiceTest {
                 .thenReturn(
                         List.of(
                                 "{\"proposal_id\":\"p1\",\"invocation_id\":\"inv-1\","
+                                        + "\"task_id\":\"task-1\","
                                         + "\"request_hash\":\"sha256:p1\",\"status\":\"succeeded\","
                                         + "\"error_code\":\"\",\"rows\":[]}"));
         when(store.latestCheckpoint(1L, "d1"))
                 .thenReturn(
-                        new CheckpointFact(4, "sha256:checkpoint", 2, "tool_wait", "[\"inv-1\"]"));
+                        new CheckpointFact(
+                                4,
+                                "sha256:checkpoint",
+                                2,
+                                "tool_wait",
+                                "[\"inv-1\"]",
+                                "{\"task_plan_version\":\"task-plan-v1\",\"tasks\":["
+                                        + "{\"task_id\":\"task-1\",\"source_order\":1,"
+                                        + "\"task_text\":\"query diet\",\"intent\":\"analysis\","
+                                        + "\"confidence\":0.9,\"entities\":{},\"missing_slots\":[],"
+                                        + "\"risk_level\":\"low\",\"depends_on\":[]},"
+                                        + "{\"task_id\":\"task-2\",\"source_order\":2,"
+                                        + "\"task_text\":\"make plan\",\"intent\":\"planning\","
+                                        + "\"confidence\":0.9,\"entities\":{},\"missing_slots\":[],"
+                                        + "\"risk_level\":\"low\",\"depends_on\":[\"task-1\"]}]}",
+                                "task-2",
+                                "[\"task-1\"]",
+                                "[]",
+                                "[]",
+                                "[\"task-2\"]",
+                                "sha256:results"));
 
         RuntimeRecoveryService service =
                 new RuntimeRecoveryServiceImpl(provider, ids, admission, 10);
@@ -111,6 +132,9 @@ class RuntimeRecoveryServiceTest {
                         .get(0)
                         .path("invocation_id")
                         .asText());
+        var taskPlan = new ObjectMapper().readTree(body).path("recovery_context").path("task_plan");
+        assertEquals("completed", taskPlan.path("tasks").get(0).path("status").asText());
+        assertEquals("waiting_result", taskPlan.path("tasks").get(1).path("status").asText());
         verify(store).expireDispatch(12L);
         verify(store).expireOutbox(12L);
     }

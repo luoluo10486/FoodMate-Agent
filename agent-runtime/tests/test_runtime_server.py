@@ -17,6 +17,7 @@ from nutrition_catalog_rag import NutritionMatch
 from proposal_protocol import Proposal, bind_dispatch, validate_proposal
 from recovery_protocol import checkpoint_digest, validate_recovery_command
 from langgraph_adapter import build_graph
+from task_orchestration import TaskPlan
 
 
 class RuntimeContractTests(unittest.TestCase):
@@ -1237,6 +1238,49 @@ class RuntimeContractTests(unittest.TestCase):
             runtime_server.execute(command)
         self.assertEqual([], execution.proposals)
         self.assertEqual("inv-1", captured[0]["authorized_context"]["tool_results"][0]["invocation_id"])
+
+    def test_recovery_task_plan_skips_completed_task_and_releases_result_wait(self):
+        task_plan = {
+            "task_plan_version": "task-plan-v1",
+            "current_task_id": "task-2",
+            "tasks": [
+                {
+                    "task_id": "task-1",
+                    "source_order": 1,
+                    "task_text": "查询饮食",
+                    "intent": "analysis",
+                    "confidence": 0.9,
+                    "entities": {},
+                    "missing_slots": [],
+                    "risk_level": "low",
+                    "depends_on": [],
+                    "status": "completed",
+                    "result": {"status": "succeeded"},
+                },
+                {
+                    "task_id": "task-2",
+                    "source_order": 2,
+                    "task_text": "制定计划",
+                    "intent": "planning",
+                    "confidence": 0.9,
+                    "entities": {},
+                    "missing_slots": [],
+                    "risk_level": "low",
+                    "depends_on": ["task-1"],
+                    "status": "waiting_result",
+                },
+            ],
+        }
+        restored = runtime_server._restore_task_plan(
+            TaskPlan.from_dict(task_plan),
+            {
+                "_recovery_task_plan": task_plan,
+                "_recovered_tool_results": [{"task_id": "task-2", "invocation_id": "inv-2"}],
+            },
+        )
+
+        self.assertEqual("completed", restored.task("task-1")["status"])
+        self.assertEqual("ready", restored.task("task-2")["status"])
 
     def test_high_risk_request_is_safely_degraded(self):
         execution = run_deterministic({"run_id": "r1", "dispatch_id": "d1", "message": {"content": "我有疾病，怎么诊断"}})

@@ -142,7 +142,8 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
                         attempt,
                         run.deadline(),
                         run.budgetRevision(),
-                        completedToolResults);
+                        completedToolResults,
+                        checkpoint);
         return enqueueAttempt(
                 run,
                 request.userId(),
@@ -341,7 +342,8 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
                             run.previousAttempt() + 1,
                             run.deadline(),
                             run.budgetRevision(),
-                            completedToolResults);
+                            completedToolResults,
+                            checkpoint);
             auditDetails.put("checkpoint_reused", true);
             auditDetails.put("checkpoint_version", checkpoint.version());
             auditDetails.put("completed_invocation_count", effectiveInvocationIds.size());
@@ -408,7 +410,8 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
             int attempt,
             Instant deadline,
             int budgetRevision,
-            List<String> completedToolResults) {
+            List<String> completedToolResults,
+            CheckpointFact checkpoint) {
         try {
             ObjectNode root = (ObjectNode) mapper.readTree(payload);
             root.put("dispatch_id", dispatchId);
@@ -432,9 +435,74 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
                     throw error("RECOVERY_CONTEXT_INVALID", "completed Tool Result is invalid");
                 }
             }
+            ObjectNode taskPlan = recoveredTaskPlan(checkpoint, completedToolResults);
+            if (taskPlan != null) recovery.set("task_plan", taskPlan);
             return mapper.writeValueAsString(root);
         } catch (JsonProcessingException | ClassCastException exception) {
             throw error("RUNTIME_CONTRACT_INVALID", "stored dispatch payload is invalid");
+        }
+    }
+
+    /** 根据 Java 已确认的 checkpoint 摘要重建任务状态；不能把旧 dispatch 的完整 checkpoint 原文当作业务真值。 */
+    private ObjectNode recoveredTaskPlan(
+            CheckpointFact checkpoint, List<String> completedToolResults) {
+        if (checkpoint == null || blank(checkpoint.taskPlanJson())) return null;
+        try {
+            JsonNode raw = mapper.readTree(checkpoint.taskPlanJson());
+            if (!raw.isObject() || !raw.path("tasks").isArray())
+                throw new IllegalArgumentException("task plan is invalid");
+            ObjectNode plan = (ObjectNode) raw.deepCopy();
+            Set<String> completed =
+                    new LinkedHashSet<>(readInvocationIds(checkpoint.completedTaskIdsJson()));
+            Set<String> failed =
+                    new LinkedHashSet<>(readInvocationIds(checkpoint.failedTaskIdsJson()));
+            Set<String> skipped =
+                    new LinkedHashSet<>(readInvocationIds(checkpoint.skippedTaskIdsJson()));
+            String currentTaskId = checkpoint.currentTaskId();
+            for (JsonNode rawTask : plan.path("tasks")) {
+                if (!rawTask.isObject()) throw new IllegalArgumentException("task is invalid");
+                ObjectNode task = (ObjectNode) rawTask;
+                String taskId = task.path("task_id").asText("");
+                if (taskId.isBlank()) throw new IllegalArgumentException("task id is missing");
+                if (completed.contains(taskId)) task.put("status", "completed");
+                else if (failed.contains(taskId)) {
+                    task.put("status", "failed");
+                    task.put("error_code", "RECOVERED_TASK_FAILED");
+                } else if (skipped.contains(taskId)) {
+                    task.put("status", "skipped");
+                    task.put("error_code", "RECOVERED_TASK_SKIPPED");
+                } else if (taskId.equals(currentTaskId)
+                        && "tool_wait".equals(checkpoint.currentNode())) {
+                    task.put("status", "waiting_result");
+                } else {
+                    task.put("status", "pending");
+                }
+            }
+            if (currentTaskId == null || currentTaskId.isBlank()) plan.putNull("current_task_id");
+            else plan.put("current_task_id", currentTaskId);
+            attachRecoveredResults(plan, completedToolResults);
+            return plan;
+        } catch (JsonProcessingException
+                | ClassCastException
+                | IllegalArgumentException exception) {
+            throw error("RECOVERY_TASK_PLAN_INVALID", "checkpoint task plan is invalid");
+        }
+    }
+
+    /** 将已完成的 Java Result 绑定回任务，供 Python 汇总时保留任务归属。 */
+    private void attachRecoveredResults(ObjectNode plan, List<String> completedToolResults)
+            throws JsonProcessingException {
+        if (completedToolResults == null) return;
+        for (String rawResult : completedToolResults) {
+            JsonNode result = mapper.readTree(rawResult);
+            String taskId = result.path("task_id").asText("");
+            if (taskId.isBlank()) continue;
+            for (JsonNode rawTask : plan.path("tasks")) {
+                if (rawTask.isObject() && taskId.equals(rawTask.path("task_id").asText(""))) {
+                    ((ObjectNode) rawTask).set("result", result.deepCopy());
+                    break;
+                }
+            }
         }
     }
 

@@ -35,7 +35,7 @@ from recovery_protocol import checkpoint_digest, validate_recovery_command
 from knowledge_rag import MilvusIndex, PUBLIC_SCOPE, RagError, RagSettings, RedisStubIndex, build_local_embedder
 from nutrition_catalog_rag import search_nutrition_catalog
 from proposal_protocol import bind_dispatch
-from task_orchestration import TaskPlan
+from task_orchestration import TaskPlan, TaskPlanError
 
 JAVA_CALLBACK_URL = os.getenv("JAVA_CALLBACK_URL", "http://localhost:8080")
 CONTRACT_VERSION = os.getenv("FOODMATE_CONTRACT_VERSION", "v1")
@@ -694,6 +694,38 @@ def _checkpoint_event_payload(
     }
 
 
+def _restore_task_plan(task_plan: TaskPlan, command: dict) -> TaskPlan:
+    """从 Java 固化的 checkpoint 恢复任务状态，避免新 dispatch 重放已完成任务。"""
+    raw = command.get("_recovery_task_plan")
+    if not isinstance(raw, dict):
+        return task_plan
+    try:
+        restored = TaskPlan.from_dict(raw)
+    except TaskPlanError as error:
+        raise RuntimeError("RECOVERY_TASK_PLAN_INVALID") from error
+    expected_ids = tuple(task["task_id"] for task in task_plan.tasks)
+    restored_ids = tuple(task["task_id"] for task in restored.tasks)
+    if expected_ids != restored_ids:
+        raise RuntimeError("RECOVERY_TASK_PLAN_CONFLICT")
+    recovered_results = [
+        item
+        for item in (command.get("_recovered_tool_results") or [])
+        if isinstance(item, dict)
+    ]
+    result_task_ids = {str(item.get("task_id")) for item in recovered_results if item.get("task_id")}
+    for task in restored.tasks:
+        task_id = str(task["task_id"])
+        if task.get("status") == "waiting_result" and task_id in result_task_ids:
+            restored = restored.mark_ready(task_id)
+        elif task.get("status") == "waiting_confirmation":
+            confirmed = command.get("_confirmed_approval_request_ids") or set()
+            preview = task.get("preview") or {}
+            confirmation_ref = str(preview.get("confirmation_ref") or "")
+            if confirmation_ref and confirmation_ref in confirmed:
+                restored = restored.mark_ready(task_id)
+    return restored
+
+
 def _execute_multi_task(
     command: dict,
     route: RouteDecision,
@@ -705,9 +737,18 @@ def _execute_multi_task(
     started = time.monotonic()
     command = dict(command)
     command["_multi_task"] = True
+    task_plan = _restore_task_plan(task_plan, command)
     task_plan = task_plan.prepare_next()
-    all_results: list[dict] = []
-    task_answers: dict[str, str] = {}
+    all_results: list[dict] = [
+        dict(item)
+        for item in (command.get("_recovered_tool_results") or [])
+        if isinstance(item, dict)
+    ]
+    task_answers: dict[str, str] = {
+        str(task["task_id"]): str((task.get("result") or {}).get("answer") or "")
+        for task in task_plan.tasks
+        if isinstance(task.get("result"), dict) and task.get("result", {}).get("answer")
+    }
     task_attempts = list(command.get("_intent_attempts") or [])
     approvals: list[dict] = []
 
@@ -715,6 +756,23 @@ def _execute_multi_task(
         nonlocal next_sequence
         emit(command, f"{prefix}-{suffix}-{next_sequence}", next_sequence, event_type, payload)
         next_sequence += 1
+
+    def emit_new_skips(before: TaskPlan, after: TaskPlan) -> None:
+        """把依赖失败自动标记的任务也写成事件，Java 才能重建完整任务轨迹。"""
+        for task in after.tasks:
+            if task.get("status") != "skipped":
+                continue
+            previous = before.task(task["task_id"]) if task["task_id"] in before.ids else None
+            if previous is not None and previous.get("status") == "skipped":
+                continue
+            emit_task(
+                "run.task_skipped",
+                {
+                    "task_id": task["task_id"],
+                    "error_code": task.get("error_code") or "DEPENDENCY_FAILED",
+                },
+                "task-skipped",
+            )
 
     def observe_context(context) -> None:
         emit_task("run.context_assembled", _context_source_payload(context), "context")
@@ -838,7 +896,9 @@ def _execute_multi_task(
         return plan, results, approval_result
 
     while not task_plan.all_terminal():
+        previous_plan = task_plan
         task_plan = task_plan.prepare_next()
+        emit_new_skips(previous_plan, task_plan)
         current_task_id = task_plan.current_task_id
         if current_task_id is None:
             break
@@ -938,6 +998,7 @@ def _execute_multi_task(
                 None,
             )
             if failed_result is not None:
+                previous_plan = task_plan
                 task_plan = task_plan.mark_failed(
                     current_task_id,
                     str(failed_result.get("error_code") or "TOOL_EXECUTION_FAILED"),
@@ -950,6 +1011,7 @@ def _execute_multi_task(
                     },
                     "task-failed",
                 )
+                emit_new_skips(previous_plan, task_plan)
                 save_task_checkpoint(task_plan)
                 break
             task_plan = task_plan.mark_ready(current_task_id)
@@ -1043,11 +1105,18 @@ def execute(command):
         recovered = validate_recovery_command(command, _checkpoint)
         if recovered is not None:
             authorized = dict(command.get("authorized_context") or {})
-            completed_results = (command.get("recovery_context") or {}).get("completed_tool_results") or []
+            recovery_context = command.get("recovery_context") or {}
+            completed_results = recovery_context.get("completed_tool_results") or []
             if completed_results:
                 authorized["tool_results"] = completed_results
             command = dict(command)
             command["authorized_context"] = authorized
+            command["_recovered_tool_results"] = [
+                dict(item) for item in completed_results if isinstance(item, dict)
+            ]
+            raw_task_plan = recovery_context.get("task_plan")
+            if isinstance(raw_task_plan, dict):
+                command["_recovery_task_plan"] = raw_task_plan
         # Classification is the first model call. Emit its route fact before
         # context assembly and any tool proposal; failures still use contiguous event ids.
         emit(command, prefix + "-routed", 2, "run.routed", _route_payload(command))

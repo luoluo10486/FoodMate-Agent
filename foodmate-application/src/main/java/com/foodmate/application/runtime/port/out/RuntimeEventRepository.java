@@ -12,6 +12,12 @@ public interface RuntimeEventRepository {
 
     DispatchRow dispatch(long runId, String dispatchId);
 
+    /** 返回当前 dispatch 已确认的任务计划摘要；没有多任务计划时返回 {@code null}。 */
+    String taskPlanJson(long runId, String dispatchId);
+
+    /** 返回当前 dispatch 中某任务最近一次已接受的任务状态事件类型。 */
+    String latestTaskEventType(long runId, String dispatchId, String taskId);
+
     ActiveDispatch activeDispatch(long runId);
 
     void insertEvent(long id, long runId, V1RunEvent event, String payload);

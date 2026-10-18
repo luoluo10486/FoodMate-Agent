@@ -239,7 +239,8 @@ public record V1RunCommand(
             @JsonProperty("checkpoint_digest") String checkpointDigest,
             @JsonProperty("budget_revision") int budgetRevision,
             @JsonProperty("completed_invocation_ids") List<String> completedInvocationIds,
-            @JsonProperty("completed_tool_results") List<V1ToolResult> completedToolResults) {
+            @JsonProperty("completed_tool_results") List<V1ToolResult> completedToolResults,
+            @JsonProperty("task_plan") JsonNode taskPlan) {
         public RecoveryContext {
             completedInvocationIds =
                     completedInvocationIds == null
@@ -247,6 +248,26 @@ public record V1RunCommand(
                             : List.copyOf(completedInvocationIds);
             completedToolResults =
                     completedToolResults == null ? List.of() : List.copyOf(completedToolResults);
+        }
+
+        /** 兼容没有多任务恢复计划的旧命令。 */
+        public RecoveryContext(
+                String previousDispatchId,
+                int previousAttempt,
+                int checkpointVersion,
+                String checkpointDigest,
+                int budgetRevision,
+                List<String> completedInvocationIds,
+                List<V1ToolResult> completedToolResults) {
+            this(
+                    previousDispatchId,
+                    previousAttempt,
+                    checkpointVersion,
+                    checkpointDigest,
+                    budgetRevision,
+                    completedInvocationIds,
+                    completedToolResults,
+                    null);
         }
     }
 }
