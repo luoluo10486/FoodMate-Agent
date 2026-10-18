@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.List;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
@@ -106,6 +107,33 @@ public interface RuntimeRecoveryMapper {
             ORDER BY p.completed_at, p.proposal_id
             """)
     List<String> completedToolResults(long runId);
+
+    @Select(
+            """
+            <script>
+            SELECT jsonb_build_object(
+                       'proposal_id', p.proposal_id,
+                       'task_id', p.payload_json->>'task_id',
+                       'tool_name', COALESCE(p.payload_json->>'tool_name',
+                           CASE WHEN p.payload_json->>'proposal_type'='sql_read' THEN 'database_query' END),
+                       'confirmation_ref', COALESCE(
+                           p.result_json->>'confirmation_ref', p.result_json->>'confirmationRef'),
+                       'input', p.payload_json->'input',
+                       'payload', p.payload_json->'payload'
+                   )::text
+            FROM runtime_tool_proposal_inbox p
+            WHERE p.payload_json->>'run_id'=CAST(#{runId} AS text)
+              AND p.status='completed'
+              AND p.result_json IS NOT NULL
+              AND COALESCE(p.result_json->>'confirmation_ref', p.result_json->>'confirmationRef') IN
+              <foreach collection="approvalRequestIds" item="approvalId" open="(" separator="," close=")">
+                  #{approvalId}
+              </foreach>
+            </script>
+            """)
+    List<String> confirmedProposalPayloads(
+            @Param("runId") long runId,
+            @Param("approvalRequestIds") List<String> approvalRequestIds);
 
     @Select(
             """

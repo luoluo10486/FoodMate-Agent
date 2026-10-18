@@ -73,7 +73,7 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
     @Override
     public RecoveryResult recover(RecoveryCommand command) {
         try {
-            return recoverInternal(command);
+            return recoverInternal(command, List.of(), List.of());
         } catch (RuntimeException exception) {
             if (audit != null && command != null)
                 audit.recordFailure(
@@ -90,7 +90,10 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
         }
     }
 
-    private RecoveryResult recoverInternal(RecoveryCommand command) {
+    private RecoveryResult recoverInternal(
+            RecoveryCommand command,
+            List<String> confirmedApprovalRequestIds,
+            List<String> rejectedApprovalRequestIds) {
         if (store == null) throw error("RUNTIME_UNAVAILABLE", "database is not configured");
         RecoveryRequest request =
                 new RecoveryRequest(
@@ -116,6 +119,11 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
                 store.latestCheckpoint(request.runId(), run.previousDispatchId());
         validateCheckpoint(request, run, checkpoint);
         List<String> completedToolResults = store.completedToolResults(request.runId());
+        List<String> confirmedProposalPayloads =
+                confirmedApprovalRequestIds == null || confirmedApprovalRequestIds.isEmpty()
+                        ? List.of()
+                        : store.confirmedProposalPayloads(
+                                request.runId(), confirmedApprovalRequestIds);
         List<String> effectiveInvocationIds = mergeInvocationIds(request, completedToolResults);
         List<String> persistedInvocations = store.completedInvocationIds(request.runId());
         if (persistedInvocations == null
@@ -143,7 +151,10 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
                         run.deadline(),
                         run.budgetRevision(),
                         completedToolResults,
-                        checkpoint);
+                        checkpoint,
+                        confirmedApprovalRequestIds,
+                        rejectedApprovalRequestIds,
+                        confirmedProposalPayloads);
         return enqueueAttempt(
                 run,
                 request.userId(),
@@ -252,19 +263,35 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
     @Transactional
     @Override
     public RecoveryResult recoverFromPersistedCheckpoint(long userId, long runId) {
+        return recoverFromPersistedCheckpoint(userId, runId, List.of(), List.of());
+    }
+
+    @Transactional
+    @Override
+    public RecoveryResult recoverFromPersistedCheckpoint(
+            long userId,
+            long runId,
+            List<String> confirmedApprovalRequestIds,
+            List<String> rejectedApprovalRequestIds) {
         if (store == null) throw error("RUNTIME_UNAVAILABLE", "database is not configured");
         RecoveryRun run = store.lockRun(runId, userId);
         if (run == null) throw error("RUNTIME_NOT_FOUND", "run does not belong to user");
         CheckpointFact checkpoint = store.latestCheckpoint(runId, run.previousDispatchId());
         if (checkpoint == null)
             throw error("RECOVERY_CHECKPOINT_NOT_FOUND", "no Java-acknowledged checkpoint exists");
-        return recover(
+        return recoverInternal(
                 new RecoveryCommand(
                         userId,
                         runId,
                         checkpoint.version(),
                         checkpoint.digest(),
-                        readInvocationIds(checkpoint.completedInvocationIdsJson())));
+                        readInvocationIds(checkpoint.completedInvocationIdsJson())),
+                confirmedApprovalRequestIds == null
+                        ? List.of()
+                        : List.copyOf(confirmedApprovalRequestIds),
+                rejectedApprovalRequestIds == null
+                        ? List.of()
+                        : List.copyOf(rejectedApprovalRequestIds));
     }
 
     @Transactional
@@ -343,7 +370,10 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
                             run.deadline(),
                             run.budgetRevision(),
                             completedToolResults,
-                            checkpoint);
+                            checkpoint,
+                            List.of(),
+                            List.of(),
+                            List.of());
             auditDetails.put("checkpoint_reused", true);
             auditDetails.put("checkpoint_version", checkpoint.version());
             auditDetails.put("completed_invocation_count", effectiveInvocationIds.size());
@@ -411,7 +441,10 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
             Instant deadline,
             int budgetRevision,
             List<String> completedToolResults,
-            CheckpointFact checkpoint) {
+            CheckpointFact checkpoint,
+            List<String> confirmedApprovalRequestIds,
+            List<String> rejectedApprovalRequestIds,
+            List<String> confirmedProposalPayloads) {
         try {
             ObjectNode root = (ObjectNode) mapper.readTree(payload);
             root.put("dispatch_id", dispatchId);
@@ -437,9 +470,29 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
             }
             ObjectNode taskPlan = recoveredTaskPlan(checkpoint, completedToolResults);
             if (taskPlan != null) recovery.set("task_plan", taskPlan);
+            addStringArray(recovery, "confirmed_approval_request_ids", confirmedApprovalRequestIds);
+            addStringArray(recovery, "rejected_approval_request_ids", rejectedApprovalRequestIds);
+            ArrayNode proposals = recovery.putArray("confirmed_tool_proposals");
+            for (String proposal :
+                    confirmedProposalPayloads == null
+                            ? List.<String>of()
+                            : confirmedProposalPayloads) {
+                try {
+                    proposals.add(mapper.readTree(proposal));
+                } catch (JsonProcessingException exception) {
+                    throw error("RECOVERY_CONTEXT_INVALID", "confirmed Tool Proposal is invalid");
+                }
+            }
             return mapper.writeValueAsString(root);
         } catch (JsonProcessingException | ClassCastException exception) {
             throw error("RUNTIME_CONTRACT_INVALID", "stored dispatch payload is invalid");
+        }
+    }
+
+    private void addStringArray(ObjectNode parent, String field, List<String> values) {
+        ArrayNode target = parent.putArray(field);
+        for (String value : values == null ? List.<String>of() : values) {
+            if (value != null && !value.isBlank()) target.add(value);
         }
     }
 
@@ -474,6 +527,9 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
                 } else if (taskId.equals(currentTaskId)
                         && "tool_wait".equals(checkpoint.currentNode())) {
                     task.put("status", "waiting_result");
+                } else if ("waiting_confirmation".equals(task.path("status").asText())) {
+                    // 审批恢复必须保留原预览和确认引用，Python 才能区分已确认与仍待确认任务。
+                    task.put("status", "waiting_confirmation");
                 } else {
                     task.put("status", "pending");
                 }

@@ -19,6 +19,7 @@ import com.foodmate.application.food.service.ApprovalService;
 import com.foodmate.application.food.service.FoodLogService;
 import com.foodmate.application.food.service.MealPlanService;
 import com.foodmate.application.food.service.impl.ApprovalServiceImpl;
+import com.foodmate.application.runtime.service.RuntimeRecoveryService;
 import com.foodmate.shared.error.BusinessException;
 import com.foodmate.shared.error.ErrorCode;
 import com.foodmate.shared.id.IdGenerator;
@@ -29,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -149,6 +151,56 @@ class ApprovalServiceImplTest {
         assertEquals("confirmed", result.status());
         verify(repository).markConfirmed(eq(7L), eq(100L), any());
         verifyAuditRecorded();
+    }
+
+    @Test
+    void confirmingTheLastRunApprovalCreatesRecoveryWithConfirmedApprovalId() {
+        ApprovalRequestRepository repository = mock(ApprovalRequestRepository.class);
+        RuntimeRecoveryService recovery = mock(RuntimeRecoveryService.class);
+        ObjectProvider<com.foodmate.application.runtime.service.V1RuntimeEventService> events =
+                mock(ObjectProvider.class);
+        ObjectProvider<RuntimeRecoveryService> recoveryProvider = mock(ObjectProvider.class);
+        when(events.getIfAvailable()).thenReturn(null);
+        when(recoveryProvider.getIfAvailable()).thenReturn(recovery);
+        ObjectNode parameters = foodInput();
+        ApprovalService service =
+                new ApprovalServiceImpl(
+                        repository,
+                        mock(MealPlanService.class),
+                        null,
+                        ids(101L),
+                        mapper,
+                        null,
+                        provider(audit),
+                        events,
+                        recoveryProvider);
+        String digest = service.parametersDigest("create", "food_log", null, parameters);
+        ApprovalRequestRepository.ApprovalWrite write =
+                new ApprovalRequestRepository.ApprovalWrite(
+                        100L,
+                        7L,
+                        8L,
+                        42L,
+                        "food_log",
+                        null,
+                        "create",
+                        digest,
+                        "req_test",
+                        "trace_test",
+                        "food-key",
+                        FUTURE);
+        ApprovalRequestRepository.ApprovalSnapshot pending = snapshot(write, "pending", FUTURE);
+        ApprovalRequestRepository.ApprovalSnapshot confirmed = snapshot(write, "confirmed", FUTURE);
+        when(repository.findOwned(7L, 100L)).thenReturn(pending, confirmed);
+        when(repository.markConfirmed(eq(7L), eq(100L), any())).thenReturn(1);
+        when(repository.findByAgentRun(7L, 42L)).thenReturn(List.of(confirmed));
+
+        ApprovalService.ProposalView result = service.confirm(7L, 100L, parameters);
+
+        assertEquals("confirmed", result.status());
+        verify(repository).findByAgentRun(7L, 42L);
+        verify(recovery)
+                .recoverFromPersistedCheckpoint(eq(7L), eq(42L), eq(List.of("100")), eq(List.of()));
     }
 
     @Test

@@ -11,6 +11,7 @@
 - 本地确定性 Runtime 闭环已完成并有自动化测试。
 - 本地 PostgreSQL、Redis、RocketMQ、Java Tool Gateway、前端 SSE 闭环已完成联调。
 - Eval 已进入 Runtime 主路径：run.eval_decided 在 run.answer_stream 之前发布，Eval 不通过时不发布候选正文。
+- 多意图串行编排已完成：一个 AgentRun 内按 `TaskPlan` 顺序执行多个任务，写任务统一确认，恢复后按任务绑定原始 Proposal，最终通过 `run.completed` 输出任务级结果摘要。
 - 默认模型仍为 deterministic:local；真实云模型必须通过环境变量显式配置。
 - M1-4 仍不能宣称生产级整体完成。生产长压、容量 P95/P99、队列防饥饿、多实例 Agent 业务流量、进程故障恢复指标、真实云长时间稳定性、正式价格审计和生产 Eval 治理仍需独立验收。
 
@@ -464,9 +465,11 @@ Java 传入：
 4. Java 校验用户、Session、Run 所有权、当前状态、取消状态、deadline 和预算 revision。
 5. Java 对账 PostgreSQL Inbox 的 checkpoint、已完成工具调用和 Result。
 6. 创建新的 dispatch_id + attempt，不能复用旧 dispatch。
-7. 将已对账 checkpoint 元数据和 Tool Result 发给 Python。
-8. Python 校验旧 dispatch、attempt、version/digest、Run ID、节点、deadline、预算 revision 和 invocation 集合。
-9. 通过后将 Result 放回授权 Context，从可恢复节点继续。
+7. 对同一 AgentRun 的审批事实做收敛判断；确认、拒绝、过期和 superseded 的审批 ID 一起传给 Python。
+8. 对已确认审批，从 Java Proposal Inbox 查回原始 `task_id`、工具名、确认引用、输入和业务幂等键；缺失时不生成新的未确认 Proposal。
+9. 将已对账 checkpoint、Tool Result 和已确认 Proposal 发给 Python。
+10. Python 校验旧 dispatch、attempt、version/digest、Run ID、节点、deadline、预算 revision、invocation 集合以及 `task_id + confirmation_ref`。
+11. 通过后将 Result 放回授权 Context，从可恢复节点继续；已确认写任务生成新的 invocation 标识，保留业务幂等键和原始输入。
 
 ### 12.5 恢复失败
 
@@ -480,7 +483,7 @@ Java 传入：
 ### 12.6 状态
 
 - 已实现：内存/Redis CAS、TTL、可选加密、checkpoint 事件、Java 对账和新 attempt 协议。
-- 已验证：Python 恢复校验、Java 控制器鉴权、PostgreSQL Inbox 对账和本地重启恢复闭环。
+- 已实现和验证：批量审批收敛、确认 Proposal 恢复、拒绝/过期失败闭合、写任务完成后不重复生成 Proposal，以及 Java Event Inbox 对任务摘要的二次校验。
 - 生产待办：多实例故障恢复耗时、成功率、保留策略和 Redis 故障指标。
 
 ## 13. Eval Gate：答案交付前的质量门
@@ -575,6 +578,16 @@ run.accepted -> run.routed -> run.checkpoint_saved -> run.tool_started -> Java T
 3. 后续事件在当前 dispatch 内递增。
 4. Java 用 event_seq 检查连续性。
 5. event_id/request_hash 由 Java Inbox 吸收重复事件。
+
+### 14.7 多意图任务事件和最终 SSE
+
+1. `run.tasks_planned` 固化任务数量、顺序、依赖和版本；Java 先校验任务计划再接受后续任务事件。
+2. `run.task_started`、`run.task_waiting_result`、`run.task_waiting_confirmation`、`run.task_completed`、`run.task_failed` 和 `run.task_skipped` 只携带任务标识、状态和必要摘要，不携带完整 SQL 或 Prompt。
+3. 写任务在确认前只发布预览和 checkpoint；最后一个审批事实收敛后，Java 创建新的 dispatch attempt。
+4. Python 恢复后逐个执行已确认写 Proposal。工具成功后立即写 `run.task_completed` 和 checkpoint，并结束当前任务循环。
+5. 最终 `run.completed` 至少包含 `task_plan`、`task_results`、`task_summary`、`failure_reasons`、`skipped_reasons`、`confirmation_results` 和 `result_type`。
+6. Java 校验汇总计数与已认可任务计划一致，再把同一 payload 写入 Event Inbox、AgentRun `result_json` 和 SSE Outbox。
+7. V1 的 `agent_runs.result_type` 仍只保存既有 `normal/safety_degraded` 枚举；多任务 `partial/failed` 通过终态事件 payload 的任务摘要表达，避免未经迁移扩大数据库枚举。
 
 ## 15. RocketMQ、Redis Inbox 和 Outbox
 
@@ -794,6 +807,19 @@ run.accepted -> run.routed -> run.checkpoint_saved -> run.tool_started -> Java T
 4. 不进入虚假的 waiting_review。
 5. 返回安全降级回答，提示医生或注册营养师判断。
 6. 记录 request_review 原因和 Eval 元数据。
+
+### 20.5 多意图串行请求和确认恢复
+
+示例：`分析最近 7 天饮食，根据结果制定下周计划，并记录今天午餐。`
+
+1. Router/LLM 分类器输出三个结构化任务，保留 `task_text`、`source_order`、实体、缺失槽位、风险和依赖。
+2. `TaskPlan` 按依赖和表达顺序选择当前任务；每个任务单独进入既有 Router、ContextBuilder、Planner、Validator、Composer 和 Eval 流程。
+3. 只读任务生成 Proposal，Java 校验用户范围、schema、SQL Guard、幂等和 active dispatch 后回传 Result；Result 按 `task_id` 放回任务上下文。
+4. 写任务只生成预览和确认请求，不产生业务写入；同一 Run 的多个写任务通过一个 Run 级确认事件展示。
+5. 最后一个确认/拒绝/过期事实落库后，Java 读取 checkpoint 和原始 Proposal，创建新的 `dispatch_id/attempt`，将裁决传回 Python。
+6. Python 只恢复已确认且 `task_id + confirmation_ref` 匹配的 Proposal；已拒绝或过期任务记录失败原因，依赖它的任务记录跳过原因。
+7. 已确认写任务执行成功后立即标记 `completed`；所有任务终态后使用确定性汇总 Composer 生成答案，发布 `run.eval_decided`、`run.answer_stream` 和 `run.completed`。
+8. Java 校验终态摘要后写入 AgentRun 和 SSE；前端根据 `task_summary`、`failure_reasons`、`skipped_reasons` 和 `confirmation_results` 展示完整结果。
 
 ## 21. 变更规则
 

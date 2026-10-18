@@ -1282,6 +1282,164 @@ class RuntimeContractTests(unittest.TestCase):
         self.assertEqual("completed", restored.task("task-1")["status"])
         self.assertEqual("ready", restored.task("task-2")["status"])
 
+    def test_recovery_task_plan_releases_only_verified_confirmation(self):
+        task_plan = {
+            "task_plan_version": "task-plan-v1",
+            "current_task_id": None,
+            "tasks": [
+                {
+                    "task_id": "task-1",
+                    "source_order": 1,
+                    "task_text": "记录午餐",
+                    "intent": "record",
+                    "confidence": 0.9,
+                    "entities": {},
+                    "missing_slots": [],
+                    "risk_level": "low",
+                    "depends_on": [],
+                    "status": "waiting_confirmation",
+                    "preview": {"confirmation_ref": "approval-1"},
+                }
+            ],
+        }
+        confirmed = runtime_server._restore_task_plan(
+            TaskPlan.from_dict(task_plan),
+            {
+                "_recovery_task_plan": task_plan,
+                "_confirmed_approval_request_ids": {"approval-1"},
+                "_confirmed_tool_proposals": [
+                    {"task_id": "task-1", "confirmation_ref": "approval-1"}
+                ],
+            },
+        )
+        self.assertEqual("ready", confirmed.task("task-1")["status"])
+
+        rejected = runtime_server._restore_task_plan(
+            TaskPlan.from_dict(task_plan),
+            {
+                "_recovery_task_plan": task_plan,
+                "_rejected_approval_request_ids": {"approval-1"},
+            },
+        )
+        self.assertEqual("failed", rejected.task("task-1")["status"])
+        self.assertEqual("TOOL_CONFIRMATION_REJECTED", rejected.task("task-1")["error_code"])
+
+    def test_recovery_task_plan_fails_closed_when_confirmed_proposal_is_missing(self):
+        task_plan = {
+            "task_plan_version": "task-plan-v1",
+            "current_task_id": None,
+            "tasks": [
+                {
+                    "task_id": "task-1",
+                    "source_order": 1,
+                    "task_text": "记录午餐",
+                    "intent": "record",
+                    "confidence": 0.9,
+                    "entities": {},
+                    "missing_slots": [],
+                    "risk_level": "low",
+                    "depends_on": [],
+                    "status": "waiting_confirmation",
+                    "preview": {"confirmation_ref": "approval-1"},
+                }
+            ],
+        }
+        restored = runtime_server._restore_task_plan(
+            TaskPlan.from_dict(task_plan),
+            {
+                "_recovery_task_plan": task_plan,
+                "_confirmed_approval_request_ids": {"approval-1"},
+                "_confirmed_tool_proposals": [],
+            },
+        )
+        self.assertEqual("failed", restored.task("task-1")["status"])
+        self.assertEqual(
+            "RECOVERY_CONFIRMED_PROPOSAL_NOT_FOUND",
+            restored.task("task-1")["error_code"],
+        )
+
+    def test_recovery_executes_original_confirmed_write_proposal(self):
+        task = {
+            "task_id": "task-1",
+            "source_order": 1,
+            "task_text": "记录午餐",
+            "intent": "record",
+            "confidence": 0.9,
+            "entities": {},
+            "missing_slots": [],
+            "risk_level": "low",
+            "depends_on": [],
+            "status": "waiting_confirmation",
+            "preview": {"confirmation_ref": "approval-1"},
+        }
+        route = RouteDecision(
+            "record",
+            "simple",
+            "low",
+            intent_tasks=(task,),
+        )
+        command = {
+            "run_id": "recovery-write-run",
+            "dispatch_id": "recovery-dispatch",
+            "attempt": 2,
+            "deadline_at": "2099-01-01T00:00:00Z",
+            "message": {"content": "记录午餐"},
+            "_recovery_task_plan": TaskPlan.from_dict(
+                {"task_plan_version": "task-plan-v1", "tasks": [task]}
+            ).as_dict(),
+            "_confirmed_approval_request_ids": {"approval-1"},
+            "_confirmed_tool_proposals": [
+                {
+                    "proposal_id": "proposal-original",
+                    "task_id": "task-1",
+                    "tool_name": "food_log_writer",
+                    "confirmation_ref": "approval-1",
+                    "input": {"items": [{"name": "米饭", "amount": 150, "unit": "g"}]},
+                    "payload": {
+                        "invocation_id": "invocation-original",
+                        "idempotency_key": "food-log-key",
+                    },
+                }
+            ],
+        }
+        published = []
+        events = []
+
+        class Publisher:
+            def publish(self, proposal):
+                published.append(proposal)
+                runtime_server._on_result(
+                    {
+                        "proposal_id": proposal["proposal_id"],
+                        "invocation_id": proposal["payload"]["invocation_id"],
+                        "request_hash": proposal["request_hash"],
+                        "status": "succeeded",
+                        "tool_name": "food_log_writer",
+                        "task_id": "task-1",
+                        "rows": [{"food_log_id": "log-1"}],
+                    }
+                )
+
+        with patch.object(runtime_server, "_proposal_publisher", Publisher()), patch.object(
+            runtime_server,
+            "emit",
+            side_effect=lambda *args: events.append(
+                (args[1], args[3], args[4] if len(args) > 4 else {})
+            ),
+        ):
+            runtime_server._execute_multi_task(
+                command, route, TaskPlan.from_route(route), next_sequence=1
+            )
+
+        self.assertEqual(1, len(published))
+        self.assertEqual("food_log_writer", published[0]["tool_name"])
+        self.assertEqual("food-log-key", published[0]["payload"]["idempotency_key"])
+        self.assertNotEqual("invocation-original", published[0]["payload"]["invocation_id"])
+        completed = next(payload for _, event, payload in events if event == "run.completed")
+        self.assertEqual("normal", completed["result_type"])
+        self.assertEqual(1, completed["task_summary"]["completed"])
+        self.assertEqual("confirmed", completed["confirmation_results"][0]["status"])
+
     def test_high_risk_request_is_safely_degraded(self):
         execution = run_deterministic({"run_id": "r1", "dispatch_id": "d1", "message": {"content": "我有疾病，怎么诊断"}})
         self.assertEqual("degrade", execution.eval.result)

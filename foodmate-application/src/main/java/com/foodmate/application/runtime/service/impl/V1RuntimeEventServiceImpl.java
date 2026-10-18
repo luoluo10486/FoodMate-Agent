@@ -634,6 +634,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
         }
         if ("run.checkpoint_saved".equals(event.eventType()))
             validateCheckpointTaskSummary(event, runId);
+        if ("run.completed".equals(event.eventType())) validateCompletedTaskSummary(event, runId);
     }
 
     /** 内存 Runtime 也执行任务事件的状态约束，避免测试路径与持久化路径语义分叉。 */
@@ -750,6 +751,88 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
                         "RUNTIME_CONTRACT_INVALID", "checkpoint task id is invalid");
         }
         return result;
+    }
+
+    /** 终态事件只接受已知任务的汇总，防止 SSE 展示与 Java 已确认的任务图不一致。 */
+    private void validateCompletedTaskSummary(V1RunEvent event, long runId) {
+        JsonNode payload = event.payload();
+        JsonNode summary = payload.path("task_summary");
+        if (summary.isMissingNode()) return;
+        if (!summary.isObject())
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "completed task summary is invalid");
+        List<V1IntentTask> plan = parsePlanJson(store.taskPlanJson(runId, event.dispatchId()));
+        if (plan.isEmpty())
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_STATE_CONFLICT", "completed task plan is not acknowledged");
+        Set<String> known =
+                plan.stream()
+                        .map(V1IntentTask::taskId)
+                        .collect(java.util.stream.Collectors.toSet());
+        int total = nonNegativeCount(summary, "total");
+        int completed = nonNegativeCount(summary, "completed");
+        int failed = nonNegativeCount(summary, "failed");
+        int skipped = nonNegativeCount(summary, "skipped");
+        int waitingConfirmation = nonNegativeCount(summary, "waiting_confirmation");
+        if (total != plan.size()
+                || waitingConfirmation != 0
+                || completed + failed + skipped != total)
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "completed task summary is inconsistent");
+        validateTaskReasons(payload.path("failure_reasons"), known, failed, "failure_reasons");
+        validateTaskReasons(payload.path("skipped_reasons"), known, skipped, "skipped_reasons");
+        validateConfirmationResults(payload.path("confirmation_results"), known);
+        String resultType = payload.path("result_type").asText("");
+        if (!resultType.isBlank()
+                && !Set.of("normal", "partial", "failed", "safety_degraded").contains(resultType))
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "completed result type is invalid");
+    }
+
+    private int nonNegativeCount(JsonNode summary, String field) {
+        JsonNode value = summary.get(field);
+        if (value == null || !value.canConvertToInt() || value.asInt() < 0)
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "completed task count is invalid");
+        return value.asInt();
+    }
+
+    private void validateTaskReasons(
+            JsonNode values, Set<String> known, int expectedSize, String field) {
+        if (!values.isArray())
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", field + " must be an array");
+        if (values.size() != expectedSize)
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", field + " count does not match summary");
+        Set<String> seen = new HashSet<>();
+        for (JsonNode value : values) {
+            String taskId = value.path("task_id").asText("");
+            String reason = value.path("reason").asText("");
+            if (!value.isObject()
+                    || !known.contains(taskId)
+                    || reason.isBlank()
+                    || !seen.add(taskId))
+                throw new com.foodmate.shared.runtime.RuntimeException(
+                        "RUNTIME_CONTRACT_INVALID", field + " contains an invalid task");
+        }
+    }
+
+    private void validateConfirmationResults(JsonNode values, Set<String> known) {
+        if (!values.isArray())
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "confirmation_results must be an array");
+        Set<String> seen = new HashSet<>();
+        for (JsonNode value : values) {
+            String taskId = value.path("task_id").asText("");
+            String status = value.path("status").asText("");
+            if (!value.isObject()
+                    || !known.contains(taskId)
+                    || !Set.of("confirmed", "rejected", "pending").contains(status)
+                    || !seen.add(taskId))
+                throw new com.foodmate.shared.runtime.RuntimeException(
+                        "RUNTIME_CONTRACT_INVALID", "confirmation result is invalid");
+        }
     }
 
     private List<V1IntentTask> parsePlanJson(String json) {

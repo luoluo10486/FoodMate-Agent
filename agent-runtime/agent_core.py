@@ -1179,6 +1179,32 @@ def generate_tool_proposals(
         ).as_dict()
         validate_proposal(Proposal(**proposal))
         return [proposal]
+    confirmed_plan = authorized.get("meal_plan_writer_request") or {}
+    if (
+        isinstance(confirmed_plan, dict)
+        and confirmed_plan
+        and route.intent == "planning"
+        and confirmed_plan.get("confirmation_ref")
+    ):
+        invocation_id = str(confirmed_plan.get("invocation_id") or "")
+        idempotency_key = str(confirmed_plan.get("idempotency_key") or "")
+        input_value = confirmed_plan.get("input")
+        if not invocation_id or not idempotency_key or not isinstance(input_value, dict):
+            raise ValueError("RECOVERY_CONFIRMED_PROPOSAL_INVALID")
+        proposal = Proposal(
+            proposal_id="prop_" + invocation_id,
+            run_id=str(command["run_id"]),
+            proposal_type="tool",
+            schema_version="v1",
+            payload={"invocation_id": invocation_id, "idempotency_key": idempotency_key},
+            requires_confirmation=True,
+            tool_name="meal_plan.save_plan",
+            confirmation_ref=str(confirmed_plan["confirmation_ref"]),
+            input=input_value,
+            task_id=_proposal_task_id(command, route),
+        ).as_dict()
+        validate_proposal(Proposal(**proposal))
+        return [proposal]
     if route.intent == "calculation":
         completed = next(
             (item for item in reversed(tool_results) if item.get("tool_name") == "calculator"),
@@ -1835,6 +1861,8 @@ def run_deterministic(
             "meal_plan_writer_authorized"
         ) is True and not (command.get("authorized_context") or {}).get(
             "plan_validator_request"
+        ) and not (command.get("authorized_context") or {}).get(
+            "meal_plan_writer_request"
         ) and not any(item.get("tool_name") == "plan_validator" for item in context.tool_results):
             proposals, proposal_attempts = generate_meal_plan_proposal(
                 command, route, router, governed_route

@@ -22,6 +22,11 @@ public interface ApprovalRequestMapper {
     ApprovalSnapshot findByIdempotency(
             @Param("userId") long userId, @Param("idempotencyKey") String idempotencyKey);
 
+    @Select(
+            "SELECT approval_request_id AS approvalRequestId,user_id AS userId,session_id AS sessionId,agent_run_id AS agentRunId,resource_type AS resourceType,resource_id AS resourceId,operation,parameters_digest AS parametersDigest,status,request_id AS requestId,trace_id AS traceId,idempotency_key AS idempotencyKey,expires_at AS expiresAt,confirmed_at AS confirmedAt,executed_at AS executedAt FROM approval_requests WHERE user_id=#{userId} AND agent_run_id=#{agentRunId} AND is_deleted=FALSE ORDER BY approval_request_id")
+    java.util.List<ApprovalSnapshot> findByAgentRun(
+            @Param("userId") long userId, @Param("agentRunId") long agentRunId);
+
     @Insert(
             "INSERT INTO approval_requests(approval_request_id,user_id,session_id,agent_run_id,resource_type,resource_id,operation,parameters_digest,status,request_id,trace_id,idempotency_key,expires_at,created_by,updated_by) VALUES (#{approvalRequestId},#{userId},#{sessionId},#{agentRunId},#{resourceType},#{resourceId},#{operation},#{parametersDigest},'pending',#{requestId},#{traceId},#{idempotencyKey},#{expiresAt},#{userId},#{userId}) ON CONFLICT (user_id,idempotency_key) WHERE is_deleted=FALSE DO NOTHING")
     int insert(ApprovalWrite approval);

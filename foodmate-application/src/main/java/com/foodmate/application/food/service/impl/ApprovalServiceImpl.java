@@ -11,6 +11,7 @@ import com.foodmate.application.food.service.ApprovalService;
 import com.foodmate.application.food.service.FoodLogService;
 import com.foodmate.application.food.service.MealPlanService;
 import com.foodmate.application.runtime.service.PlanValidator;
+import com.foodmate.application.runtime.service.RuntimeRecoveryService;
 import com.foodmate.application.runtime.service.V1RuntimeEventService;
 import com.foodmate.shared.error.BusinessException;
 import com.foodmate.shared.error.ErrorCode;
@@ -54,6 +55,7 @@ public class ApprovalServiceImpl implements ApprovalService {
     private final TransactionTemplate failureTransactions;
     private final OperationAuditService auditService;
     private final V1RuntimeEventService runtimeEvents;
+    private final RuntimeRecoveryService runtimeRecovery;
 
     public ApprovalServiceImpl(
             ApprovalRequestRepository store,
@@ -90,7 +92,7 @@ public class ApprovalServiceImpl implements ApprovalService {
             ObjectMapper mapper,
             PlatformTransactionManager transactionManager,
             org.springframework.beans.factory.ObjectProvider<OperationAuditService> auditProvider) {
-        this(store, plans, foods, ids, mapper, transactionManager, auditProvider, null);
+        this(store, plans, foods, ids, mapper, transactionManager, auditProvider, null, null);
     }
 
     @Autowired
@@ -103,7 +105,9 @@ public class ApprovalServiceImpl implements ApprovalService {
             PlatformTransactionManager transactionManager,
             org.springframework.beans.factory.ObjectProvider<OperationAuditService> auditProvider,
             org.springframework.beans.factory.ObjectProvider<V1RuntimeEventService>
-                    runtimeEventsProvider) {
+                    runtimeEventsProvider,
+            org.springframework.beans.factory.ObjectProvider<RuntimeRecoveryService>
+                    runtimeRecoveryProvider) {
         this.store = store;
         this.plans = plans;
         this.foods = foods;
@@ -114,6 +118,8 @@ public class ApprovalServiceImpl implements ApprovalService {
         this.auditService = auditProvider == null ? null : auditProvider.getIfAvailable();
         this.runtimeEvents =
                 runtimeEventsProvider == null ? null : runtimeEventsProvider.getIfAvailable();
+        this.runtimeRecovery =
+                runtimeRecoveryProvider == null ? null : runtimeRecoveryProvider.getIfAvailable();
     }
 
     private static TransactionTemplate transactionTemplate(PlatformTransactionManager manager) {
@@ -261,7 +267,9 @@ public class ApprovalServiceImpl implements ApprovalService {
                 "approval.confirm",
                 approval.parametersDigest(),
                 approval.idempotencyKey() + ":confirm");
-        return view(require(userId, approvalRequestId));
+        ApprovalRequestRepository.ApprovalSnapshot confirmed = require(userId, approvalRequestId);
+        resumeAgentRunIfSettled(userId, confirmed);
+        return view(confirmed);
     }
 
     @Override
@@ -281,8 +289,10 @@ public class ApprovalServiceImpl implements ApprovalService {
                 "approval.reject",
                 approval.parametersDigest(),
                 approval.idempotencyKey() + ":reject");
-        completeAgentWrite(approval, null, null, false);
-        return view(require(userId, approvalRequestId));
+        ApprovalRequestRepository.ApprovalSnapshot rejected = require(userId, approvalRequestId);
+        if (!resumeAgentRunIfSettled(userId, rejected))
+            completeAgentWrite(rejected, null, null, false);
+        return view(rejected);
     }
 
     @Override
@@ -679,6 +689,38 @@ public class ApprovalServiceImpl implements ApprovalService {
                 approval.requestId(),
                 approval.traceId(),
                 written);
+    }
+
+    /** 批量写任务只有在同一 Run 的审批事实全部收敛后才能恢复；未收敛时保留 waiting_user。 */
+    private boolean resumeAgentRunIfSettled(
+            long userId, ApprovalRequestRepository.ApprovalSnapshot current) {
+        if (runtimeRecovery == null || current.agentRunId() == null) return false;
+        List<ApprovalRequestRepository.ApprovalSnapshot> approvals =
+                store.findByAgentRun(userId, current.agentRunId());
+        if (approvals == null || approvals.isEmpty()) return false;
+
+        Instant now = Instant.now();
+        List<String> confirmed = new ArrayList<>();
+        List<String> rejected = new ArrayList<>();
+        for (ApprovalRequestRepository.ApprovalSnapshot approval : approvals) {
+            String status = approval.status();
+            if (("pending".equals(status) || "confirmed".equals(status))
+                    && approval.expiresAt() != null
+                    && !now.isBefore(approval.expiresAt())) {
+                store.markExpired(userId, approval.approvalRequestId(), now);
+                status = "expired";
+            }
+            if ("pending".equals(status)) return false;
+            if ("confirmed".equals(status) || "executed".equals(status))
+                confirmed.add(Long.toString(approval.approvalRequestId()));
+            else if (Set.of("rejected", "expired", "superseded").contains(status))
+                rejected.add(Long.toString(approval.approvalRequestId()));
+        }
+        if (confirmed.isEmpty() && rejected.isEmpty()) return false;
+        // 恢复服务会在同一事务内再次核对 active dispatch 和 checkpoint，失败则回滚确认事实。
+        runtimeRecovery.recoverFromPersistedCheckpoint(
+                userId, current.agentRunId(), confirmed, rejected);
+        return true;
     }
 
     private static String errorCode(RuntimeException exception) {

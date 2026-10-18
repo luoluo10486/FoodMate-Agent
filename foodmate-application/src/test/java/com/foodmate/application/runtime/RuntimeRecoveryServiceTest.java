@@ -180,6 +180,103 @@ class RuntimeRecoveryServiceTest {
     }
 
     @Test
+    void confirmedApprovalRecoveryKeepsWaitingTaskAndOriginalProposalInput() throws Exception {
+        RuntimeRecoveryRepository store = Mockito.mock(RuntimeRecoveryRepository.class);
+        AgentAdmissionService admission = Mockito.mock(AgentAdmissionService.class);
+        IdGenerator ids = Mockito.mock(IdGenerator.class);
+        ObjectProvider<RuntimeRecoveryRepository> provider = Mockito.mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(store);
+        when(ids.nextId()).thenReturn(100L, 101L);
+        when(admission.admit("1", 7L, 9L, 10))
+                .thenReturn(
+                        new AgentAdmissionService.Admission(
+                                AgentAdmissionService.State.ACTIVE, List.of()));
+        Instant deadline = Instant.now().plusSeconds(60);
+        when(store.lockRun(1L, 7L))
+                .thenReturn(
+                        new RecoveryRun(
+                                "waiting_user",
+                                9L,
+                                12L,
+                                "d1",
+                                1,
+                                3L,
+                                deadline,
+                                2,
+                                "{\"run_id\":\"1\",\"dispatch_id\":\"d1\",\"attempt\":1,"
+                                        + "\"deadline_at\":\""
+                                        + deadline
+                                        + "\"}"));
+        when(store.latestCheckpoint(1L, "d1"))
+                .thenReturn(
+                        new CheckpointFact(
+                                4,
+                                "sha256:checkpoint",
+                                2,
+                                "execution",
+                                "[]",
+                                "{\"task_plan_version\":\"task-plan-v1\",\"tasks\":["
+                                        + "{\"task_id\":\"task-1\",\"source_order\":1,"
+                                        + "\"task_text\":\"记录午餐\",\"intent\":\"record\","
+                                        + "\"confidence\":0.9,\"entities\":{},\"missing_slots\":[],"
+                                        + "\"risk_level\":\"low\",\"depends_on\":[],"
+                                        + "\"status\":\"waiting_confirmation\","
+                                        + "\"preview\":{\"confirmation_ref\":\"1001\"}}]}",
+                                null,
+                                "[]",
+                                "[]",
+                                "[]",
+                                "[\"task-1\"]",
+                                "sha256:results"));
+        when(store.completedInvocationIds(1L)).thenReturn(List.of());
+        when(store.completedToolResults(1L)).thenReturn(List.of());
+        when(store.confirmedProposalPayloads(1L, List.of("1001")))
+                .thenReturn(
+                        List.of(
+                                "{\"proposal_id\":\"p1\",\"task_id\":\"task-1\","
+                                        + "\"tool_name\":\"food_log_writer\","
+                                        + "\"confirmation_ref\":\"1001\","
+                                        + "\"input\":{\"items\":[]},"
+                                        + "\"payload\":{\"invocation_id\":\"original\","
+                                        + "\"idempotency_key\":\"food-key\"}}"));
+
+        RuntimeRecoveryService service =
+                new RuntimeRecoveryServiceImpl(provider, ids, admission, 10);
+        RuntimeRecoveryService.RecoveryResult result =
+                service.recoverFromPersistedCheckpoint(7L, 1L, List.of("1001"), List.of());
+
+        assertEquals(2, result.attempt());
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        verify(store)
+                .insertOutbox(
+                        anyLong(),
+                        anyLong(),
+                        anyLong(),
+                        any(),
+                        anyInt(),
+                        any(),
+                        anyLong(),
+                        payload.capture(),
+                        any());
+        var recovery = new ObjectMapper().readTree(payload.getValue()).path("recovery_context");
+        assertEquals("1001", recovery.path("confirmed_approval_request_ids").get(0).asText());
+        assertEquals(
+                "1001",
+                recovery.path("confirmed_tool_proposals").get(0).path("confirmation_ref").asText());
+        assertEquals(
+                "waiting_confirmation",
+                recovery.path("task_plan").path("tasks").get(0).path("status").asText());
+        assertEquals(
+                "1001",
+                recovery.path("task_plan")
+                        .path("tasks")
+                        .get(0)
+                        .path("preview")
+                        .path("confirmation_ref")
+                        .asText());
+    }
+
+    @Test
     void terminalRunCannotBeRecovered() {
         RuntimeRecoveryRepository store = Mockito.mock(RuntimeRecoveryRepository.class);
         ObjectProvider<RuntimeRecoveryRepository> provider = Mockito.mock(ObjectProvider.class);

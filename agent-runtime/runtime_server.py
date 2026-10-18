@@ -713,16 +713,43 @@ def _restore_task_plan(task_plan: TaskPlan, command: dict) -> TaskPlan:
         if isinstance(item, dict)
     ]
     result_task_ids = {str(item.get("task_id")) for item in recovered_results if item.get("task_id")}
+    confirmed = {
+        str(item)
+        for item in (command.get("_confirmed_approval_request_ids") or ())
+        if str(item).strip()
+    }
+    rejected = {
+        str(item)
+        for item in (command.get("_rejected_approval_request_ids") or ())
+        if str(item).strip()
+    }
+    confirmed_proposals = {
+        (str(item.get("task_id") or ""), str(item.get("confirmation_ref")))
+        for item in (command.get("_confirmed_tool_proposals") or ())
+        if isinstance(item, dict)
+        and item.get("task_id")
+        and item.get("confirmation_ref")
+    }
     for task in restored.tasks:
         task_id = str(task["task_id"])
         if task.get("status") == "waiting_result" and task_id in result_task_ids:
             restored = restored.mark_ready(task_id)
         elif task.get("status") == "waiting_confirmation":
-            confirmed = command.get("_confirmed_approval_request_ids") or set()
             preview = task.get("preview") or {}
             confirmation_ref = str(preview.get("confirmation_ref") or "")
             if confirmation_ref and confirmation_ref in confirmed:
-                restored = restored.mark_ready(task_id)
+                # 多任务恢复同时绑定 task_id，避免把一个任务的确认事实注入另一个任务。
+                if (task_id, confirmation_ref) in confirmed_proposals:
+                    restored = restored.mark_ready(task_id)
+                else:
+                    # Java 只恢复可核验的原始 Proposal；缺失时宁可失败也不重新生成未确认提案。
+                    restored = restored.mark_failed(task_id, "RECOVERY_CONFIRMED_PROPOSAL_NOT_FOUND")
+            elif confirmation_ref and confirmation_ref in rejected:
+                restored = restored.mark_failed(task_id, "TOOL_CONFIRMATION_REJECTED")
+    if restored.current_task_id is not None:
+        current = restored.task(restored.current_task_id)
+        if current.get("status") == "waiting_confirmation":
+            restored = restored.clear_current()
     return restored
 
 
@@ -788,6 +815,37 @@ def _execute_multi_task(
         requests = authorized.get("task_requests")
         if isinstance(requests, dict) and isinstance(requests.get(task["task_id"]), dict):
             authorized.update(requests[task["task_id"]])
+        confirmed_proposal = next(
+            (
+                item
+                for item in (command.get("_confirmed_tool_proposals") or ())
+                if isinstance(item, dict)
+                and str(item.get("task_id") or "") == str(task["task_id"])
+            ),
+            None,
+        )
+        if confirmed_proposal is not None:
+            payload = confirmed_proposal.get("payload") or {}
+            original_invocation_id = str(payload.get("invocation_id") or "")
+            recovery_invocation_id = "recovery_" + hashlib.sha256(
+                (
+                    str(command["dispatch_id"])
+                    + ":"
+                    + str(confirmed_proposal.get("proposal_id") or original_invocation_id)
+                ).encode("utf-8")
+            ).hexdigest()[:24]
+            request = {
+                "invocation_id": recovery_invocation_id,
+                "idempotency_key": payload.get("idempotency_key"),
+                "input": confirmed_proposal.get("input"),
+                "confirmation_ref": confirmed_proposal.get("confirmation_ref"),
+                "original_invocation_id": original_invocation_id,
+            }
+            tool_name = str(confirmed_proposal.get("tool_name") or "")
+            if tool_name == "food_log_writer":
+                authorized["food_log_writer_request"] = request
+            elif tool_name == "meal_plan.save_plan":
+                authorized["meal_plan_writer_request"] = request
         authorized["tool_results"] = task_results
         authorized["completed_task_results"] = [
             item for item in all_results if item.get("task_id") != task["task_id"]
@@ -1014,12 +1072,56 @@ def _execute_multi_task(
                 emit_new_skips(previous_plan, task_plan)
                 save_task_checkpoint(task_plan)
                 break
-            task_plan = task_plan.mark_ready(current_task_id)
+            completed_write = next(
+                (
+                    item
+                    for item in results
+                    if item.get("tool_name") in {"food_log_writer", "meal_plan.save_plan"}
+                    and item.get("status") in {"success", "succeeded"}
+                ),
+                None,
+            )
+            if completed_write is not None:
+                task_answers[current_task_id] = "已完成。"
+                task_plan = task_plan.mark_completed(
+                    current_task_id,
+                    {
+                        "status": "succeeded",
+                        "answer": "已完成。",
+                        "results": list(task_results),
+                    },
+                )
+                emit_task(
+                    "run.task_completed",
+                    {"task_id": current_task_id, "status": "completed"},
+                    "task-completed",
+                )
+                save_task_checkpoint(task_plan)
+                break
+            else:
+                task_plan = task_plan.mark_ready(current_task_id)
 
         if waiting_confirmation:
             continue
 
-    if approvals:
+    pending_previews = [
+        {
+            "task_id": task["task_id"],
+            **dict(task.get("preview") or {}),
+        }
+        for task in task_plan.tasks
+        if task.get("status") == "waiting_confirmation" and isinstance(task.get("preview"), dict)
+    ]
+    combined_approvals: list[dict] = []
+    seen_confirmation_refs: set[str] = set()
+    for preview in [*pending_previews, *approvals]:
+        confirmation_ref = str(preview.get("confirmation_ref") or "")
+        if confirmation_ref and confirmation_ref in seen_confirmation_refs:
+            continue
+        if confirmation_ref:
+            seen_confirmation_refs.add(confirmation_ref)
+        combined_approvals.append(preview)
+    if combined_approvals:
         emit_task(
             "run.eval_decided",
             {"result": "pass", "reason": "TASK_CONFIRMATION_REQUIRED", "score": None},
@@ -1030,10 +1132,32 @@ def _execute_multi_task(
             {
                 "reason": "TOOL_CONFIRMATION_REQUIRED",
                 "confirmation_scope": "run",
-                "approval_request_ids": [item["confirmation_ref"] for item in approvals],
-                "task_previews": approvals,
+                "approval_request_ids": [
+                    item["confirmation_ref"]
+                    for item in combined_approvals
+                    if item.get("confirmation_ref")
+                ],
+                "task_previews": combined_approvals,
             },
             "approval-required",
+        )
+        return
+    missing_previews = [
+        item for item in pending_previews if item.get("missing_slots")
+    ]
+    if missing_previews:
+        emit_task(
+            "run.eval_decided",
+            {"result": "pass", "reason": "REQUIRED_PARAMETER_MISSING", "score": None},
+            "clarification-eval",
+        )
+        emit_task(
+            "run.clarification_requested",
+            {
+                "reason": "REQUIRED_PARAMETER_MISSING",
+                "task_clarifications": missing_previews,
+            },
+            "clarification-required",
         )
         return
 
@@ -1050,9 +1174,69 @@ def _execute_multi_task(
         elif status == "skipped":
             answer_parts.append(f"{task['task_text']}：因依赖任务失败而跳过。")
     answer = "\n".join(answer_parts) or "本次请求没有可交付的任务结果。"
+    failed_tasks = [
+        {
+            "task_id": task["task_id"],
+            "reason": task.get("error_code") or "TASK_FAILED",
+        }
+        for task in task_plan.tasks
+        if task.get("status") == "failed"
+    ]
+    skipped_tasks = [
+        {
+            "task_id": task["task_id"],
+            "reason": task.get("error_code") or "DEPENDENCY_FAILED",
+        }
+        for task in task_plan.tasks
+        if task.get("status") == "skipped"
+    ]
+    confirmation_results = []
+    confirmed_ids = {
+        str(item) for item in (command.get("_confirmed_approval_request_ids") or ())
+    }
+    rejected_ids = {
+        str(item) for item in (command.get("_rejected_approval_request_ids") or ())
+    }
+    for task in task_plan.tasks:
+        preview = task.get("preview")
+        if not isinstance(preview, dict) or not preview.get("confirmation_ref"):
+            continue
+        confirmation_ref = str(preview["confirmation_ref"])
+        confirmation_results.append(
+            {
+                "task_id": task["task_id"],
+                "approval_request_id": confirmation_ref,
+                "status": (
+                    "confirmed"
+                    if confirmation_ref in confirmed_ids
+                    else "rejected"
+                    if confirmation_ref in rejected_ids
+                    else "pending"
+                ),
+            }
+        )
+    task_summary = {
+        "total": len(task_plan.tasks),
+        "completed": len(task_plan.ids_by_status("completed")),
+        "failed": len(failed_tasks),
+        "skipped": len(skipped_tasks),
+        "waiting_confirmation": len(task_plan.ids_by_status("waiting_confirmation")),
+    }
+    if task_summary["completed"] == 0 and (failed_tasks or skipped_tasks):
+        result_type = "failed"
+    elif failed_tasks or skipped_tasks:
+        result_type = "partial"
+    else:
+        result_type = "normal"
     emit_task(
         "run.eval_decided",
-        {"result": "pass", "reason": "MULTI_TASK_RESULTS_READY", "score": 1.0},
+        {
+            "result": "pass",
+            "reason": "MULTI_TASK_RESULTS_READY",
+            "score": 1.0,
+            "result_type": result_type,
+            "task_summary": task_summary,
+        },
         "eval",
     )
     next_sequence = _emit_answer_chunks(command, prefix, next_sequence, answer)
@@ -1064,9 +1248,13 @@ def _execute_multi_task(
         {
             "answer": answer,
             "status": "completed",
-            "result_type": "partial" if any(item.get("status") in {"failed", "skipped"} for item in task_plan.tasks) else "normal",
+            "result_type": result_type,
             "task_plan": task_plan.as_dict(),
             "task_results": all_results,
+            "task_summary": task_summary,
+            "failure_reasons": failed_tasks,
+            "skipped_reasons": skipped_tasks,
+            "confirmation_results": confirmation_results,
             "workflow": {"mode": "multi_task_serial"},
             "usage": {
                 "model_calls": len(task_attempts),
@@ -1113,6 +1301,21 @@ def execute(command):
             command["authorized_context"] = authorized
             command["_recovered_tool_results"] = [
                 dict(item) for item in completed_results if isinstance(item, dict)
+            ]
+            command["_confirmed_approval_request_ids"] = {
+                str(item)
+                for item in (recovery_context.get("confirmed_approval_request_ids") or [])
+                if str(item).strip()
+            }
+            command["_rejected_approval_request_ids"] = {
+                str(item)
+                for item in (recovery_context.get("rejected_approval_request_ids") or [])
+                if str(item).strip()
+            }
+            command["_confirmed_tool_proposals"] = [
+                dict(item)
+                for item in (recovery_context.get("confirmed_tool_proposals") or [])
+                if isinstance(item, dict)
             ]
             raw_task_plan = recovery_context.get("task_plan")
             if isinstance(raw_task_plan, dict):

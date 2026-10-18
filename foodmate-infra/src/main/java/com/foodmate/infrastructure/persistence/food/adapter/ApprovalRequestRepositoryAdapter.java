@@ -28,6 +28,11 @@ public class ApprovalRequestRepositoryAdapter implements ApprovalRequestReposito
     }
 
     @Override
+    public List<ApprovalSnapshot> findByAgentRun(long userId, long agentRunId) {
+        return mapper.findByAgentRun(userId, agentRunId);
+    }
+
+    @Override
     public int insert(ApprovalWrite approval) {
         return mapper.insert(approval);
     }

@@ -9,6 +9,9 @@ public interface ApprovalRequestRepository {
 
     ApprovalSnapshot findByIdempotency(long userId, String idempotencyKey);
 
+    /** 查询同一个 AgentRun 的全部审批事实，用于判断批量确认是否已经收敛。 */
+    List<ApprovalSnapshot> findByAgentRun(long userId, long agentRunId);
+
     int insert(ApprovalWrite approval);
 
     int markConfirmed(long userId, long approvalRequestId, Instant now);

@@ -240,7 +240,11 @@ public record V1RunCommand(
             @JsonProperty("budget_revision") int budgetRevision,
             @JsonProperty("completed_invocation_ids") List<String> completedInvocationIds,
             @JsonProperty("completed_tool_results") List<V1ToolResult> completedToolResults,
-            @JsonProperty("task_plan") JsonNode taskPlan) {
+            @JsonProperty("task_plan") JsonNode taskPlan,
+            @JsonProperty("confirmed_approval_request_ids")
+                    List<String> confirmedApprovalRequestIds,
+            @JsonProperty("rejected_approval_request_ids") List<String> rejectedApprovalRequestIds,
+            @JsonProperty("confirmed_tool_proposals") List<JsonNode> confirmedToolProposals) {
         public RecoveryContext {
             completedInvocationIds =
                     completedInvocationIds == null
@@ -248,6 +252,18 @@ public record V1RunCommand(
                             : List.copyOf(completedInvocationIds);
             completedToolResults =
                     completedToolResults == null ? List.of() : List.copyOf(completedToolResults);
+            confirmedApprovalRequestIds =
+                    confirmedApprovalRequestIds == null
+                            ? List.of()
+                            : List.copyOf(confirmedApprovalRequestIds);
+            rejectedApprovalRequestIds =
+                    rejectedApprovalRequestIds == null
+                            ? List.of()
+                            : List.copyOf(rejectedApprovalRequestIds);
+            confirmedToolProposals =
+                    confirmedToolProposals == null
+                            ? List.of()
+                            : List.copyOf(confirmedToolProposals);
         }
 
         /** 兼容没有多任务恢复计划的旧命令。 */
@@ -267,7 +283,10 @@ public record V1RunCommand(
                     budgetRevision,
                     completedInvocationIds,
                     completedToolResults,
-                    null);
+                    null,
+                    List.of(),
+                    List.of(),
+                    List.of());
         }
     }
 }

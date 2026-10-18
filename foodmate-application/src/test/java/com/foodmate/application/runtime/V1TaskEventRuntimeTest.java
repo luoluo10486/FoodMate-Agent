@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -17,6 +19,7 @@ import com.foodmate.application.runtime.service.impl.V1RuntimeEventServiceImpl;
 import com.foodmate.shared.runtime.V1RunEvent;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
 /** 任务事件必须沿着 Java 认可的任务计划和状态机推进。 */
@@ -46,6 +49,53 @@ class V1TaskEventRuntimeTest {
                         "run.task_waiting_result");
 
         assertEquals("unchanged", result.status());
+    }
+
+    @Test
+    void acceptsAndPersistsMultiTaskCompletionSummaryForSse() throws Exception {
+        RuntimeEventRepository store = store();
+        V1RuntimeEventServiceImpl service = service(store);
+
+        accept(service, store, event(1, "run.routed", routedPayload()), 0, null);
+        accept(service, store, event(2, "run.tasks_planned", plannedPayload()), 1, null);
+        var result =
+                accept(
+                        service,
+                        store,
+                        event(3, "run.completed", completedSummaryPayload()),
+                        2,
+                        null);
+
+        assertEquals("completed", result.status());
+        ArgumentCaptor<String> persistedPayload = ArgumentCaptor.forClass(String.class);
+        verify(store, atLeastOnce())
+                .insertEvent(anyLong(), anyLong(), any(), persistedPayload.capture());
+        assertEquals(
+                1,
+                MAPPER.readTree(
+                                persistedPayload
+                                        .getAllValues()
+                                        .get(persistedPayload.getAllValues().size() - 1))
+                        .path("task_summary")
+                        .path("total")
+                        .asInt());
+    }
+
+    @Test
+    void rejectsInconsistentMultiTaskCompletionSummary() {
+        RuntimeEventRepository store = store();
+        V1RuntimeEventServiceImpl service = service(store);
+
+        accept(service, store, event(1, "run.routed", routedPayload()), 0, null);
+        accept(service, store, event(2, "run.tasks_planned", plannedPayload()), 1, null);
+        ObjectNode payload = completedSummaryPayload();
+        payload.with("task_summary").put("completed", 1);
+
+        var exception =
+                assertThrows(
+                        com.foodmate.shared.runtime.RuntimeException.class,
+                        () -> accept(service, store, event(3, "run.completed", payload), 2, null));
+        assertEquals("RUNTIME_CONTRACT_INVALID", exception.code());
     }
 
     @Test
@@ -191,6 +241,25 @@ class V1TaskEventRuntimeTest {
 
     private static ObjectNode waitingResultPayload() {
         return taskPayload().put("proposal_id", "proposal-1").put("invocation_id", "inv-1");
+    }
+
+    private static ObjectNode completedSummaryPayload() {
+        ObjectNode payload = MAPPER.createObjectNode();
+        payload.put("status", "completed");
+        payload.put("result_type", "failed");
+        ObjectNode summary = payload.putObject("task_summary");
+        summary.put("total", 1);
+        summary.put("completed", 0);
+        summary.put("failed", 1);
+        summary.put("skipped", 0);
+        summary.put("waiting_confirmation", 0);
+        payload.putArray("skipped_reasons");
+        payload.putArray("confirmation_results");
+        payload.putArray("failure_reasons")
+                .addObject()
+                .put("task_id", "task-1")
+                .put("reason", "TASK_FAILED");
+        return payload;
     }
 
     private static String planJson() {

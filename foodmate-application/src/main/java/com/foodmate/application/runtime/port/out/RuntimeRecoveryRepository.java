@@ -12,10 +12,15 @@ public interface RuntimeRecoveryRepository {
 
     List<String> completedInvocationIds(long runId);
 
-    /** Reads idempotently completed Tool Results that can be replayed after Runtime restart. */
+    /** 读取已幂等完成的工具结果，供 Runtime 重启后的任务重建使用。 */
     List<String> completedToolResults(long runId);
 
-    /** Finds active tool-wait dispatches that stopped producing events before a Runtime restart. */
+    /**
+     * Reads only the original confirmation proposals whose approval facts are already confirmed.
+     */
+    List<String> confirmedProposalPayloads(long runId, List<String> approvalRequestIds);
+
+    /** 查找 Runtime 重启前停止产出事件的 active 工具等待派发。 */
     List<RecoveryCandidate> findStaleToolWaitRuns(int staleSeconds, int limit);
 
     void expireDispatch(long dispatchRowId);
