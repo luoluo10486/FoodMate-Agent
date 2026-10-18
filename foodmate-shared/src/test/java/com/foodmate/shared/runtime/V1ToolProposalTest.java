@@ -18,6 +18,7 @@ class V1ToolProposalTest {
                   "proposal_id": "proposal-1",
                   "request_hash": "sha256:request",
                   "run_id": "run-1",
+                  "task_id": "task-2",
                   "proposal_type": "sql_read",
                   "requires_confirmation": false,
                   "payload": {
@@ -31,5 +32,6 @@ class V1ToolProposalTest {
 
         assertFalse(proposal.requiresConfirmation());
         assertEquals("SELECT 1", proposal.payload().statement());
+        assertEquals("task-2", proposal.taskId());
     }
 }

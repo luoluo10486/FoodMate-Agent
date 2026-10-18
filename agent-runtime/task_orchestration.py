@@ -232,6 +232,10 @@ class TaskPlan:
                 return prepared._replace_task(task["task_id"], status="ready", current_task_id=task["task_id"])
         return prepared
 
+    def mark_ready(self, task_id: str) -> "TaskPlan":
+        """外部结果已回注，允许当前任务继续生成下一步提案。"""
+        return self._replace_task(task_id, status="ready", current_task_id=task_id)
+
     def mark_waiting_result(self, task_id: str) -> "TaskPlan":
         return self._replace_task(task_id, status="waiting_result", current_task_id=task_id)
 
@@ -242,6 +246,10 @@ class TaskPlan:
             preview=preview,
             current_task_id=task_id,
         )
+
+    def clear_current(self) -> "TaskPlan":
+        """批量收集多个写任务预览时，允许继续寻找其他就绪任务。"""
+        return TaskPlan(self.tasks, self.version, None)
 
     def mark_completed(self, task_id: str, result: Any) -> "TaskPlan":
         return self._replace_task(task_id, status="completed", result=result, current_task_id=None)

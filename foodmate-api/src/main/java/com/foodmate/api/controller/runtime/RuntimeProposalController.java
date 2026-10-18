@@ -71,7 +71,8 @@ public class RuntimeProposalController {
                                         payload.invocationId(),
                                         payload.idempotencyKey()),
                         body.dispatchId(),
-                        body.attempt());
+                        body.attempt(),
+                        body.taskId());
         String rawPayload;
         try {
             rawPayload = mapper.writeValueAsString(body);

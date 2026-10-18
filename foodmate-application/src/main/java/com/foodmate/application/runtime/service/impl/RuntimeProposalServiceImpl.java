@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Proposal 的持久化执行协调器，防止跳过和工具执行同时获得业务执行权。 */
 @Service
 public class RuntimeProposalServiceImpl implements RuntimeProposalService {
+    private static final Pattern TASK_ID_PATTERN = Pattern.compile("^task-[1-9][0-9]{0,2}$");
     private final ToolGatewayService gateway;
     private final InboxRepository inbox;
     private final ToolSkipRepository skips;
@@ -39,6 +41,7 @@ public class RuntimeProposalServiceImpl implements RuntimeProposalService {
     public ToolGatewayService.ProposalResult execute(V1ToolProposal proposal, String rawPayload) {
         if (proposal == null) throw new IllegalArgumentException("proposal is required");
         String proposalId = required(proposal.proposalId(), "proposal_id");
+        validateTaskId(proposal.taskId());
         String payload = rawPayload == null || rawPayload.isBlank() ? json(proposal) : rawPayload;
         String requestHash =
                 proposal.requestHash() == null || proposal.requestHash().isBlank()
@@ -47,7 +50,8 @@ public class RuntimeProposalServiceImpl implements RuntimeProposalService {
         V1ToolProposal effective = withRequestHash(proposal, requestHash);
         int claimed = inbox.claim(proposalId, requestHash, payload);
         if (claimed == 1) {
-            ToolGatewayService.ProposalResult result = executeClaimed(effective);
+            ToolGatewayService.ProposalResult result =
+                    executeClaimed(effective).withTaskId(effective.taskId());
             complete(proposalId, result);
             return result;
         }
@@ -84,14 +88,15 @@ public class RuntimeProposalServiceImpl implements RuntimeProposalService {
 
     private ToolGatewayService.ProposalResult skipped(V1ToolProposal proposal) {
         return new ToolGatewayService.ProposalResult(
-                proposal.proposalId(),
-                proposal.runId(),
-                "skipped",
-                "TOOL_STEP_SKIPPED",
-                List.of(),
-                null,
-                proposal.toolName(),
-                proposal.confirmationRef());
+                        proposal.proposalId(),
+                        proposal.runId(),
+                        "skipped",
+                        "TOOL_STEP_SKIPPED",
+                        List.of(),
+                        null,
+                        proposal.toolName(),
+                        proposal.confirmationRef())
+                .withTaskId(proposal.taskId());
     }
 
     private ToolGatewayService.ProposalCommand toCommand(V1ToolProposal proposal) {
@@ -134,6 +139,11 @@ public class RuntimeProposalServiceImpl implements RuntimeProposalService {
         return value;
     }
 
+    private static void validateTaskId(String taskId) {
+        if (taskId != null && !TASK_ID_PATTERN.matcher(taskId).matches())
+            throw new IllegalArgumentException("task_id is invalid");
+    }
+
     private static V1ToolProposal withRequestHash(V1ToolProposal proposal, String requestHash) {
         return new V1ToolProposal(
                 proposal.schemaVersion(),
@@ -147,7 +157,8 @@ public class RuntimeProposalServiceImpl implements RuntimeProposalService {
                 proposal.input(),
                 proposal.payload(),
                 proposal.dispatchId(),
-                proposal.attempt());
+                proposal.attempt(),
+                proposal.taskId());
     }
 
     private static String digest(String value) {

@@ -424,7 +424,7 @@ def classify_route(
     except IntentClassificationError as error:
         return _classification_clarification(risk, error.code), list(error.attempts)
 
-    if result.status == "needs_clarification" or len(result.intents) > 1:
+    if result.status == "needs_clarification":
         candidate_names = tuple(item["name"] for item in result.intents)
         intent_tasks = tuple(
             _route_intent_task(item, content, index)
@@ -450,6 +450,29 @@ def classify_route(
                 result.classifier_version,
                 result.intents[0]["entities"] if result.intents else {},
                 clarification_question,
+                candidate_names,
+                intent_tasks,
+            ),
+            attempts,
+        )
+
+    if len(result.intents) > 1:
+        candidate_names = tuple(item["name"] for item in result.intents)
+        intent_tasks = tuple(
+            _route_intent_task(item, content, index)
+            for index, item in enumerate(result.intents, start=1)
+        )
+        return (
+            RouteDecision(
+                candidate_names[0],
+                "complex",
+                risk,
+                result.missing_slots,
+                max((item["confidence"] for item in result.intents), default=None),
+                "MULTIPLE_INTENTS",
+                result.classifier_version,
+                result.intents[0]["entities"],
+                result.clarification_question,
                 candidate_names,
                 intent_tasks,
             ),
@@ -574,7 +597,8 @@ def _intent_context(command: dict[str, Any]) -> list[dict[str, str]]:
 class DeterministicPlanner:
     def plan(self, route: RouteDecision) -> Plan:
         if len(route.intent_tasks) > 1:
-            return Plan(("clarify",), route, intent_tasks=route.intent_tasks)
+            # 多意图的任务图由 TaskPlan 调度；这里仅保留统一答案汇总节点。
+            return Plan(("compose",), route, intent_tasks=route.intent_tasks)
         if route.missing_slots:
             return Plan(("clarify",), route)
         if route.complexity == "simple":
@@ -647,6 +671,10 @@ class StepValidator:
             raise ValueError("STEP_VALIDATION_FAILED: plan route mismatch")
         if plan.steps == ("clarify",) and not route.missing_slots:
             raise ValueError("STEP_VALIDATION_FAILED: clarification has no missing slot")
+        if len(route.intent_tasks) > 1 and route.missing_slots:
+            raise ValueError("STEP_VALIDATION_FAILED: multi-intent plan has unresolved slot")
+        if len(route.intent_tasks) > 1 and plan.steps != ("compose",):
+            raise ValueError("STEP_VALIDATION_FAILED: multi-intent plan must use compose")
         if route.complexity == "complex" and not route.missing_slots and "validate_facts" not in plan.steps:
             raise ValueError("STEP_VALIDATION_FAILED: complex plan lacks fact validation")
         if route.missing_slots and plan.steps != ("clarify",):
@@ -1147,12 +1175,9 @@ def generate_tool_proposals(
             tool_name="food_log_writer",
             confirmation_ref=str(writer.get("confirmation_ref") or ""),
             input=writer.get("input"),
+            task_id=_proposal_task_id(command, route),
         ).as_dict()
-        validate_proposal(Proposal(
-            proposal["proposal_id"], proposal["run_id"], proposal["proposal_type"], proposal["schema_version"],
-            proposal["payload"], proposal["requires_confirmation"], proposal["request_hash"],
-            proposal.get("tool_name"), proposal.get("confirmation_ref"), proposal.get("input"),
-        ))
+        validate_proposal(Proposal(**proposal))
         return [proposal]
     if route.intent == "calculation":
         completed = next(
@@ -1191,6 +1216,7 @@ def generate_tool_proposals(
             requires_confirmation=False,
             tool_name="calculator",
             input={"expression": expression},
+            task_id=_proposal_task_id(command, route),
         ).as_dict()
         validate_proposal(Proposal(**proposal))
         return [proposal]
@@ -1227,6 +1253,7 @@ def generate_tool_proposals(
                 requires_confirmation=False,
                 tool_name="plan_validator",
                 input={"plan": plan},
+                task_id=_proposal_task_id(command, route),
             ).as_dict()
             validate_proposal(Proposal(**proposal))
             return [proposal]
@@ -1253,6 +1280,7 @@ def generate_tool_proposals(
                 requires_confirmation=True,
                 tool_name="meal_plan.save_plan",
                 input={"plan": plan},
+                task_id=_proposal_task_id(command, route),
             ).as_dict()
         validate_proposal(Proposal(**proposal))
         return [proposal]
@@ -1336,21 +1364,9 @@ def generate_tool_proposals(
                         "question": question,
                         "timezone": (plan.time_range or {}).get("timezone", "Asia/Shanghai"),
                     },
+                    task_id=_proposal_task_id(command, route),
                 ).as_dict()
-                validate_proposal(
-                    Proposal(
-                        proposal["proposal_id"],
-                        proposal["run_id"],
-                        proposal["proposal_type"],
-                        proposal["schema_version"],
-                        proposal["payload"],
-                        proposal["requires_confirmation"],
-                        proposal["request_hash"],
-                        proposal.get("tool_name"),
-                        proposal.get("confirmation_ref"),
-                        proposal.get("input"),
-                    )
-                )
+                validate_proposal(Proposal(**proposal))
                 return [proposal]
             if time_result.get("status") != "succeeded":
                 return []
@@ -1385,12 +1401,9 @@ def generate_tool_proposals(
             requires_confirmation=False,
             tool_name="database_query",
             input=input_plan,
+            task_id=_proposal_task_id(command, route),
         ).as_dict()
-        validate_proposal(Proposal(
-            proposal["proposal_id"], proposal["run_id"], proposal["proposal_type"], proposal["schema_version"],
-            proposal["payload"], proposal["requires_confirmation"], proposal["request_hash"],
-            proposal.get("tool_name"), proposal.get("confirmation_ref"), proposal.get("input"),
-        ))
+        validate_proposal(Proposal(**proposal))
         return [proposal]
     statement = str(request["statement"]).strip()
     invocation_id = str(request.get("invocation_id") or "inv_" + hashlib.sha256(statement.encode("utf-8")).hexdigest()[:24])
@@ -1401,12 +1414,45 @@ def generate_tool_proposals(
         schema_version="v1",
         payload={"statement": statement, "invocation_id": invocation_id},
         requires_confirmation=bool(request.get("requires_confirmation", False)),
+        task_id=_proposal_task_id(command, route),
     ).as_dict()
-    validate_proposal(Proposal(
-        proposal["proposal_id"], proposal["run_id"], proposal["proposal_type"], proposal["schema_version"],
-        proposal["payload"], proposal["requires_confirmation"], proposal["request_hash"],
-    ))
+    validate_proposal(Proposal(**proposal))
     return [proposal]
+
+
+def _proposal_task_id(command: dict[str, Any], route: RouteDecision) -> str | None:
+    """从当前调度上下文取任务标识；旧单任务调用仍允许省略。"""
+    explicit = command.get("_task_id")
+    if explicit:
+        return str(explicit)
+    tasks = tuple(route.intent_tasks or ())
+    if len(tasks) == 1:
+        return str(tasks[0].get("task_id") or "") or None
+    return None
+
+
+def route_for_task(route: RouteDecision, task: dict[str, Any]) -> RouteDecision:
+    """将总路由收窄为一个任务，防止工具提案混用其他任务的语义。"""
+    intent = str(task.get("intent") or task.get("name") or "")
+    complexity = (
+        "simple"
+        if intent == "knowledge_qna"
+        or (intent == "record" and len(str(task.get("task_text") or "")) <= 60)
+        else "complex"
+    )
+    return RouteDecision(
+        intent=intent,
+        complexity=complexity,
+        risk_level=str(task.get("risk_level") or route.risk_level),
+        missing_slots=tuple(task.get("missing_slots") or ()),
+        confidence=task.get("confidence"),
+        reason_code=route.reason_code,
+        classifier_version=route.classifier_version,
+        entities=dict(task.get("entities") or {}),
+        clarification_question=None,
+        intent_candidates=(intent,),
+        intent_tasks=(dict(task),),
+    )
 
 
 def generate_food_log_writer_proposal(
@@ -1486,6 +1532,7 @@ def generate_food_log_writer_proposal(
             requires_confirmation=True,
             tool_name="food_log_writer",
             input=input_value,
+            task_id=_proposal_task_id(command, route),
         )
         validate_proposal(Proposal(**proposal.as_dict()))
         return [proposal.as_dict()], attempts
@@ -1557,6 +1604,7 @@ def generate_meal_plan_proposal(
             requires_confirmation=False,
             tool_name="plan_validator",
             input={"plan": plan},
+            task_id=_proposal_task_id(command, route),
         ).as_dict()
         validate_proposal(Proposal(**proposal))
         return [proposal], attempts
@@ -1669,6 +1717,15 @@ def run_deterministic(
         intent_attempts = list(command.get("_intent_attempts") or [])
     else:
         route, intent_attempts = classify_route(command, model_router)
+    task_id = command.get("_task_id")
+    if task_id and route.intent_tasks:
+        task = next(
+            (item for item in route.intent_tasks if str(item.get("task_id")) == str(task_id)),
+            None,
+        )
+        if task is None:
+            raise ValueError("TASK_NOT_FOUND")
+        route = route_for_task(route, task)
     options = command.get("runtime_options") or {}
     context = ContextBuilder(
         int(options.get("context_max_recent_messages", 8)),

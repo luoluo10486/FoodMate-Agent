@@ -17,14 +17,15 @@ public interface ToolGatewayService {
             @JsonProperty("sql_audit_id") String sqlAuditId,
             @JsonProperty("tool_name") String toolName,
             @JsonProperty("confirmation_ref") String confirmationRef,
-            @JsonProperty("skippable") boolean skippable) {
+            @JsonProperty("skippable") boolean skippable,
+            @JsonProperty("task_id") String taskId) {
         public ProposalResult(
                 String proposalId,
                 String runId,
                 String status,
                 String errorCode,
                 List<JsonNode> rows) {
-            this(proposalId, runId, status, errorCode, rows, null, null, null, false);
+            this(proposalId, runId, status, errorCode, rows, null, null, null, false, null);
         }
 
         public ProposalResult(
@@ -34,7 +35,7 @@ public interface ToolGatewayService {
                 String errorCode,
                 List<JsonNode> rows,
                 String sqlAuditId) {
-            this(proposalId, runId, status, errorCode, rows, sqlAuditId, null, null, false);
+            this(proposalId, runId, status, errorCode, rows, sqlAuditId, null, null, false, null);
         }
 
         public ProposalResult(
@@ -45,7 +46,17 @@ public interface ToolGatewayService {
                 List<JsonNode> rows,
                 String sqlAuditId,
                 String toolName) {
-            this(proposalId, runId, status, errorCode, rows, sqlAuditId, toolName, null, false);
+            this(
+                    proposalId,
+                    runId,
+                    status,
+                    errorCode,
+                    rows,
+                    sqlAuditId,
+                    toolName,
+                    null,
+                    false,
+                    null);
         }
 
         public ProposalResult(
@@ -66,7 +77,8 @@ public interface ToolGatewayService {
                     sqlAuditId,
                     toolName,
                     confirmationRef,
-                    false);
+                    false,
+                    null);
         }
 
         /** 返回同一工具结果并附加由 Java 注册表裁决的可跳过标记。 */
@@ -80,6 +92,22 @@ public interface ToolGatewayService {
                     sqlAuditId,
                     toolName,
                     confirmationRef,
+                    value,
+                    taskId);
+        }
+
+        /** 由 Proposal 协调器补回任务归属，避免各工具实现重复改造。 */
+        public ProposalResult withTaskId(String value) {
+            return new ProposalResult(
+                    proposalId,
+                    runId,
+                    status,
+                    errorCode,
+                    rows,
+                    sqlAuditId,
+                    toolName,
+                    confirmationRef,
+                    skippable,
                     value);
         }
     }

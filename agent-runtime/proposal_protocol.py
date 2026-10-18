@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import json
+import re
 from typing import Any
 
 from sql_planner import validate_candidate_sql
@@ -13,6 +14,7 @@ from sql_planner import validate_candidate_sql
 
 MAX_ID_LENGTH = 128
 MAX_STATEMENT_LENGTH = 8_192
+TASK_ID_PATTERN = re.compile(r"^task-[1-9][0-9]{0,2}$")
 
 
 def _request_hash(body: dict[str, Any]) -> str:
@@ -35,6 +37,8 @@ class Proposal:
     input: dict[str, Any] | None = None
     dispatch_id: str | None = None
     attempt: int | None = None
+    # 多意图请求中的任务归属；旧单任务消息可以暂时不携带该字段。
+    task_id: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         body = {
@@ -55,6 +59,8 @@ class Proposal:
             body["dispatch_id"] = self.dispatch_id
         if self.attempt is not None:
             body["attempt"] = self.attempt
+        if self.task_id is not None:
+            body["task_id"] = self.task_id
         body["request_hash"] = self.request_hash or _request_hash(body)
         return body
 
@@ -72,6 +78,8 @@ def validate_proposal(proposal: Proposal) -> None:
         raise ValueError("PROPOSAL_DISPATCH_ID_INVALID")
     if proposal.attempt is not None and proposal.attempt < 1:
         raise ValueError("PROPOSAL_ATTEMPT_INVALID")
+    if proposal.task_id is not None and not TASK_ID_PATTERN.fullmatch(proposal.task_id):
+        raise ValueError("PROPOSAL_TASK_ID_INVALID")
     invocation_id = str(proposal.payload.get("invocation_id", ""))
     if not invocation_id or len(invocation_id) > MAX_ID_LENGTH:
         raise ValueError("PROPOSAL_INVOCATION_ID_REQUIRED")
@@ -162,6 +170,8 @@ def validate_proposal(proposal: Proposal) -> None:
             canonical["dispatch_id"] = proposal.dispatch_id
         if proposal.attempt is not None:
             canonical["attempt"] = proposal.attempt
+        if proposal.task_id is not None:
+            canonical["task_id"] = proposal.task_id
         if proposal.request_hash != _request_hash(canonical):
             raise ValueError("PROPOSAL_REQUEST_HASH_INVALID")
 
@@ -174,6 +184,12 @@ def bind_dispatch(proposal: dict[str, Any], dispatch_id: str, attempt: int) -> d
     bound.pop("request_hash", None)
     bound["dispatch_id"] = dispatch_id
     bound["attempt"] = attempt
+    task_id = bound.get("task_id")
+    if task_id:
+        suffix = ":" + str(task_id)
+        proposal_id = str(bound.get("proposal_id") or "")
+        if not proposal_id.endswith(suffix):
+            bound["proposal_id"] = proposal_id[: MAX_ID_LENGTH - len(suffix)] + suffix
     bound["request_hash"] = _request_hash(bound)
     validate_proposal(Proposal(**bound))
     return bound

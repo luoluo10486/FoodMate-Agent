@@ -205,7 +205,7 @@ class IntentClassifierTests(TestCase):
         self.assertEqual(("analysis", "planning"), route.intent_candidates)
         self.assertEqual(("intent",), route.missing_slots)
 
-    def test_ready_multi_intent_is_preserved_as_structured_tasks_and_safely_clarified(self):
+    def test_ready_multi_intent_is_preserved_as_structured_tasks_for_serial_execution(self):
         first = json.loads(_response())['intents'][0]
         second = dict(
             first,
@@ -230,10 +230,10 @@ class IntentClassifierTests(TestCase):
                 {"message": {"content": "分析饮食并制定计划"}}, router
             )
 
-        self.assertEqual("clarification", route.intent)
+        self.assertEqual("analysis", route.intent)
         self.assertEqual("MULTIPLE_INTENTS", route.reason_code)
         self.assertEqual(("analysis", "planning"), route.intent_candidates)
-        self.assertEqual(("intent",), route.missing_slots)
+        self.assertEqual((), route.missing_slots)
         self.assertEqual(2, len(route.intent_tasks))
         self.assertEqual("task-1", route.intent_tasks[0]["task_id"])
         self.assertEqual("planning", route.intent_tasks[1]["intent"])

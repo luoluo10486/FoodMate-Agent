@@ -921,6 +921,28 @@ class RuntimeContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "PROPOSAL_REQUEST_HASH_INVALID"):
             validate_proposal(Proposal(**payload))
 
+    def test_task_id_is_part_of_proposal_hash_and_contract(self):
+        first = Proposal(
+            "p-task-1",
+            "r1",
+            "tool",
+            "v1",
+            {"invocation_id": "inv-1", "idempotency_key": "key-1"},
+            False,
+            tool_name="calculator",
+            input={"expression": "1 + 1"},
+            task_id="task-1",
+        ).as_dict()
+        second = dict(first, task_id="task-2")
+        second.pop("request_hash")
+        second["request_hash"] = Proposal(**second).as_dict()["request_hash"]
+
+        self.assertNotEqual(first["request_hash"], second["request_hash"])
+        validate_proposal(Proposal(**first))
+        validate_proposal(Proposal(**second))
+        with self.assertRaisesRegex(ValueError, "PROPOSAL_TASK_ID_INVALID"):
+            validate_proposal(Proposal(**dict(first, task_id="task-0")))
+
     def test_execute_reinjects_tool_result_before_follow_up_run(self):
         events, published, commands = [], [], []
         proposal = Proposal("p1", "r1", "sql_read", "v1", {"statement": "SELECT 1", "invocation_id": "inv-1"}).as_dict()

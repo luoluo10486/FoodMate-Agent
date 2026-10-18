@@ -16,7 +16,36 @@ public record V1ToolResult(
         List<JsonNode> rows,
         @JsonProperty("sql_audit_id") String sqlAuditId,
         @JsonProperty("tool_name") String toolName,
-        @JsonProperty("confirmation_ref") String confirmationRef) {
+        @JsonProperty("confirmation_ref") String confirmationRef,
+        @JsonProperty("task_id") String taskId) {
+    /** 保持旧版完整构造方式兼容；新结果可回传对应的多意图任务。 */
+    public V1ToolResult(
+            String schemaVersion,
+            String proposalId,
+            String requestHash,
+            String runId,
+            String invocationId,
+            String status,
+            String errorCode,
+            List<JsonNode> rows,
+            String sqlAuditId,
+            String toolName,
+            String confirmationRef) {
+        this(
+                schemaVersion,
+                proposalId,
+                requestHash,
+                runId,
+                invocationId,
+                status,
+                errorCode,
+                rows,
+                sqlAuditId,
+                toolName,
+                confirmationRef,
+                null);
+    }
+
     public V1ToolResult(
             String schemaVersion,
             String proposalId,
@@ -35,6 +64,7 @@ public record V1ToolResult(
                 status,
                 errorCode,
                 rows,
+                null,
                 null,
                 null,
                 null);
@@ -61,6 +91,7 @@ public record V1ToolResult(
                 rows,
                 sqlAuditId,
                 null,
+                null,
                 null);
     }
 
@@ -86,6 +117,7 @@ public record V1ToolResult(
                 rows,
                 sqlAuditId,
                 toolName,
+                null,
                 null);
     }
 }

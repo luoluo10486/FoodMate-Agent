@@ -20,7 +20,8 @@ public record RuntimeProposalRequest(
         Payload payload,
         String requestHash,
         String dispatchId,
-        int attempt) {
+        int attempt,
+        String taskId) {
     /** 工具提案中的调用载荷。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

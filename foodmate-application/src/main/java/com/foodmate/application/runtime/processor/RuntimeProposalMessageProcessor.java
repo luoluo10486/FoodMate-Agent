@@ -12,6 +12,7 @@ import com.foodmate.application.runtime.service.RuntimeProposalService;
 import com.foodmate.application.runtime.service.ToolGatewayService;
 import com.foodmate.shared.runtime.V1ToolProposal;
 import com.foodmate.shared.runtime.V1ToolResult;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -24,6 +25,7 @@ import org.springframework.stereotype.Service;
 @Service
 @ConditionalOnBean(MessagePublisherPort.class)
 public class RuntimeProposalMessageProcessor implements MqMessageHandler {
+    private static final Pattern TASK_ID_PATTERN = Pattern.compile("^task-[1-9][0-9]{0,2}$");
     private static final Logger log =
             LoggerFactory.getLogger(RuntimeProposalMessageProcessor.class);
     private final RuntimeProposalService proposals;
@@ -59,6 +61,7 @@ public class RuntimeProposalMessageProcessor implements MqMessageHandler {
             V1ToolProposal proposal = mapper.readValue(body, V1ToolProposal.class);
             String proposalId = requiredText(proposal.proposalId());
             String requestHash = requiredText(proposal.requestHash());
+            taskId(proposal.taskId());
             String invocationId = invocationId(proposal.payload());
             ToolGatewayService.ProposalResult result = proposals.execute(proposal, body);
             if (metrics != null)
@@ -80,7 +83,8 @@ public class RuntimeProposalMessageProcessor implements MqMessageHandler {
                                     result.rows(),
                                     result.sqlAuditId(),
                                     result.toolName(),
-                                    result.confirmationRef()));
+                                    result.confirmationRef(),
+                                    result.taskId() == null ? proposal.taskId() : result.taskId()));
             try {
                 MessagePublisherPort.PublishResult published =
                         publisher.publish(
@@ -146,5 +150,11 @@ public class RuntimeProposalMessageProcessor implements MqMessageHandler {
     private static String invocationId(V1ToolProposal.Payload payload) {
         if (payload == null) throw new IllegalArgumentException("proposal payload is invalid");
         return requiredText(payload.invocationId());
+    }
+
+    private static String taskId(String value) {
+        if (value != null && !TASK_ID_PATTERN.matcher(value).matches())
+            throw new IllegalArgumentException("proposal task_id is invalid");
+        return value;
     }
 }

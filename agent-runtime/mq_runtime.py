@@ -252,11 +252,19 @@ class RocketMqProposalPublisher:
         else:
             payload = dict(proposal)
             required = Proposal(
-                str(payload.get("proposal_id", "")), str(payload.get("run_id", "")),
-                str(payload.get("proposal_type", "")), str(payload.get("schema_version", "")),
-                dict(payload.get("payload") or {}), bool(payload.get("requires_confirmation", True)),
-                str(payload.get("request_hash", "")),
-                payload.get("tool_name"), payload.get("confirmation_ref"), payload.get("input"),
+                proposal_id=str(payload.get("proposal_id", "")),
+                run_id=str(payload.get("run_id", "")),
+                proposal_type=str(payload.get("proposal_type", "")),
+                schema_version=str(payload.get("schema_version", "")),
+                payload=dict(payload.get("payload") or {}),
+                requires_confirmation=bool(payload.get("requires_confirmation", True)),
+                request_hash=str(payload.get("request_hash", "")),
+                tool_name=payload.get("tool_name"),
+                confirmation_ref=payload.get("confirmation_ref"),
+                input=payload.get("input"),
+                dispatch_id=payload.get("dispatch_id"),
+                attempt=payload.get("attempt"),
+                task_id=payload.get("task_id"),
             )
             validate_proposal(required)
             payload = required.as_dict()
@@ -271,6 +279,8 @@ class RocketMqProposalPublisher:
         message.add_property("foodmate_run_id", payload["run_id"])
         message.add_property("foodmate_proposal_id", payload["proposal_id"])
         message.add_property("foodmate_request_hash", payload["request_hash"])
+        if payload.get("task_id"):
+            message.add_property("foodmate_task_id", payload["task_id"])
         with self._producer_lock:
             receipt = self.producer.send(message)
             self.outbox.ack(entry_id)

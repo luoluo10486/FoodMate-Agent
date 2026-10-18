@@ -570,9 +570,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
         return result.toString();
     }
 
-    /**
-     * Java 重新校验 Python 的任务图；分类结果只能选择流程，不能直接获得执行权限。
-     */
+    /** Java 重新校验 Python 的任务图；分类结果只能选择流程，不能直接获得执行权限。 */
     private void validateRoutedTasks(V1RunEvent event) {
         if (!"run.routed".equals(event.eventType())
                 || event.payload() == null

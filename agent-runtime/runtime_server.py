@@ -25,6 +25,7 @@ from agent_core import (
     RouteDecision,
     classify_route,
     run_deterministic,
+    route_for_task,
     split_answer,
 )
 from eval.metrics import EvalMetrics, RuntimeMetrics
@@ -455,7 +456,7 @@ def emit(command, event_id, sequence, event_type, payload=None):
 
 
 def _on_result(result: dict):
-    """只按 proposal_id 暂存一次结果，真正的业务幂等由 Redis Result Inbox 保证。"""
+    """按提案和任务双重校验结果，Redis Inbox 负责跨进程幂等。"""
     proposal_id = str(result.get("proposal_id", ""))
     if not proposal_id:
         return
@@ -464,6 +465,14 @@ def _on_result(result: dict):
         expected_hash = pending.get("request_hash") if pending else None
         result_hash = result.get("request_hash")
         if expected_hash and result_hash and result_hash != expected_hash:
+            return
+        expected_task_id = pending.get("task_id") if pending else None
+        result_task_id = result.get("task_id")
+        if (
+            expected_task_id
+            and pending.get("task_id_required")
+            and result_task_id != expected_task_id
+        ):
             return
         if proposal_id not in _result_waiters:
             _result_waiters[proposal_id] = dict(result)
@@ -542,6 +551,7 @@ def _on_skip(command: dict) -> bool:
                 "skippable": True,
                 "skip_id": skip_id,
                 "request_hash": pending["request_hash"],
+                "task_id": pending.get("task_id"),
             }
             _result_condition.notify_all()
         return True
@@ -550,6 +560,8 @@ def _on_skip(command: dict) -> bool:
 def _enrich_tool_result(result: dict, proposal: dict) -> dict:
     """Attach only proposal metadata needed by the follow-up Composer."""
     enriched = dict(result)
+    if proposal.get("task_id") and not enriched.get("task_id"):
+        enriched["task_id"] = proposal["task_id"]
     tool_name = str(proposal.get("tool_name") or "")
     if tool_name and not enriched.get("tool_name"):
         enriched["tool_name"] = tool_name
@@ -578,7 +590,10 @@ def _task_plan_payload(command: dict) -> dict[str, object] | None:
 
 
 def _save_tool_wait_checkpoint(
-    command: dict, proposals: list[dict], completed_invocation_ids: list[str] | None = None
+    command: dict,
+    proposals: list[dict],
+    completed_invocation_ids: list[str] | None = None,
+    task_plan: TaskPlan | None = None,
 ) -> dict[str, object]:
     """Persist the only resumable boundary before a Java-owned tool invocation."""
     budget = ((command.get("runtime_options") or {}).get("budget_snapshot") or command.get("budget_snapshot") or {})
@@ -597,9 +612,9 @@ def _save_tool_wait_checkpoint(
         "pending_proposals": proposals,
         "event_seq": 1,
     }
-    task_plan = _task_plan_payload(command)
-    if task_plan is not None:
-        checkpoint["task_plan"] = task_plan
+    task_snapshot = task_plan.as_dict() if isinstance(task_plan, TaskPlan) else _task_plan_payload(command)
+    if task_snapshot is not None:
+        checkpoint["task_plan"] = task_snapshot
     version = _checkpoint.save(f"{command['run_id']}:{command['dispatch_id']}", checkpoint)
     # Keep the event-referenced boundary immutable even when the live technical
     # checkpoint advances after a Java Tool Result is applied.
@@ -629,7 +644,9 @@ def _mark_tool_results_applied(command: dict, results: list[dict]) -> None:
     _checkpoint.save(key, checkpoint, version)
 
 
-def _save_clarification_checkpoint(command: dict) -> dict[str, object]:
+def _save_clarification_checkpoint(
+    command: dict, task_plan: TaskPlan | None = None
+) -> dict[str, object]:
     """Persist a small, deterministic boundary that Java can reconcile and resume."""
     options = command.get("runtime_options") or {}
     budget = options.get("budget_snapshot") or command.get("budget_snapshot") or {}
@@ -647,9 +664,9 @@ def _save_clarification_checkpoint(command: dict) -> dict[str, object]:
         "pending_proposals": [],
         "event_seq": 2,
     }
-    task_plan = _task_plan_payload(command)
-    if task_plan is not None:
-        checkpoint["task_plan"] = task_plan
+    task_snapshot = task_plan.as_dict() if isinstance(task_plan, TaskPlan) else _task_plan_payload(command)
+    if task_snapshot is not None:
+        checkpoint["task_plan"] = task_snapshot
     version = _checkpoint.save(f"{command['run_id']}:{command['dispatch_id']}", checkpoint)
     return _checkpoint_event_payload(checkpoint, version, [])
 
@@ -675,6 +692,332 @@ def _checkpoint_event_payload(
         "pending_task_ids": (checkpoint.get("task_plan") or {}).get("pending_task_ids", []),
         "task_results_digest": (checkpoint.get("task_plan") or {}).get("task_results_digest"),
     }
+
+
+def _execute_multi_task(
+    command: dict,
+    route: RouteDecision,
+    task_plan: TaskPlan,
+    next_sequence: int,
+) -> None:
+    """在一个 AgentRun 内串行推进多个任务，并集中收集写入确认预览。"""
+    prefix = str(command["dispatch_id"])
+    started = time.monotonic()
+    command = dict(command)
+    command["_multi_task"] = True
+    task_plan = task_plan.prepare_next()
+    all_results: list[dict] = []
+    task_answers: dict[str, str] = {}
+    task_attempts = list(command.get("_intent_attempts") or [])
+    approvals: list[dict] = []
+
+    def emit_task(event_type: str, payload: dict, suffix: str) -> None:
+        nonlocal next_sequence
+        emit(command, f"{prefix}-{suffix}-{next_sequence}", next_sequence, event_type, payload)
+        next_sequence += 1
+
+    def observe_context(context) -> None:
+        emit_task("run.context_assembled", _context_source_payload(context), "context")
+
+    def task_command(task: dict, task_results: list[dict]) -> dict:
+        scoped = dict(command)
+        scoped["_task_id"] = str(task["task_id"])
+        scoped["_classified_route"] = route_for_task(route, task)
+        scoped["_intent_attempts"] = []
+        scoped["message"] = dict(command.get("message") or {})
+        scoped["message"]["content"] = str(task["task_text"])
+        authorized = dict(command.get("authorized_context") or {})
+        requests = authorized.get("task_requests")
+        if isinstance(requests, dict) and isinstance(requests.get(task["task_id"]), dict):
+            authorized.update(requests[task["task_id"]])
+        authorized["tool_results"] = task_results
+        authorized["completed_task_results"] = [
+            item for item in all_results if item.get("task_id") != task["task_id"]
+        ]
+        scoped["authorized_context"] = authorized
+        scoped["_checkpoint_key"] = f"{command['run_id']}:{command['dispatch_id']}:state"
+        scoped["_context_observer"] = observe_context
+        return scoped
+
+    def save_task_checkpoint(plan: TaskPlan, proposals: list[dict] | None = None) -> None:
+        nonlocal next_sequence
+        if proposals:
+            payload = _save_tool_wait_checkpoint(
+                command,
+                proposals,
+                [
+                    str(item.get("invocation_id"))
+                    for item in all_results
+                    if item.get("invocation_id")
+                ],
+                task_plan=plan,
+            )
+        else:
+            payload = _save_clarification_checkpoint(command, task_plan=plan)
+        emit(command, f"{prefix}-checkpoint-{next_sequence}", next_sequence, "run.checkpoint_saved", payload)
+        next_sequence += 1
+
+    def publish_task_proposals(
+        task: dict, plan: TaskPlan, proposals: list[dict]
+    ) -> tuple[TaskPlan, list[dict], dict | None]:
+        nonlocal next_sequence
+        bound = [
+            bind_dispatch(item, str(command["dispatch_id"]), int(command["attempt"]))
+            for item in proposals
+        ]
+        plan = plan.mark_waiting_result(str(task["task_id"]))
+        save_task_checkpoint(plan, bound)
+        results: list[dict] = []
+        approval_result = None
+        for proposal in bound:
+            proposal_id = str(proposal["proposal_id"])
+            pending = {
+                "run_id": str(command["run_id"]),
+                "dispatch_id": str(command["dispatch_id"]),
+                "attempt": int(command["attempt"]),
+                "invocation_id": str(proposal["payload"]["invocation_id"]),
+                "request_hash": str(proposal["request_hash"]),
+                "tool_name": str(proposal.get("tool_name") or proposal.get("proposal_type") or ""),
+                "task_id": proposal.get("task_id"),
+                "task_id_required": True,
+            }
+            with _lock:
+                _active_proposals[proposal_id] = pending
+            emit_task(
+                "run.task_waiting_result",
+                {
+                    "task_id": task["task_id"],
+                    "proposal_id": proposal_id,
+                    "invocation_id": proposal["payload"].get("invocation_id"),
+                },
+                "task-waiting-result",
+            )
+            emit_task(
+                "run.tool_started",
+                {
+                    "task_id": task["task_id"],
+                    "proposal_id": proposal_id,
+                    "invocation_id": proposal["payload"].get("invocation_id"),
+                    "tool_type": proposal.get("proposal_type"),
+                    "tool_name": proposal.get("tool_name"),
+                },
+                "tool-started",
+            )
+            try:
+                if _proposal_publisher is None:
+                    raise RuntimeError("TOOL_RUNTIME_UNAVAILABLE")
+                _proposal_publisher.publish(proposal)
+                result = _await_result(
+                    proposal_id,
+                    float(os.getenv("FOODMATE_AGENT_TOOL_RESULT_TIMEOUT_SECONDS", "30")),
+                )
+                result = _enrich_tool_result(result, proposal)
+                if proposal.get("task_id") and result.get("task_id") != proposal.get("task_id"):
+                    raise ValueError("TASK_RESULT_MISMATCH")
+                results.append(result)
+                emit_task(
+                    "run.tool_finished",
+                    {
+                        "task_id": task["task_id"],
+                        "proposal_id": proposal_id,
+                        "invocation_id": proposal["payload"].get("invocation_id"),
+                        "tool_name": result.get("tool_name") or proposal.get("tool_name"),
+                        "status": result.get("status"),
+                        "error_code": result.get("error_code"),
+                    },
+                    "tool-finished",
+                )
+                if (
+                    result.get("status") == "confirmation_required"
+                    and result.get("confirmation_ref")
+                ):
+                    approval_result = result
+            finally:
+                with _lock:
+                    _active_proposals.pop(proposal_id, None)
+        return plan, results, approval_result
+
+    while not task_plan.all_terminal():
+        task_plan = task_plan.prepare_next()
+        current_task_id = task_plan.current_task_id
+        if current_task_id is None:
+            break
+        task = task_plan.task(current_task_id)
+        emit_task(
+            "run.task_started",
+            {
+                "task_id": current_task_id,
+                "source_order": task["source_order"],
+                "intent": task["intent"],
+            },
+            "task-started",
+        )
+        task_results = [
+            item for item in all_results if item.get("task_id") == current_task_id
+        ]
+        waiting_confirmation = False
+        while True:
+            execution = run_deterministic(
+                task_command(task, task_results),
+                _checkpoint,
+                model_router=_model_router,
+            )
+            task_attempts.extend(execution.model_attempts)
+            if not execution.proposals:
+                answer = str(execution.answer or "").strip()
+                if execution.route.missing_slots:
+                    task_plan = task_plan.mark_waiting_confirmation(
+                        current_task_id,
+                        {"missing_slots": list(execution.route.missing_slots)},
+                    )
+                    save_task_checkpoint(task_plan)
+                    emit_task(
+                        "run.eval_decided",
+                        _eval_payload(execution),
+                        "task-eval",
+                    )
+                    emit_task(
+                        "run.clarification_requested",
+                        {
+                            "task_id": current_task_id,
+                            "missing_slots": list(execution.route.missing_slots),
+                            "reason": "REQUIRED_PARAMETER_MISSING",
+                            "clarification_question": execution.route.clarification_question,
+                        },
+                        "task-clarification",
+                    )
+                    return
+                task_answers[current_task_id] = answer
+                task_plan = task_plan.mark_completed(
+                    current_task_id,
+                    {
+                        "status": "succeeded"
+                        if execution.eval.result == "pass"
+                        else "degraded",
+                        "answer": answer,
+                        "results": list(task_results),
+                    },
+                )
+                emit_task(
+                    "run.task_completed",
+                    {"task_id": current_task_id, "status": "completed"},
+                    "task-completed",
+                )
+                save_task_checkpoint(task_plan)
+                break
+
+            task_plan, results, approval = publish_task_proposals(
+                task, task_plan, execution.proposals
+            )
+            all_results.extend(results)
+            task_results.extend(results)
+            if approval is not None:
+                preview = {
+                    "task_id": current_task_id,
+                    "tool_name": approval.get("tool_name"),
+                    "confirmation_ref": approval.get("confirmation_ref"),
+                    "details": (approval.get("rows") or [{}])[0],
+                }
+                approvals.append(preview)
+                task_plan = task_plan.mark_waiting_confirmation(current_task_id, preview).clear_current()
+                save_task_checkpoint(task_plan)
+                emit_task(
+                    "run.task_waiting_confirmation",
+                    preview,
+                    "task-waiting-confirmation",
+                )
+                waiting_confirmation = True
+                break
+            failed_result = next(
+                (
+                    item
+                    for item in results
+                    if item.get("status")
+                    in {"failed", "rejected", "denied", "superseded"}
+                ),
+                None,
+            )
+            if failed_result is not None:
+                task_plan = task_plan.mark_failed(
+                    current_task_id,
+                    str(failed_result.get("error_code") or "TOOL_EXECUTION_FAILED"),
+                )
+                emit_task(
+                    "run.task_failed",
+                    {
+                        "task_id": current_task_id,
+                        "error_code": failed_result.get("error_code"),
+                    },
+                    "task-failed",
+                )
+                save_task_checkpoint(task_plan)
+                break
+            task_plan = task_plan.mark_ready(current_task_id)
+
+        if waiting_confirmation:
+            continue
+
+    if approvals:
+        emit_task(
+            "run.eval_decided",
+            {"result": "pass", "reason": "TASK_CONFIRMATION_REQUIRED", "score": None},
+            "approval-eval",
+        )
+        emit_task(
+            "run.clarification_requested",
+            {
+                "reason": "TOOL_CONFIRMATION_REQUIRED",
+                "confirmation_scope": "run",
+                "approval_request_ids": [item["confirmation_ref"] for item in approvals],
+                "task_previews": approvals,
+            },
+            "approval-required",
+        )
+        return
+
+    for index, attempt in enumerate(task_attempts, start=1):
+        emit_task("run.model_usage", attempt.event_payload(), f"model-{index}")
+    answer_parts = []
+    for task in sorted(task_plan.tasks, key=lambda item: item["source_order"]):
+        task_id = str(task["task_id"])
+        status = task.get("status")
+        if status == "completed":
+            answer_parts.append(f"{task['task_text']}：{task_answers.get(task_id, '已完成。')}")
+        elif status == "failed":
+            answer_parts.append(f"{task['task_text']}：处理失败（{task.get('error_code') or '未知错误'}）。")
+        elif status == "skipped":
+            answer_parts.append(f"{task['task_text']}：因依赖任务失败而跳过。")
+    answer = "\n".join(answer_parts) or "本次请求没有可交付的任务结果。"
+    emit_task(
+        "run.eval_decided",
+        {"result": "pass", "reason": "MULTI_TASK_RESULTS_READY", "score": 1.0},
+        "eval",
+    )
+    next_sequence = _emit_answer_chunks(command, prefix, next_sequence, answer)
+    emit(
+        command,
+        f"{prefix}-completed",
+        next_sequence,
+        "run.completed",
+        {
+            "answer": answer,
+            "status": "completed",
+            "result_type": "partial" if any(item.get("status") in {"failed", "skipped"} for item in task_plan.tasks) else "normal",
+            "task_plan": task_plan.as_dict(),
+            "task_results": all_results,
+            "workflow": {"mode": "multi_task_serial"},
+            "usage": {
+                "model_calls": len(task_attempts),
+                "tokens": sum(attempt.total_tokens or 0 for attempt in task_attempts),
+                "cost_cny": float(sum((attempt.cost_cny or 0) for attempt in task_attempts)),
+            },
+        },
+    )
+    _eval_metrics.record(
+        "pass",
+        "MULTI_TASK_RESULTS_READY",
+        int((time.monotonic() - started) * 1000),
+    )
 
 
 def execute(command):
@@ -718,6 +1061,9 @@ def execute(command):
                 task_plan.as_dict(),
             )
             next_sequence = 4
+            if not route.missing_slots:
+                _execute_multi_task(command, route, task_plan, next_sequence)
+                return
         execution_command = dict(command)
         execution_command["_checkpoint_key"] = (
             str(command["run_id"]) + ":" + str(command["dispatch_id"]) + ":state"
@@ -779,6 +1125,8 @@ def execute(command):
                     "invocation_id": str(proposal["payload"]["invocation_id"]),
                     "request_hash": str(proposal["request_hash"]),
                     "tool_name": str(proposal.get("tool_name") or proposal.get("proposal_type") or ""),
+                    "task_id": proposal.get("task_id"),
+                    "task_id_required": bool(command.get("_multi_task")),
                 }
                 with _lock:
                     _active_proposals[proposal_id] = pending
@@ -789,6 +1137,7 @@ def execute(command):
                          "run.tool_started", {
                              "proposal_id": proposal_id,
                              "invocation_id": proposal.get("payload", {}).get("invocation_id"),
+                             "task_id": proposal.get("task_id"),
                              "tool_type": proposal.get("proposal_type"),
                              "tool_name": proposal.get("tool_name"),
                          })
@@ -804,6 +1153,7 @@ def execute(command):
                          "run.tool_finished", {
                              "proposal_id": proposal_id,
                              "invocation_id": proposal.get("payload", {}).get("invocation_id"),
+                             "task_id": proposal.get("task_id"),
                              "tool_name": result.get("tool_name") or proposal.get("tool_name"),
                              "status": result.get("status"),
                              "error_code": result.get("error_code"),
