@@ -380,11 +380,21 @@ class RuntimeContractTests(unittest.TestCase):
         response = json.dumps(
             {
                 "status": "needs_clarification",
-                "intents": [{"name": "record", "confidence": 0.54, "entities": entities}],
+                "intents": [{
+                    "task_id": "task-1",
+                    "source_order": 1,
+                    "task_text": "我今天吃了牛肉",
+                    "name": "record",
+                    "confidence": 0.54,
+                    "entities": entities,
+                    "missing_slots": ["intent"],
+                    "risk_level": "low",
+                    "depends_on": []
+                }],
                 "missing_slots": ["intent"],
                 "clarification_question": "你是想记录这条饮食，还是查询它的营养信息？",
                 "reason_code": "LOW_CONFIDENCE",
-                "classifier_version": "intent-v1",
+                "classifier_version": "intent-v2",
             },
             ensure_ascii=False,
         )

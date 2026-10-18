@@ -38,12 +38,12 @@ class PromptTemplateTests(TestCase):
 
         self.assertEqual("帮我查最近七天的热量", prompt["user_message"])
         self.assertEqual([], prompt["conversation_context"])
-        self.assertEqual("intent-v1", prompt["classifier_version"])
+        self.assertEqual("intent-v2", prompt["classifier_version"])
         with self.assertRaisesRegex(PromptTemplateError, "PROMPT_TEMPLATE_INPUT_INVALID"):
             render_prompt("intent_classifier", user_message="问题", conversation_context=[], extra="x")
 
     def test_contract_version_is_read_from_intent_template_metadata(self):
-        self.assertEqual("intent-v1", prompt_contract_version("intent_classifier"))
+        self.assertEqual("intent-v2", prompt_contract_version("intent_classifier"))
 
     def test_templates_include_intent_guidance_output_contracts_and_examples(self):
         intent = load_prompt_template("intent_classifier")["payload"]

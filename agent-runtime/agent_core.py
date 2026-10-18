@@ -104,6 +104,8 @@ class RouteDecision:
     entities: dict[str, str | None] = field(default_factory=dict)
     clarification_question: str | None = None
     intent_candidates: tuple[str, ...] = ()
+    # Structured sub-intents retained for multi-intent routing.
+    intent_tasks: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,7 @@ class Plan:
     steps: tuple[str, ...]
     route: RouteDecision
     plan_version: str = "m1-4-deterministic-plan-v1"
+    intent_tasks: tuple[dict[str, Any], ...] = ()
 
 
 WORKFLOW_EDGES: dict[str, frozenset[str]] = {
@@ -372,6 +375,17 @@ def classify_route(
     mode = os.getenv("FOODMATE_AGENT_INTENT_CLASSIFIER_MODE", "llm").strip().lower()
     if mode == "stub":
         route = DeterministicRouter().route(content)
+        task = {
+            "task_id": "task-1",
+            "source_order": 1,
+            "task_text": content,
+            "intent": route.intent,
+            "confidence": None,
+            "entities": {},
+            "missing_slots": list(route.missing_slots),
+            "risk_level": route.risk_level,
+            "depends_on": [],
+        }
         return (
             RouteDecision(
                 route.intent,
@@ -384,6 +398,7 @@ def classify_route(
                 {},
                 None,
                 (route.intent,),
+                (task,),
             ),
             [],
         )
@@ -409,20 +424,34 @@ def classify_route(
     except IntentClassificationError as error:
         return _classification_clarification(risk, error.code), list(error.attempts)
 
-    if result.status == "needs_clarification":
+    if result.status == "needs_clarification" or len(result.intents) > 1:
         candidate_names = tuple(item["name"] for item in result.intents)
+        intent_tasks = tuple(
+            _route_intent_task(item, content, index)
+            for index, item in enumerate(result.intents, start=1)
+        )
+        missing_slots = result.missing_slots
+        clarification_question = result.clarification_question
+        reason_code = result.reason_code
+        if len(intent_tasks) > 1:
+            missing_slots = ("intent",)
+            clarification_question = clarification_question or (
+                "你希望我先处理哪些事项：" + "、".join(candidate_names) + "？"
+            )
+            reason_code = "MULTIPLE_INTENTS"
         return (
             RouteDecision(
                 candidate_names[0] if len(candidate_names) == 1 else "clarification",
                 "simple",
                 risk,
-                result.missing_slots,
+                missing_slots,
                 max((item["confidence"] for item in result.intents), default=None),
-                result.reason_code,
+                reason_code,
                 result.classifier_version,
                 result.intents[0]["entities"] if result.intents else {},
-                result.clarification_question,
+                clarification_question,
                 candidate_names,
+                intent_tasks,
             ),
             attempts,
         )
@@ -446,9 +475,44 @@ def classify_route(
             classified["entities"],
             None,
             (intent,),
+            (
+                {
+                    "task_id": "task-1",
+                    "source_order": 1,
+                    "task_text": content,
+                    "intent": intent,
+                    "confidence": classified["confidence"],
+                    "entities": dict(classified["entities"]),
+                    "missing_slots": list(classified.get("missing_slots", ())),
+                    "risk_level": _merge_risk_level(risk, classified.get("risk_level")),
+                    "depends_on": list(classified.get("depends_on", ())),
+                },
+            ),
         ),
         attempts,
     )
+
+
+def _route_intent_task(item: dict[str, Any], content: str, fallback_order: int) -> dict[str, Any]:
+    """将模型任务转换为运行时任务，并重新应用确定性的安全风险规则。"""
+    return {
+        "task_id": str(item.get("task_id") or f"task-{fallback_order}"),
+        "source_order": int(item.get("source_order") or fallback_order),
+        "task_text": str(item.get("task_text") or content).strip(),
+        "intent": item["name"],
+        "confidence": item["confidence"],
+        "entities": dict(item["entities"]),
+        "missing_slots": list(item.get("missing_slots", ())),
+        "risk_level": _merge_risk_level(_risk_level(content), item.get("risk_level")),
+        "depends_on": list(item.get("depends_on", ())),
+    }
+
+
+def _merge_risk_level(content_risk: str, classified_risk: Any) -> str:
+    """模型不能降低确定性高风险判定，只能被安全规则提升。"""
+    if content_risk == "high" or classified_risk == "high":
+        return "high"
+    return "low"
 
 
 def _risk_level(content: str) -> str:
@@ -509,6 +573,8 @@ def _intent_context(command: dict[str, Any]) -> list[dict[str, str]]:
 
 class DeterministicPlanner:
     def plan(self, route: RouteDecision) -> Plan:
+        if len(route.intent_tasks) > 1:
+            return Plan(("clarify",), route, intent_tasks=route.intent_tasks)
         if route.missing_slots:
             return Plan(("clarify",), route)
         if route.complexity == "simple":

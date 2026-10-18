@@ -101,8 +101,10 @@ def _route_payload(command: dict) -> dict[str, object]:
         "classifier_version": route.classifier_version,
         "entities": route.entities,
         "intent_candidates": list(route.intent_candidates),
+        "intent_tasks": [dict(task) for task in route.intent_tasks],
         "clarification_question": route.clarification_question,
         "plan_version": plan.plan_version,
+        "plan_steps": list(plan.steps),
     }
 
 

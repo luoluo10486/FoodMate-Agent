@@ -14,6 +14,7 @@ import com.foodmate.application.runtime.port.out.RuntimeEventRepository.Dispatch
 import com.foodmate.application.runtime.port.out.RuntimeEventRepository.RunOwner;
 import com.foodmate.application.runtime.service.V1RuntimeEventService;
 import com.foodmate.shared.id.IdGenerator;
+import com.foodmate.shared.runtime.V1IntentTask;
 import com.foodmate.shared.runtime.V1RunEvent;
 import com.foodmate.shared.runtime.enums.DispatchState;
 import com.foodmate.shared.runtime.enums.RunStatus;
@@ -94,6 +95,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
     @Transactional
     @Override
     public synchronized EventResult accept(V1RunEvent event) {
+        validateRoutedTasks(event);
         // 先做幂等、dispatch fencing 和连续 event_seq 校验，合法事件才允许推进状态。
         if (store == null) {
             EventResult result = acceptMemory(event);
@@ -565,6 +567,29 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
             result.add(id.substring(0, Math.min(id.length(), 128)));
         }
         return result.toString();
+    }
+
+    /**
+     * Java 重新校验 Python 的任务图；分类结果只能选择流程，不能直接获得执行权限。
+     */
+    private void validateRoutedTasks(V1RunEvent event) {
+        if (!"run.routed".equals(event.eventType())
+                || event.payload() == null
+                || !event.payload().has("intent_tasks")) return;
+        JsonNode rawTasks = event.payload().path("intent_tasks");
+        if (!rawTasks.isArray())
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "intent_tasks must be an array");
+        List<V1IntentTask> tasks = new ArrayList<>();
+        try {
+            for (JsonNode rawTask : rawTasks) {
+                tasks.add(mapper.treeToValue(rawTask, V1IntentTask.class));
+            }
+            V1IntentTask.validatePlan(tasks);
+        } catch (JsonProcessingException | IllegalArgumentException exception) {
+            throw new com.foodmate.shared.runtime.RuntimeException(
+                    "RUNTIME_CONTRACT_INVALID", "intent task plan is invalid");
+        }
     }
 
     private void persistModelUsage(long runId, V1RunEvent event) {

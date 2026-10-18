@@ -24,9 +24,15 @@ def _response(status="ready", name="analysis", confidence=0.94, **overrides):
         "status": status,
         "intents": [
             {
+                "task_id": "task-1",
+                "source_order": 1,
+                "task_text": "测试请求",
                 "name": name,
                 "confidence": confidence,
                 "entities": {key: None for key in ENTITY_KEYS},
+                "missing_slots": [],
+                "risk_level": "low",
+                "depends_on": [],
             }
         ],
         "missing_slots": [],
@@ -62,7 +68,7 @@ class IntentClassifierTests(TestCase):
         prompt = json.loads(build_intent_prompt("问题", []))
         template = load_prompt_template("intent_classifier")
 
-        self.assertEqual("intent-classifier-v1.1.0", template["metadata"]["template_version"])
+        self.assertEqual("intent-classifier-v2.0.0", template["metadata"]["template_version"])
         self.assertEqual(
             {"calculation", "analysis", "planning", "record", "knowledge_qna"},
             {item["name"] for item in prompt["categories"]},
@@ -81,6 +87,35 @@ class IntentClassifierTests(TestCase):
         unknown_intent["intents"][0]["name"] = "delete_everything"
         with self.assertRaisesRegex(IntentClassificationError, "INTENT_RESPONSE_INVALID"):
             _parse_response(json.dumps(unknown_intent))
+
+    def test_parser_rejects_duplicate_order_and_dependency_cycle(self):
+        duplicate_order = json.loads(_response())
+        duplicate_order["intents"].append(
+            dict(
+                duplicate_order["intents"][0],
+                task_id="task-2",
+                task_text="制定计划",
+            )
+        )
+        duplicate_order["reason_code"] = "MULTIPLE_INTENTS"
+        with self.assertRaisesRegex(IntentClassificationError, "INTENT_RESPONSE_INVALID"):
+            _parse_response(json.dumps(duplicate_order))
+
+        cycle = json.loads(_response())
+        cycle["intents"][0]["depends_on"] = ["task-2"]
+        cycle["intents"].append(
+            dict(
+                cycle["intents"][0],
+                task_id="task-2",
+                source_order=2,
+                task_text="制定计划",
+                name="planning",
+                depends_on=["task-1"],
+            )
+        )
+        cycle["reason_code"] = "MULTIPLE_INTENTS"
+        with self.assertRaisesRegex(IntentClassificationError, "INTENT_RESPONSE_INVALID"):
+            _parse_response(json.dumps(cycle))
 
     def test_invalid_llm_response_fails_closed_to_clarification(self):
         router, provider = self._router("not-json")
@@ -142,7 +177,14 @@ class IntentClassifierTests(TestCase):
 
     def test_multi_intent_classification_stops_at_clarification(self):
         first = json.loads(_response())["intents"][0]
-        second = dict(first, name="planning", confidence=0.91)
+        second = dict(
+            first,
+            task_id="task-2",
+            source_order=2,
+            task_text="制定计划",
+            name="planning",
+            confidence=0.91,
+        )
         provider = StaticProvider(
             _response(
                 status="needs_clarification",
@@ -162,6 +204,39 @@ class IntentClassifierTests(TestCase):
         self.assertEqual("clarification", route.intent)
         self.assertEqual(("analysis", "planning"), route.intent_candidates)
         self.assertEqual(("intent",), route.missing_slots)
+
+    def test_ready_multi_intent_is_preserved_as_structured_tasks_and_safely_clarified(self):
+        first = json.loads(_response())['intents'][0]
+        second = dict(
+            first,
+            task_id='task-2',
+            source_order=2,
+            task_text='制定计划',
+            name='planning',
+            confidence=0.91,
+        )
+        provider = StaticProvider(
+            _response(
+                intents=[first, second],
+                reason_code='MULTIPLE_INTENTS',
+            )
+        )
+        router = ModelRouter(
+            {"FOODMATE_MODEL_TIER_STANDARD": "test:chat"}, lambda _: provider
+        )
+
+        with patch.dict(os.environ, {"FOODMATE_AGENT_INTENT_CLASSIFIER_MODE": "llm"}):
+            route, _ = classify_route(
+                {"message": {"content": "分析饮食并制定计划"}}, router
+            )
+
+        self.assertEqual("clarification", route.intent)
+        self.assertEqual("MULTIPLE_INTENTS", route.reason_code)
+        self.assertEqual(("analysis", "planning"), route.intent_candidates)
+        self.assertEqual(("intent",), route.missing_slots)
+        self.assertEqual(2, len(route.intent_tasks))
+        self.assertEqual("task-1", route.intent_tasks[0]["task_id"])
+        self.assertEqual("planning", route.intent_tasks[1]["intent"])
 
     def test_classifier_call_consumes_model_budget_before_any_follow_up_call(self):
         provider = StaticProvider(_response())
