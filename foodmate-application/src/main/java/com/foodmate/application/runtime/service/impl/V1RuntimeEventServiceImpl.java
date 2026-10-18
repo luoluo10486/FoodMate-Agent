@@ -507,6 +507,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
             case "run.cancel_acknowledged",
                     "run.model_usage",
                     "run.checkpoint_saved",
+                    "run.tasks_planned",
                     "run.eval_decided",
                     "run.context_assembled" ->
                     "unchanged";

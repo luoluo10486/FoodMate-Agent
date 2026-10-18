@@ -378,7 +378,7 @@ def classify_route(
         task = {
             "task_id": "task-1",
             "source_order": 1,
-            "task_text": content,
+            "task_text": content or "当前任务",
             "intent": route.intent,
             "confidence": None,
             "entities": {},

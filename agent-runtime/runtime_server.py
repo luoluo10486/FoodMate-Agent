@@ -34,6 +34,7 @@ from recovery_protocol import checkpoint_digest, validate_recovery_command
 from knowledge_rag import MilvusIndex, PUBLIC_SCOPE, RagError, RagSettings, RedisStubIndex, build_local_embedder
 from nutrition_catalog_rag import search_nutrition_catalog
 from proposal_protocol import bind_dispatch
+from task_orchestration import TaskPlan
 
 JAVA_CALLBACK_URL = os.getenv("JAVA_CALLBACK_URL", "http://localhost:8080")
 CONTRACT_VERSION = os.getenv("FOODMATE_CONTRACT_VERSION", "v1")
@@ -85,11 +86,12 @@ _checkpoint = _new_checkpoint()
 
 
 def _route_payload(command: dict) -> dict[str, object]:
-    """Expose the validated classifier result without user content or prompt data."""
+    """Expose the validated routing and task-plan facts without prompt metadata."""
     route = command.get("_classified_route")
     if not isinstance(route, RouteDecision):
         raise RuntimeError("INTENT_CLASSIFICATION_MISSING")
     plan = DeterministicPlanner().plan(route)
+    task_plan = TaskPlan.from_route(route) if route.intent_tasks else None
     return {
         "status": "routed",
         "intent": route.intent,
@@ -105,6 +107,7 @@ def _route_payload(command: dict) -> dict[str, object]:
         "clarification_question": route.clarification_question,
         "plan_version": plan.plan_version,
         "plan_steps": list(plan.steps),
+        "task_plan": task_plan.as_dict() if task_plan is not None else None,
     }
 
 
@@ -566,6 +569,14 @@ def _enrich_tool_result(result: dict, proposal: dict) -> dict:
     return enriched
 
 
+def _task_plan_payload(command: dict) -> dict[str, object] | None:
+    """返回不含模型原文的任务计划快照，供 checkpoint 和事件对账。"""
+    route = command.get("_classified_route")
+    if not isinstance(route, RouteDecision) or not route.intent_tasks:
+        return None
+    return TaskPlan.from_route(route).as_dict()
+
+
 def _save_tool_wait_checkpoint(
     command: dict, proposals: list[dict], completed_invocation_ids: list[str] | None = None
 ) -> dict[str, object]:
@@ -586,6 +597,9 @@ def _save_tool_wait_checkpoint(
         "pending_proposals": proposals,
         "event_seq": 1,
     }
+    task_plan = _task_plan_payload(command)
+    if task_plan is not None:
+        checkpoint["task_plan"] = task_plan
     version = _checkpoint.save(f"{command['run_id']}:{command['dispatch_id']}", checkpoint)
     # Keep the event-referenced boundary immutable even when the live technical
     # checkpoint advances after a Java Tool Result is applied.
@@ -633,6 +647,9 @@ def _save_clarification_checkpoint(command: dict) -> dict[str, object]:
         "pending_proposals": [],
         "event_seq": 2,
     }
+    task_plan = _task_plan_payload(command)
+    if task_plan is not None:
+        checkpoint["task_plan"] = task_plan
     version = _checkpoint.save(f"{command['run_id']}:{command['dispatch_id']}", checkpoint)
     return _checkpoint_event_payload(checkpoint, version, [])
 
@@ -650,6 +667,13 @@ def _checkpoint_event_payload(
         "budget_revision": checkpoint.get("budget_revision"),
         "completed_invocation_ids": checkpoint.get("completed_invocation_ids", []),
         "pending_invocation_ids": pending_invocation_ids,
+        "task_plan_version": (checkpoint.get("task_plan") or {}).get("task_plan_version"),
+        "current_task_id": (checkpoint.get("task_plan") or {}).get("current_task_id"),
+        "completed_task_ids": (checkpoint.get("task_plan") or {}).get("completed_task_ids", []),
+        "failed_task_ids": (checkpoint.get("task_plan") or {}).get("failed_task_ids", []),
+        "skipped_task_ids": (checkpoint.get("task_plan") or {}).get("skipped_task_ids", []),
+        "pending_task_ids": (checkpoint.get("task_plan") or {}).get("pending_task_ids", []),
+        "task_results_digest": (checkpoint.get("task_plan") or {}).get("task_results_digest"),
     }
 
 
@@ -684,6 +708,16 @@ def execute(command):
         # Classification is the first model call. Emit its route fact before
         # context assembly and any tool proposal; failures still use contiguous event ids.
         emit(command, prefix + "-routed", 2, "run.routed", _route_payload(command))
+        task_plan = TaskPlan.from_route(route) if route.intent_tasks else None
+        if task_plan is not None and len(task_plan.tasks) > 1:
+            emit(
+                command,
+                prefix + "-tasks-planned",
+                3,
+                "run.tasks_planned",
+                task_plan.as_dict(),
+            )
+            next_sequence = 4
         execution_command = dict(command)
         execution_command["_checkpoint_key"] = (
             str(command["run_id"]) + ":" + str(command["dispatch_id"]) + ":state"
