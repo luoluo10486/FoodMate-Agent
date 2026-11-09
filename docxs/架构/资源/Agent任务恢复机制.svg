@@ -20,7 +20,7 @@
   </defs>
   <rect width="1200" height="900" fill="#fbfcfe"/>
   <text x="64" y="58" class="title">FoodMate Agent 任务恢复机制（目标运行模式）</text>
-  <text x="64" y="86" class="note">Java 保存业务事实并裁决终态；Python checkpoint 只保存可恢复编排状态。恢复绝不重复 Tool/SQL 副作用。</text>
+  <text x="64" y="86" class="note">Java 保存业务事实并裁决终态；Runtime checkpoint 只保存可恢复编排状态。恢复绝不重复 Tool/SQL 副作用。</text>
 
   <rect x="74" y="128" width="242" height="72" class="box"/>
   <text x="195" y="158" text-anchor="middle" class="label">用户发起任务</text>
@@ -34,7 +34,7 @@
 
   <rect x="744" y="128" width="292" height="72" class="box"/>
   <text x="890" y="158" text-anchor="middle" class="label">RocketMQ 投递 RunCommand</text>
-  <text x="890" y="181" text-anchor="middle" class="small">Python Redis Inbox 幂等接收</text>
+  <text x="890" y="181" text-anchor="middle" class="small">Java Redis Inbox 幂等接收</text>
   <path d="M890 200 V248" class="line"/>
 
   <rect x="744" y="248" width="292" height="72" class="box"/>

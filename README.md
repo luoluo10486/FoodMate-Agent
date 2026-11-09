@@ -28,9 +28,9 @@ FoodMate 是面向饮食记录、营养分析与备餐规划的任务型 Agent �
 
 ![FoodMate Agent 运行闭环](./docxs/架构/图/FoodMateAgent运行闭环.svg)
 
-完整的边界、状态机、预算、Eval、写确认与退回规则见：[架构总览](./docxs/架构/架构总览.md)、[Agent 运行架构](./docxs/架构/Agent运行架构.md)、[M1-5 实施方案](./docxs/项目/M1-5核心饮食业务与写确认实施方案.md)、[ADR-0005](./docxs/决策/ADR-0005-RocketMQ异步主通道.md)。秋招面试可直接使用：[FoodMate 秋招面试资料](./docxs/面试/FoodMate秋招面试资料.md)。
+完整的边界、状态机、预算、Eval、写确认与退回规则见：[Java Agent Runtime 改造实施方案](./docxs/架构/Java-Agent-Runtime改造实施方案.md)、[架构总览](./docxs/架构/架构总览.md)、[M1-5 实施方案](./docxs/项目/M1-5核心饮食业务与写确认实施方案.md)、[ADR-0005](./docxs/决策/ADR-0005-RocketMQ异步主通道.md)。秋招面试可直接使用：[FoodMate 秋招面试资料](./docxs/面试/FoodMate秋招面试资料.md)。
 
-## 当前真实状态（2026-09-11）
+## 当前真实状态（2026-11-10）
 
 以下仅记录已经运行验证的事实；“已实现”不等于已经完成完整生产闭环。
 
@@ -39,7 +39,7 @@ FoodMate 是面向饮食记录、营养分析与备餐规划的任务型 Agent �
 | 范围 | 已验证事实 |
 |---|---|
 | 本地基础设施 | Docker 中 PostgreSQL、Redis、MinIO、Milvus、RocketMQ NameServer/Broker 均可 healthy；M2-1 `local-stub` 不依赖 Milvus。 |
-| M1-2/M1-3 基础链路 | PostgreSQL E2E 已验证注册、登录、Cookie/CSRF、会话创建、消息持久化和读取；Java 控制面 -> Java deterministic Runtime -> SSE 最小闭环已验证。 |
+| M1-2/M1-3 基础链路 | PostgreSQL E2E 已验证注册、登录、Cookie/CSRF、会话创建、消息持久化和读取；Java 控制面 -> Java Runtime -> SSE 最小闭环已验证。 |
 | 异步传输 | Java PostgreSQL Outbox -> RocketMQ -> Consumer 的真实 E2E 已验证 envelope、`request_hash`、`dispatch_id` 与 `run_id`。 |
 | Tool/SQL 闭环 | Proposal -> Java Tool Gateway -> 只读 SQL / 审计 -> Result 的真实 E2E 已验证；SQL 失败会记录 `SQL_EXECUTION_FAILED`，重复 Proposal 不重复执行。 |
 | SQL Agent 饮食分析 | 已补齐今日热量、近 7 天蛋白质、指定食材出现次数、按实际餐次执行统计的计划完成度和按未勾选明细统计的购物缺项；缺少时间/食材、字段不支持和空结果均有明确澄清或安全空态，Java 继续执行 SQL Schema、用户范围、AST、LIMIT 和审计校验。 |
@@ -47,13 +47,13 @@ FoodMate 是面向饮食记录、营养分析与备餐规划的任务型 Agent �
 | K4 营养候选确认 | 已完成业务切片 | `GET /api/nutrition-foods/search` 返回受限候选；中文烹饪前缀会归一化，多个生熟/部位候选不会自动猜测，饮食写入支持显式 `nutrition_food_id` 或 `pending_confirmation`；V34 已在本地 PostgreSQL 执行并通过校验。 |
 | 营养语义索引 | 1,000 条 approved/official 目录已通过真实 Qwen Embedding 建立独立 Milvus 集合 `foodmate_nutrition_foods`；Runtime 营养检索只返回候选 ID，饮食写入和营养数值仍回源 PostgreSQL 精确匹配。 |
 | M1-5 写确认 | `meal_plan.save_plan` 和 `food_log_writer` 的 create/update/delete/restore 已完成 Proposal -> Confirm -> Execute；reject、failed、superseded、revision 冲突、失败回滚/审计和幂等重放已通过真实 PostgreSQL HTTP/RocketMQ 回归。 |
-| Agent、Eval 与 RAG | `run.eval_decided`、预算、checkpoint、continuation、追问和安全降级已进入运行路径；公共知识库的批量上传、异步索引、发布可见性和 `public_published` 安全引用代码已完成。D174 已完成 9 份 WHO 正式资料的真实 `Qwen/Qwen3-Embedding-0.6B -> Milvus -> Java 回写 -> 发布投影 -> 公共检索`，并完成一次真实 Chat AgentRun 的 `run.completed` 引用输出；长稳、正式价格审计和生产 RAG 治理仍未完成。 |
+| Agent、Eval 与 RAG | `run.eval_decided`、预算、checkpoint、continuation、追问和安全降级已进入 Java Runtime；公共知识库的批量上传、异步索引、发布可见性和 `public_published` 安全引用代码已完成。Java Worker 支持 Tika、Embedding、内存索引和可选 Milvus；真实依赖长稳、正式价格审计和生产 RAG 治理仍未完成。 |
 | 结构化记忆与上下文 | 已支持稳定偏好、忌口、预算、烹饪能力、用餐时间和回答偏好候选；自然表达覆盖“更倾向于”“不太喜欢”“每天不超过”“每餐以内”“之后用中文”等形式。Java 对来源、类型、敏感内容、同 key 冲突和上下文过滤负责，按意图白名单注入最近 8 条有效消息、摘要和最多 8 条长期记忆。修改、确认和删除会使摘要失效，非法过期时间 fail-closed。今天/这周等一次性要求、完整计划、营养目标和医疗事实不会进入普通长期记忆。 |
 | R6 记忆真实回读 | `real-memory-e2e.ps1` 已通过真实 Java `/api/memories` + PostgreSQL 业务验收：修改后的新值可见，过期和删除后的记录均从 API 与 Java 上下文过滤中排除，`memory.update`/`memory.delete` 审计事实闭合；不调用 Chat/Embedding。 |
 | 恢复与 M1-6 本地门禁 | 已验证 Runtime readiness、Redis AOF 探针恢复、RocketMQ 重启/Topic 初始化、双 JVM 有界读取和 Java 重启回读；完整 PostgreSQL/Outbox/Inbox/SSE 故障矩阵仍未完成。 |
 | 前端 | G1-G6 页面代码边界、追问/确认/失败/取消/SSE 状态、真实管理查询和知识库批次/RAG 引用接入已完成；真实聊天历史会话现在会恢复最近 Run 并回放终态引用，管理端 R7 已补齐服务端分页和筛选。2026-09-08 已实际浏览复核饮食记录、摄入分析、餐食规划、知识库、记忆管理和管理概览，桌面关键控件可见，移动视口未发现页面级横向溢出。D182 前端全量业务门禁为 `46` 个测试文件、`306/306` 通过，typecheck 和 build 通过。 |
 | M3 数据保留治理 | 管理 API、legal hold、清理 preflight、任务依赖与结果对账的业务门禁已复核；2026-09-08 定向测试 `30/30` 通过。默认硬删除关闭，未执行现有数据实际清理；生产备份/回滚、真实依赖清理演练和运维门禁后置。 |
-| Java 回归 | D182 Java 业务门禁为 Shared/Application/Infrastructure/API `12/257/119/72`，失败/错误 `0`，Infrastructure 条件跳过 `20`；D183 已完成目标 reactor `verify`，Spotless clean，Alibaba profile 的六个模块 Checkstyle 均为 `0 violations`。HTTP 与 RocketMQ `food_log_writer` 回归各 11/11，包含官方 foodPortions 换算 matched/pending 数据库断言。具体运行批次和跳过项以 [`EXECUTION_RECORD.md`](./script/sql/FoodMate/EXECUTION_RECORD.md) 为准。 |
+| Java 回归 | 2026-11-10 全量 `mvnw.cmd verify -Palibaba-code-style` 通过：Shared 15、Application 319、Infrastructure 127（跳过 20 个环境依赖测试）、API 100、Bootstrap 64（跳过 42 个环境依赖测试）；Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。Docker daemon 不可用，RocketMQ/Milvus/MinIO/真实模型 smoke 留待可用依赖环境。 |
 | 本轮容器复核 | D150（2026-09-06）使用 `.env` 成功构建并启动 `foodmate` 镜像；容器 readiness 为 healthy，`admin@foodmate.local` 登录返回 admin 会话；数据库只读复核确认探针账号为 0、管理员密码哈希为 BCrypt，复核时的营养目录和知识库记录仍保留。 |
 
 当前不能宣称完成的内容：

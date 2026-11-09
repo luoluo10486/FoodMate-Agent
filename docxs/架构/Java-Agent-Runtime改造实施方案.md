@@ -7,7 +7,7 @@
 - Phase 2 状态机和工具链：已完成三个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`，可靠性迭代提交 `ec5d923b`（`feat(runtime): 完善等待超时与预算恢复`），并补充 checkpoint 形状修复（`fix(runtime): 拒绝损坏的模型预算快照`）。恢复任务计划、依赖串行推进、确认拒绝、确认后跨 dispatch 提案回放、等待用户超时和失败重试上限均已接入；预算扩展确认、快照追加、新 dispatch 入口及其专项契约测试均已落地，由既有 `BudgetExtensionService` 提供，本阶段未改变其业务约束。
 - Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均已有契约测试；真实 provider 默认关闭，生产启用前仍需完成真实供应商 smoke。
 - Phase 4 RAG 和知识 Worker：已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。受影响模块定向测试 9 项通过，真实 Milvus/RocketMQ smoke 尚未在本地启用。
-- Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像和脚本已移除。
+- Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像和脚本已移除；本次收尾同时清理未被链路引用的 `agent-stub` Python 入口，并同步更新当前架构图和测试入口。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -427,8 +427,8 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 2. `FOODMATE_JAVA_RUNTIME_ENABLED`、`FOODMATE_KNOWLEDGE_JAVA_ENABLED` 默认启用；Java command、event、proposal、result 和 knowledge consumer group 成为正式 group，不再与 Python group 并行。
 3. Java JWT 私钥/公钥成为生产运行时配置；旧 HTTP 兼容入口仅保留显式回滚和契约测试用途，使用 legacy key，不进入默认 Compose 主链路。
 4. readiness、deterministic E2E、付费门禁、真实业务预检和安全扫描均改为 Java-only；Embedding/Chat smoke 从 Java 容器读取配置并直接校验 OpenAI-compatible 协议。
-5. 已删除 Python Runtime 源码、镜像、Proxy 配置、专用脚本和无法由 Java 替代的 Python RAG 入口；营养目录仍由 Java/PostgreSQL 精确匹配负责。
-6. `docker compose config --quiet`、PowerShell AST、`git diff --check` 和 Java 规范门禁作为提交前检查；本轮 Maven `verify -Palibaba-code-style`、Compose 配置、安全扫描和 PowerShell AST 均通过。Docker daemon 不可用，真实 RocketMQ/Milvus/MinIO smoke 明确记录为未执行。主实现提交为 `d56c311e`。
+5. 已删除 Python Runtime 源码、镜像、Proxy 配置、专用脚本、未被任何链路引用的 `agent-stub` Python 入口和无法由 Java 替代的 Python RAG 入口；营养目录仍由 Java/PostgreSQL 精确匹配负责。数据生成工具和历史执行记录中的 Python 内容不属于运行时入口，继续保留为迁移历史或离线数据工具。
+6. `docker compose config --quiet`、PowerShell AST、`git diff --check` 和 Java 规范门禁作为提交前检查；2026-11-10 全量 Maven `verify -Palibaba-code-style`、Compose 配置和 `git diff --check` 均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。Docker daemon 不可用，真实 RocketMQ/Milvus/MinIO smoke 明确记录为未执行；主实现提交为 `d56c311e`，本次 Java-only 入口和文档图示收尾随当前清理提交落盘。
 
 ## 6. 配置和部署改造
 
