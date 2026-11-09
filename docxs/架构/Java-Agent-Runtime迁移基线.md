@@ -290,7 +290,7 @@ Phase 3 已在 Java application/infra 固化模型端口和治理事实：
 - `ChatModelPort`、`EmbeddingPort`、`ModelInvocationService` 和 `ModelGovernanceService` 统一 provider、route、价格版本、预算快照、重试/fallback、熔断和用量审计；deterministic provider 默认不访问网络。
 - `OpenAiCompatibleModelClient` 在 infra 中实现 Chat/Embedding HTTP 适配，按 deadline、重试和熔断策略处理供应商故障；API key 只进入请求头，不进入日志、错误文本或 `run.model_usage`。
 - `RuntimeModelNodeService` 将 planner/composer/eval 作为固定状态机节点接入受治理模型，模型输出必须通过任务计划、答案和评估结果校验；无效输出回退到确定性结果。
-- 默认 `FOODMATE_RUNTIME_MODEL_ENABLED=false`、HTTP provider 关闭；真实 provider smoke、持久化模型用量审计和 checkpoint 模型预算恢复仍属于后续门禁。
+- 默认 `FOODMATE_RUNTIME_MODEL_ENABLED=false`、HTTP provider 关闭；checkpoint 模型累计用量恢复已由 `ec5d923b` 固化，真实 provider smoke 仍属于后续门禁。
 
 ## 11. Phase 4 RAG 和知识 Worker 基线增量
 
@@ -337,4 +337,15 @@ Phase 5 验证边界：
 
 - 已执行 Java 格式化、全量 `mvnw.cmd verify -Palibaba-code-style`、PowerShell AST、Compose 配置校验和安全扫描；shared 15、application 312、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试），Spotless、Alibaba Checkstyle、ArchUnit 和安全扫描均通过。主实现提交为 `d56c311e`。
 - 本机 Docker daemon 不可用时，不把 RocketMQ、Milvus、MinIO 真实 smoke 或容器内云模型请求标记为通过；这些命令必须在可用 Docker 环境补跑并登记。
+
+## 13. Phase 2/3 运行时可靠性基线增量
+
+主实现提交：`ec5d923b feat(runtime): 完善等待超时与预算恢复`。
+
+- waiting-user 超时由 Java `RuntimeAdmissionReconciler` 定时执行，依据 active dispatch 的最新等待事件和最新预算快照裁决，失败码为 `RUNTIME_WAITING_USER_TIMEOUT`；裁决后释放 dispatch/outbox/permit 并写入 `run.failed` SSE 事件。
+- 失败重试从 `agent_run_budget_snapshots.max_step_retries` 读取限制，已使用 retry 次数为 `previous_attempt - 1`；超过限制返回 `RUNTIME_RETRY_LIMIT_EXCEEDED`，不会创建新 dispatch。旧测试构造器未提供该字段时仅作为兼容 fixture 使用，生产映射始终读取数据库快照。
+- `run.checkpoint_saved.payload_json` 现在可带 `model_totals` 对象：`model_calls`、`total_tokens`、`cost_cny`。Java 恢复服务将其复制到下一次 `recovery_context`，状态机恢复为 `ModelBudgetGuard.Totals`；旧 checkpoint 缺少对象时按零值启动。
+- 本阶段没有增加 schema migration；现有 `runtime_event_inbox_v2`、`agent_run_budget_snapshots` 和 `RuntimeRecoveryRepository` 已提供所需持久化事实，因此没有重复增加 `RuntimeCheckpointPort`。
+
+验证结果：`RuntimeRecoveryServiceTest` 8 项、`RuntimeStateMachineTest` 6 项通过；全量 `mvnw.cmd verify -Palibaba-code-style` 通过，shared 15、application 313、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试），Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。Docker daemon 不可用，真实 RocketMQ、Milvus、MinIO 和云模型 smoke 未执行。
 

@@ -4,8 +4,8 @@
 
 - Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
-- Phase 2 状态机和工具链：已完成两个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，本次恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`。恢复任务计划、依赖串行推进、确认拒绝和确认后跨 dispatch 提案回放已通过 application/shared 测试；预算扩展和等待超时仍列为后续工作。
-- Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均已有契约测试；真实 provider 默认关闭，生产启用前仍需完成真实供应商 smoke。
+- Phase 2 状态机和工具链：已完成三个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`，可靠性迭代提交 `ec5d923b`（`feat(runtime): 完善等待超时与预算恢复`）。恢复任务计划、依赖串行推进、确认拒绝、确认后跨 dispatch 提案回放、等待用户超时和失败重试上限均已接入；预算扩展仍列为后续工作。
+- Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均已有契约测试；真实 provider 默认关闭，生产启用前仍需完成真实供应商 smoke。
 - Phase 4 RAG 和知识 Worker：已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。受影响模块定向测试 9 项通过，真实 Milvus/RocketMQ smoke 尚未在本地启用。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像和脚本已移除。
 
@@ -258,11 +258,11 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - 工具结果成功、失败、确认等待和用户跳过均有稳定事件序列；重复结果按 `proposal_id` 吸收，不重复产出终态。
 - SQL 只读、AST guard、授权、幂等和审计继续由既有 `ToolGatewayService` 负责，本迭代没有复制业务规则。
 
-后续 Phase 2 迭代前置项：
+后续演进项：
 
-- 增加等待用户超时、预算扩展和重试次数限制的状态转换，并补充对应的事件序列与恢复契约测试。
-- 将持久化 checkpoint 读取、版本校验和 Runtime 进程重启后的上下文重建接入独立的 `RuntimeCheckpointPort`；当前迭代已消费 `recovery_context`，但执行中的上下文仍保存在单进程内存。
-- 接入 Phase 3 的 ChatModel port 后，再把 planner/composer/eval 从确定性规则升级为受预算约束的模型节点。
+- 增加预算扩展的确认、快照追加和恢复契约测试。
+- 持久化 checkpoint 读取、版本校验和恢复入队已由 `RuntimeRecoveryRepository` 承担；当前不重复引入只为形式分层的 `RuntimeCheckpointPort`，未来切换存储介质时再按真实边界评估独立端口。
+- planner/composer/eval 已接入受预算约束的 ChatModel port；真实供应商 smoke 仍按 Phase 3 门禁执行。
 
 本次恢复调度迭代实际产物：
 
@@ -291,6 +291,25 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 ```
 
 结果：shared 15 项、application 293 项测试通过；全量 reactor verify 通过，Spotless、Alibaba Checkstyle、ArchUnit 均通过。RocketMQ/Docker 配置改动通过 bootstrap 编译验证；外部 Broker 集成测试按仓库环境规则未在本次本地门禁中启用。
+
+### Phase 2/3：运行时可靠性迭代（已完成）
+
+本次迭代提交为 `ec5d923b feat(runtime): 完善等待超时与预算恢复`，把预算快照、事件事实和恢复调度连接为同一条 Java 权威链路：
+
+- `AdmissionReconciliationRepository` 增加 waiting-user 扫描；infra 使用当前 active dispatch 的最新 `run.clarification_requested` 或 `run.task_waiting_confirmation` 事件时间，与 `agent_run_budget_snapshots.waiting_user_timeout_seconds` 比较。超时统一使用 `RUNTIME_WAITING_USER_TIMEOUT`，复用已有失败裁决逻辑释放 dispatch、outbox、Redis permit，并写入 `run.failed` SSE 事件。
+- `RuntimeRecoveryRepository.RecoveryRun` 读取最新预算快照的 `max_step_retries`。失败重试已使用次数按 `previous_attempt - 1` 计算，达到快照上限时返回 `RUNTIME_RETRY_LIMIT_EXCEEDED`，不创建新的 dispatch。
+- checkpoint payload 新增 `model_totals.model_calls`、`model_totals.total_tokens` 和 `model_totals.cost_cny`。恢复服务把 PostgreSQL 已确认的累计值放入 `recovery_context`，`RuntimeStateMachine` 在 planner/composer/eval 前恢复 `ModelBudgetGuard.Totals`；旧 checkpoint 缺少该字段时保持零值兼容。
+- 本迭代没有新增数据库列或独立 checkpoint adapter；已有 `runtime_event_inbox_v2` 和 `RuntimeRecoveryRepository` 足以提供版本、摘要、任务和模型累计事实。
+
+本次迭代验证：
+
+```powershell
+.\mvnw.cmd spotless:apply
+.\mvnw.cmd -pl foodmate-application -am test "-Dtest=RuntimeStateMachineTest,RuntimeRecoveryServiceTest" "-Dsurefire.failIfNoSpecifiedTests=false"
+.\mvnw.cmd verify -Palibaba-code-style
+```
+
+结果：`RuntimeRecoveryServiceTest` 8 项、`RuntimeStateMachineTest` 6 项通过；全量 reactor 测试 shared 15、application 313、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试）通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。Docker daemon 不可用，RocketMQ、Milvus、MinIO 和云模型真实 smoke 仍未执行。
 
 ### Phase 3：模型和成本治理（1 至 2 个迭代）
 
@@ -342,7 +361,7 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 
 - `RuntimeModelNodeService` 将 planner、composer、eval 接入既有 `ModelInvocationService`，请求使用固定 scene、输出 token 上限、deadline 和 trace id；模型只能返回受限 JSON，任务计划继续通过 `V1IntentTask.validatePlan` 校验，答案和评估结果无效时回退到确定性结果。
 - `RuntimeStateMachine` 在配置开关 `foodmate.runtime.model.enabled` 开启后执行受预算约束的模型节点，并在 planner/composer/eval 后发布 `run.model_usage`；事件只包含 provider attempt、token、成本、延迟和版本事实，不包含 prompt、授权上下文或 API key。
-- `RuntimeExecutionContext` 保存单 Run 模型预算累计值；planner、composer、eval 共用同一预算快照，超过调用次数、Token 或成本上限时由模型治理层拒绝。
+- `RuntimeExecutionContext` 保存单 Run 模型预算累计值；planner、composer、eval 共用同一预算快照，超过调用次数、Token 或成本上限时由模型治理层拒绝；checkpoint 恢复会继续使用已持久化累计值，不从零开始。
 - `application.yml`、Compose 和 `.env.example` 增加 `FOODMATE_RUNTIME_MODEL_ENABLED`，默认关闭；未开启时保持原有 deterministic 事件和答案链路。
 
 本次 Runtime 模型节点迭代验证：
@@ -353,7 +372,7 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 .\mvnw.cmd verify -Palibaba-code-style
 ```
 
-结果：Runtime 状态机 6 项测试通过；全量 reactor verify、Spotless、Alibaba Checkstyle 和 ArchUnit 通过，环境依赖测试按仓库规则跳过。deterministic provider 的输出用于契约测试，HTTP provider 的真实供应商 smoke、持久化模型用量审计和 checkpoint 中的模型预算恢复仍是后续门禁。
+结果：Runtime 状态机 6 项测试通过；全量 reactor verify、Spotless、Alibaba Checkstyle 和 ArchUnit 通过，环境依赖测试按仓库规则跳过。deterministic provider 的输出用于契约测试，checkpoint 中的模型预算恢复已在 `ec5d923b` 固化；HTTP provider 的真实供应商 smoke 仍是后续门禁。
 
 验收：
 
