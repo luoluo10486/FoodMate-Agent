@@ -10,6 +10,9 @@ public interface AdmissionReconciliationRepository {
 
     List<RunRef> findExecutionExpired(int limit);
 
+    /** Finds waiting-user runs whose persisted budget timeout has elapsed. */
+    List<RunRef> findWaitingUserExpired(int limit);
+
     int failRun(long agentRunId, String code, String resultJson);
 
     int expireDispatches(long agentRunId);

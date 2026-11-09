@@ -154,9 +154,22 @@ class RuntimeStateMachineTest {
                                 taskPlan,
                                 List.of(),
                                 List.of(),
-                                List.of()));
+                                List.of(),
+                                new V1RunCommand.ModelTotals(3, 99, new BigDecimal("0.12"))));
 
         assertEquals("waiting_result", service.dispatch(command).status());
+        assertEquals(
+                3,
+                eventPayload("run.checkpoint_saved")
+                        .path("model_totals")
+                        .path("model_calls")
+                        .asInt());
+        assertEquals(
+                99,
+                eventPayload("run.checkpoint_saved")
+                        .path("model_totals")
+                        .path("total_tokens")
+                        .asInt());
         V1ToolProposal first = proposals().getFirst();
         assertEquals("task-1", first.taskId());
 
@@ -498,6 +511,23 @@ class RuntimeStateMachineTest {
                             }
                         })
                 .filter(node -> "run.completed".equals(node.path("event_type").asText()))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private JsonNode eventPayload(String eventType) throws Exception {
+        return published.stream()
+                .filter(request -> "event-topic".equals(request.topic()))
+                .map(
+                        request -> {
+                            try {
+                                return mapper.readTree(request.body());
+                            } catch (Exception exception) {
+                                throw new AssertionError(exception);
+                            }
+                        })
+                .filter(node -> eventType.equals(node.path("event_type").asText()))
+                .map(node -> node.path("payload"))
                 .findFirst()
                 .orElseThrow();
     }

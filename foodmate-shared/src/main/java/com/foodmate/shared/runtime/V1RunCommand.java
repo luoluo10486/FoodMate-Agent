@@ -257,6 +257,17 @@ public record V1RunCommand(
             @JsonProperty("budget_policy_version") String budgetPolicyVersion,
             @JsonProperty("model_timeout_ms") int modelTimeoutMs) {}
 
+    /** 已持久化 checkpoint 的模型累计用量，不包含任何供应商凭据。 */
+    public record ModelTotals(
+            @JsonProperty("model_calls") int modelCalls,
+            @JsonProperty("total_tokens") int totalTokens,
+            @JsonProperty("cost_cny") BigDecimal costCny) {
+        public ModelTotals {
+            if (modelCalls < 0 || totalTokens < 0 || costCny == null || costCny.signum() < 0)
+                throw new IllegalArgumentException("model totals are invalid");
+        }
+    }
+
     /** 当前 AgentRun 版本固化的预算限制。 */
     public record BudgetSnapshot(
             @JsonProperty("max_total_tokens") int maxTotalTokens,
@@ -297,7 +308,9 @@ public record V1RunCommand(
             @JsonProperty("confirmed_approval_request_ids")
                     List<String> confirmedApprovalRequestIds,
             @JsonProperty("rejected_approval_request_ids") List<String> rejectedApprovalRequestIds,
-            @JsonProperty("confirmed_tool_proposals") List<JsonNode> confirmedToolProposals) {
+            @JsonProperty("confirmed_tool_proposals") List<JsonNode> confirmedToolProposals,
+            @JsonProperty("model_totals") @JsonInclude(JsonInclude.Include.NON_EMPTY)
+                    ModelTotals modelTotals) {
         public RecoveryContext {
             completedInvocationIds =
                     completedInvocationIds == null
@@ -339,7 +352,36 @@ public record V1RunCommand(
                     null,
                     List.of(),
                     List.of(),
-                    List.of());
+                    List.of(),
+                    null);
+        }
+
+        /** 兼容没有模型累计摘要的旧恢复命令。 */
+        public RecoveryContext(
+                String previousDispatchId,
+                int previousAttempt,
+                int checkpointVersion,
+                String checkpointDigest,
+                int budgetRevision,
+                List<String> completedInvocationIds,
+                List<V1ToolResult> completedToolResults,
+                JsonNode taskPlan,
+                List<String> confirmedApprovalRequestIds,
+                List<String> rejectedApprovalRequestIds,
+                List<JsonNode> confirmedToolProposals) {
+            this(
+                    previousDispatchId,
+                    previousAttempt,
+                    checkpointVersion,
+                    checkpointDigest,
+                    budgetRevision,
+                    completedInvocationIds,
+                    completedToolResults,
+                    taskPlan,
+                    confirmedApprovalRequestIds,
+                    rejectedApprovalRequestIds,
+                    confirmedToolProposals,
+                    null);
         }
     }
 }

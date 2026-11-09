@@ -235,6 +235,10 @@ public class LocalStubPersistenceConfig {
                 return List.of();
             }
 
+            public List<RunRef> findWaitingUserExpired(int limit) {
+                return List.of();
+            }
+
             public int failRun(long agentRunId, String code, String resultJson) {
                 throw unavailable();
             }

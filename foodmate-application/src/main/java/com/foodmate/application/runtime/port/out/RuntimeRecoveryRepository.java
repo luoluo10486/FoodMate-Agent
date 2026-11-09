@@ -61,7 +61,8 @@ public interface RuntimeRecoveryRepository {
             Instant deadline,
             int budgetRevision,
             String payload,
-            boolean retryableFailure) {
+            boolean retryableFailure,
+            int maxStepRetries) {
         /** 保持既有恢复测试和调用方的构造兼容；普通 checkpoint 恢复不依赖失败标记。 */
         public RecoveryRun(
                 String status,
@@ -83,7 +84,34 @@ public interface RuntimeRecoveryRepository {
                     deadline,
                     budgetRevision,
                     payload,
-                    false);
+                    false,
+                    Integer.MAX_VALUE);
+        }
+
+        /** 兼容旧的失败重试构造；生产读取的值来自预算快照。 */
+        public RecoveryRun(
+                String status,
+                long sessionId,
+                long dispatchRowId,
+                String previousDispatchId,
+                int previousAttempt,
+                long previousEpoch,
+                Instant deadline,
+                int budgetRevision,
+                String payload,
+                boolean retryableFailure) {
+            this(
+                    status,
+                    sessionId,
+                    dispatchRowId,
+                    previousDispatchId,
+                    previousAttempt,
+                    previousEpoch,
+                    deadline,
+                    budgetRevision,
+                    payload,
+                    retryableFailure,
+                    Integer.MAX_VALUE);
         }
     }
 
@@ -99,7 +127,8 @@ public interface RuntimeRecoveryRepository {
             String failedTaskIdsJson,
             String skippedTaskIdsJson,
             String pendingTaskIdsJson,
-            String taskResultsDigest) {
+            String taskResultsDigest,
+            String modelTotalsJson) {
         /** 兼容没有多任务摘要的旧 checkpoint。 */
         public CheckpointFact(
                 int version,
@@ -119,6 +148,37 @@ public interface RuntimeRecoveryRepository {
                     "[]",
                     "[]",
                     "[]",
+                    null,
+                    null);
+        }
+
+        /** 兼容没有模型累计摘要的旧 checkpoint。 */
+        public CheckpointFact(
+                int version,
+                String digest,
+                int budgetRevision,
+                String currentNode,
+                String completedInvocationIdsJson,
+                String taskPlanJson,
+                String currentTaskId,
+                String completedTaskIdsJson,
+                String failedTaskIdsJson,
+                String skippedTaskIdsJson,
+                String pendingTaskIdsJson,
+                String taskResultsDigest) {
+            this(
+                    version,
+                    digest,
+                    budgetRevision,
+                    currentNode,
+                    completedInvocationIdsJson,
+                    taskPlanJson,
+                    currentTaskId,
+                    completedTaskIdsJson,
+                    failedTaskIdsJson,
+                    skippedTaskIdsJson,
+                    pendingTaskIdsJson,
+                    taskResultsDigest,
                     null);
         }
     }

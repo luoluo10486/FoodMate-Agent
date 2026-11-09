@@ -16,6 +16,7 @@ import com.foodmate.application.runtime.port.out.RuntimeRecoveryRepository.Recov
 import com.foodmate.application.runtime.service.RuntimeRecoveryService;
 import com.foodmate.application.runtime.service.RuntimeRecoveryService.RecoveryCommand;
 import com.foodmate.shared.id.IdGenerator;
+import com.foodmate.shared.runtime.V1RunCommand;
 import com.foodmate.shared.runtime.enums.RunStatus;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -323,6 +324,10 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
             throw error("RUNTIME_STATE_CONFLICT", "only a failed Run can be retried");
         if (!run.retryableFailure())
             throw error("RUNTIME_RETRY_NOT_ALLOWED", "the failed Run is not retryable");
+        int retriesUsed = Math.max(0, run.previousAttempt() - 1);
+        if (retriesUsed >= run.maxStepRetries())
+            throw error(
+                    "RUNTIME_RETRY_LIMIT_EXCEEDED", "the failed Run has reached its retry limit");
         if (run.deadline() == null || !run.deadline().isAfter(Instant.now()))
             throw error("RUNTIME_DEADLINE_EXCEEDED", "Run deadline has expired");
         if (run.payload() == null || run.payload().isBlank())
@@ -483,9 +488,22 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
                     throw error("RECOVERY_CONTEXT_INVALID", "confirmed Tool Proposal is invalid");
                 }
             }
+            JsonNode modelTotals = recoveredModelTotals(checkpoint);
+            if (modelTotals != null) recovery.set("model_totals", modelTotals);
             return mapper.writeValueAsString(root);
         } catch (JsonProcessingException | ClassCastException exception) {
             throw error("RUNTIME_CONTRACT_INVALID", "stored dispatch payload is invalid");
+        }
+    }
+
+    private JsonNode recoveredModelTotals(CheckpointFact checkpoint) {
+        if (checkpoint == null || blank(checkpoint.modelTotalsJson())) return null;
+        try {
+            JsonNode modelTotals = mapper.readTree(checkpoint.modelTotalsJson());
+            mapper.treeToValue(modelTotals, V1RunCommand.ModelTotals.class);
+            return modelTotals;
+        } catch (JsonProcessingException | IllegalArgumentException exception) {
+            throw error("RECOVERY_CONTEXT_INVALID", "checkpoint model totals are invalid");
         }
     }
 

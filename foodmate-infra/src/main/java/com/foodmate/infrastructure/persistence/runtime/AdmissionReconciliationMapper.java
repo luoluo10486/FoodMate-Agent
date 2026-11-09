@@ -23,6 +23,39 @@ public interface AdmissionReconciliationMapper {
             "SELECT d.agent_run_id,CAST(d.agent_run_id AS VARCHAR) AS run_id FROM agent_run_dispatches d JOIN agent_runs r ON r.agent_run_id=d.agent_run_id WHERE d.dispatch_arbitration_state='active' AND d.deadline_at<=CURRENT_TIMESTAMP AND r.status NOT IN ('completed','failed','cancelled','superseded','waiting_user') ORDER BY d.deadline_at LIMIT #{limit}")
     List<RunRef> findExecutionExpired(int limit);
 
+    @Select(
+            """
+            WITH latest_waiting_event AS (
+                SELECT DISTINCT ON (agent_run_id, dispatch_id)
+                       agent_run_id, dispatch_id, attempt, occurred_at
+                FROM runtime_event_inbox_v2
+                WHERE event_type IN ('run.clarification_requested', 'run.task_waiting_confirmation')
+                ORDER BY agent_run_id, dispatch_id, event_seq DESC
+            )
+            SELECT d.agent_run_id,CAST(d.agent_run_id AS VARCHAR) AS run_id
+            FROM agent_runs r
+            JOIN agent_run_dispatches d
+              ON d.agent_run_dispatch_id=r.active_dispatch_id
+             AND d.dispatch_arbitration_state='active'
+            JOIN latest_waiting_event e
+              ON e.agent_run_id=d.agent_run_id
+             AND e.dispatch_id=d.dispatch_id
+             AND e.attempt=d.attempt
+            JOIN LATERAL (
+                SELECT b.waiting_user_timeout_seconds
+                FROM agent_run_budget_snapshots b
+                WHERE b.agent_run_id=r.agent_run_id
+                ORDER BY b.revision DESC
+                LIMIT 1
+            ) budget ON TRUE
+            WHERE r.status='waiting_user'
+              AND e.occurred_at <= CURRENT_TIMESTAMP
+                  - (budget.waiting_user_timeout_seconds * INTERVAL '1 second')
+            ORDER BY e.occurred_at
+            LIMIT #{limit}
+            """)
+    List<RunRef> findWaitingUserExpired(int limit);
+
     @Update(
             "UPDATE agent_runs SET status='failed',error_code=#{code},result_json=CAST(#{resultJson} AS jsonb),updated_at=CURRENT_TIMESTAMP WHERE agent_run_id=#{agentRunId} AND status NOT IN ('completed','failed','cancelled','superseded')")
     int failRun(

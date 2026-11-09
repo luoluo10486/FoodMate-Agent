@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.foodmate.application.runtime.messaging.MessageProperties;
+import com.foodmate.application.runtime.model.ModelBudgetGuard;
 import com.foodmate.application.runtime.port.out.MessagePublisherPort;
 import com.foodmate.application.runtime.service.JavaRuntimeCommandService;
 import com.foodmate.application.runtime.service.ModelInvocationService;
@@ -240,6 +241,17 @@ public final class RuntimeStateMachine {
     private void restoreRecovery(RuntimeExecutionContext context) {
         V1RunCommand.RecoveryContext recovery = context.command().recoveryContext();
         if (recovery == null) return;
+        if (recovery.modelTotals() != null) {
+            try {
+                V1RunCommand.ModelTotals totals = recovery.modelTotals();
+                context.modelTotals(
+                        new ModelBudgetGuard.Totals(
+                                totals.modelCalls(), totals.totalTokens(), totals.costCny()));
+            } catch (IllegalArgumentException exception) {
+                throw new RuntimeException(
+                        "RECOVERY_CONTEXT_INVALID", "recovered model totals are invalid");
+            }
+        }
         JsonNode taskPlan = recovery.taskPlan();
         if (taskPlan != null && taskPlan.isObject()) {
             for (JsonNode rawTask : taskPlan.path("tasks")) {
@@ -695,6 +707,10 @@ public final class RuntimeStateMachine {
                             else pendingTasks.add(taskId);
                         });
         payload.put("task_results_digest", digest(context.results().toString()));
+        payload.putObject("model_totals")
+                .put("model_calls", context.modelTotals().modelCalls())
+                .put("total_tokens", context.modelTotals().totalTokens())
+                .put("cost_cny", context.modelTotals().costCny());
         return payload;
     }
 

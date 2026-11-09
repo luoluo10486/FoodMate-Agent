@@ -47,6 +47,10 @@ public class RuntimeAdmissionReconciler {
 
         List<AdmissionReconciliationRepository.RunRef> expired = store.findExecutionExpired(20);
         expired.forEach(run -> fail(run, "RUNTIME_DEADLINE_EXCEEDED", "Agent 执行超时"));
+
+        List<AdmissionReconciliationRepository.RunRef> waitingUserExpired =
+                store.findWaitingUserExpired(20);
+        waitingUserExpired.forEach(run -> fail(run, "RUNTIME_WAITING_USER_TIMEOUT", "等待用户响应超时"));
     }
 
     /**

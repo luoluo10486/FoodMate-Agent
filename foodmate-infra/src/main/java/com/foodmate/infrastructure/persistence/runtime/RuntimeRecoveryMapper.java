@@ -24,6 +24,7 @@ public interface RuntimeRecoveryMapper {
                    d.active_epoch AS previousEpoch,
                    d.deadline_at AS deadline,
                    COALESCE((SELECT MAX(revision) FROM agent_run_budget_snapshots b WHERE b.agent_run_id=r.agent_run_id), 0) AS budgetRevision,
+                   COALESCE((SELECT b.max_step_retries FROM agent_run_budget_snapshots b WHERE b.agent_run_id=r.agent_run_id ORDER BY b.revision DESC LIMIT 1), 2) AS maxStepRetries,
                    o.payload_json::text AS payload,
                    COALESCE((
                        SELECT CASE WHEN e.payload_json->>'retryable' = 'true' THEN TRUE ELSE FALSE END
@@ -75,7 +76,8 @@ public interface RuntimeRecoveryMapper {
                    COALESCE(payload_json->'failed_task_ids','[]'::jsonb)::text AS failedTaskIdsJson,
                    COALESCE(payload_json->'skipped_task_ids','[]'::jsonb)::text AS skippedTaskIdsJson,
                    COALESCE(payload_json->'pending_task_ids','[]'::jsonb)::text AS pendingTaskIdsJson,
-                   payload_json->>'task_results_digest' AS taskResultsDigest
+                    payload_json->>'task_results_digest' AS taskResultsDigest,
+                    (payload_json->'model_totals')::text AS modelTotalsJson
             FROM runtime_event_inbox_v2
             WHERE agent_run_id=#{runId}
               AND dispatch_id=#{dispatchId}

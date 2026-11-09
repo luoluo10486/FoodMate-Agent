@@ -400,6 +400,41 @@ class RuntimeRecoveryServiceTest {
     }
 
     @Test
+    void retryableFailedRunRejectsWhenRetryLimitIsReached() {
+        RuntimeRecoveryRepository store = Mockito.mock(RuntimeRecoveryRepository.class);
+        ObjectProvider<RuntimeRecoveryRepository> provider = Mockito.mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(store);
+        when(store.lockRun(1L, 7L))
+                .thenReturn(
+                        new RecoveryRun(
+                                "failed",
+                                9L,
+                                12L,
+                                "d1",
+                                3,
+                                3L,
+                                Instant.now().plusSeconds(60),
+                                2,
+                                "{\"run_id\":\"1\"}",
+                                true,
+                                2));
+
+        RuntimeRecoveryService service =
+                new RuntimeRecoveryServiceImpl(
+                        provider,
+                        Mockito.mock(IdGenerator.class),
+                        Mockito.mock(AgentAdmissionService.class),
+                        10);
+
+        assertEquals(
+                "RUNTIME_RETRY_LIMIT_EXCEEDED",
+                assertThrows(
+                                com.foodmate.shared.runtime.RuntimeException.class,
+                                () -> service.retryFailedRun(7L, 1L))
+                        .code());
+    }
+
+    @Test
     void retryableFailedRunWithCheckpointReusesCompletedResults() throws Exception {
         RuntimeRecoveryRepository store = Mockito.mock(RuntimeRecoveryRepository.class);
         AgentAdmissionService admission = Mockito.mock(AgentAdmissionService.class);
@@ -429,7 +464,20 @@ class RuntimeRecoveryServiceTest {
                                 true));
         when(store.latestCheckpoint(1L, "d1"))
                 .thenReturn(
-                        new CheckpointFact(4, "sha256:checkpoint", 2, "tool_wait", "[\"inv-1\"]"));
+                        new CheckpointFact(
+                                4,
+                                "sha256:checkpoint",
+                                2,
+                                "tool_wait",
+                                "[\"inv-1\"]",
+                                null,
+                                null,
+                                "[]",
+                                "[]",
+                                "[]",
+                                "[]",
+                                null,
+                                "{\"model_calls\":1,\"total_tokens\":123,\"cost_cny\":0.10}"));
         when(store.completedInvocationIds(1L)).thenReturn(List.of("inv-1"));
         when(store.completedToolResults(1L))
                 .thenReturn(
@@ -460,5 +508,7 @@ class RuntimeRecoveryServiceTest {
         assertEquals(
                 "succeeded",
                 recovery.path("completed_tool_results").get(0).path("status").asText());
+        assertEquals(1, recovery.path("model_totals").path("model_calls").asInt());
+        assertEquals(123, recovery.path("model_totals").path("total_tokens").asInt());
     }
 }
