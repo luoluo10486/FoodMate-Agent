@@ -500,6 +500,8 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
         if (checkpoint == null || blank(checkpoint.modelTotalsJson())) return null;
         try {
             JsonNode modelTotals = mapper.readTree(checkpoint.modelTotalsJson());
+            if (!modelTotals.isObject())
+                throw new IllegalArgumentException("model totals is not object");
             mapper.treeToValue(modelTotals, V1RunCommand.ModelTotals.class);
             return modelTotals;
         } catch (JsonProcessingException | IllegalArgumentException exception) {

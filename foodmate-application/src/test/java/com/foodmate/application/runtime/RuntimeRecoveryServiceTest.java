@@ -511,4 +511,61 @@ class RuntimeRecoveryServiceTest {
         assertEquals(1, recovery.path("model_totals").path("model_calls").asInt());
         assertEquals(123, recovery.path("model_totals").path("total_tokens").asInt());
     }
+
+    @Test
+    void retryableFailedRunRejectsNullModelTotalsInCheckpoint() {
+        RuntimeRecoveryRepository store = Mockito.mock(RuntimeRecoveryRepository.class);
+        AgentAdmissionService admission = Mockito.mock(AgentAdmissionService.class);
+        IdGenerator ids = Mockito.mock(IdGenerator.class);
+        ObjectProvider<RuntimeRecoveryRepository> provider = Mockito.mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(store);
+        when(admission.admit("1", 7L, 9L, 10))
+                .thenReturn(
+                        new AgentAdmissionService.Admission(
+                                AgentAdmissionService.State.ACTIVE, List.of()));
+        Instant deadline = Instant.now().plusSeconds(60);
+        when(store.lockRun(1L, 7L))
+                .thenReturn(
+                        new RecoveryRun(
+                                "failed",
+                                9L,
+                                12L,
+                                "d1",
+                                1,
+                                3L,
+                                deadline,
+                                2,
+                                "{\"run_id\":\"1\",\"dispatch_id\":\"d1\",\"attempt\":1,\"deadline_at\":\""
+                                        + deadline
+                                        + "\"}",
+                                true));
+        when(store.latestCheckpoint(1L, "d1"))
+                .thenReturn(
+                        new CheckpointFact(
+                                4,
+                                "sha256:checkpoint",
+                                2,
+                                "tool_wait",
+                                "[]",
+                                null,
+                                null,
+                                "[]",
+                                "[]",
+                                "[]",
+                                "[]",
+                                null,
+                                "null"));
+        when(store.completedInvocationIds(1L)).thenReturn(List.of());
+        when(store.completedToolResults(1L)).thenReturn(List.of());
+
+        RuntimeRecoveryService service =
+                new RuntimeRecoveryServiceImpl(provider, ids, admission, 10);
+
+        assertEquals(
+                "RECOVERY_CONTEXT_INVALID",
+                assertThrows(
+                                com.foodmate.shared.runtime.RuntimeException.class,
+                                () -> service.retryFailedRun(7L, 1L))
+                        .code());
+    }
 }
