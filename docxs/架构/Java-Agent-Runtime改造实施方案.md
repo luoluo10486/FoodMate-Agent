@@ -1,0 +1,387 @@
+# FoodMate Java Agent Runtime 改造实施方案
+
+## 1. 目标和边界
+
+### 1.1 目标
+
+将当前 Python `agent-runtime` 的实际能力迁移到 Java 21，使后端运行时只保留 Java 代码和 Java 构建/部署链路，同时保持前端和现有业务 API 兼容。
+
+迁移完成后，Java 运行时负责：
+
+- AgentRun 命令接收、幂等、取消和恢复；
+- 固定的 Agent 工作流编排；
+- 意图分类、任务规划、上下文组装和答案生成；
+- 工具提案、工具结果、用户确认和重试；
+- 模型路由、预算、用量和错误审计；
+- RAG 检索、文档解析、Embedding 和知识索引 Worker；
+- Runtime 事件、SSE 数据和 RocketMQ 消息处理。
+
+### 1.2 不在本次范围内
+
+- `foodmate-ui` 继续使用 React/TypeScript；
+- PostgreSQL、Redis、RocketMQ、MinIO、Milvus 等基础设施不替换；
+- 不引入 LangGraph。当前主流程使用 Python 自定义 `WorkflowGraph`，`langgraph_adapter.py` 仅为可选试验入口和测试代码；
+- 不修改现有业务领域模型、数据库表结构和前端 API 字段，除非协议验证发现明确兼容性缺陷。
+
+## 2. 当前系统基线
+
+当前 Maven 实际构建五个模块：
+
+| 模块 | 迁移职责 |
+| --- | --- |
+| `foodmate-shared` | 保留版本化命令、事件、工具提案、结果和错误码；不加入 Spring 依赖 |
+| `foodmate-application` | 承载 Runtime 状态机、预算、恢复、工具编排、模型/RAG 端口 |
+| `foodmate-infra` | 实现模型、Embedding、Milvus、Redis、RocketMQ、MinIO 和持久化适配器 |
+| `foodmate-api` | 提供内部 Runtime HTTP 接口、健康检查和现有业务接口 |
+| `foodmate-bootstrap` | 负责 Java Runtime Worker、配置、定时任务和容器启动 |
+
+当前 Python 侧的迁移对象包括：
+
+- `runtime_server.py`：HTTP 入口、事件发送、恢复、取消和工具等待；
+- `agent_core.py`：意图、规划、上下文、工具提案、评估和答案组装；
+- `model_provider.py`：模型 provider、路由、fallback 和用量；
+- `sql_planner.py`：SQL 规划和只读查询协议；
+- `knowledge_rag.py`、`nutrition_catalog_rag.py`：检索、Embedding 和营养目录搜索；
+- `knowledge_worker.py`：知识索引、可见性、清理和重试；
+- `mq_runtime.py`：RocketMQ、Redis checkpoint 和消息恢复；
+- `paid_execution.py`：付费执行约束和证据记录。
+
+## 3. 目标架构
+
+```mermaid
+flowchart LR
+  UI[React UI] --> API[foodmate-api]
+  API --> APP[foodmate-application]
+  APP --> RT[Java Agent Runtime]
+  RT --> MODEL[Model/Embedding Ports]
+  RT --> TOOLS[Java Tool Gateway]
+  RT --> EVENTS[Runtime Event Service]
+  MODEL --> PROVIDER[HTTP Model Providers]
+  RT --> REDIS[(Redis checkpoint/lease)]
+  RT --> MQ[(RocketMQ)]
+  RT --> RAG[Milvus/MinIO RAG adapters]
+  TOOLS --> DB[(PostgreSQL through infra adapters)]
+```
+
+第一阶段将 Java Runtime 与 `foodmate-bootstrap` 同进程运行，复用已有 application 服务。只有在压测证明需要隔离 CPU、内存或故障域时，才拆成独立 Java Runtime 进程；拆分时仍复用相同的 `foodmate-shared` 协议。
+
+## 4. 关键设计
+
+### 4.1 Runtime 状态机
+
+Java 实现固定工作流，不允许模型动态添加节点或边：
+
+```text
+router
+  -> planner
+  -> context_assembler
+  -> execution
+  -> validator
+  -> composer
+  -> eval
+  -> completed / waiting_confirmation / clarification / failed
+```
+
+状态机必须保存：
+
+- `run_id`、`dispatch_id`、`attempt` 和 `request_hash`；
+- 当前节点、已执行步骤和模型调用次数；
+- 当前预算快照和模型快照；
+- 已确认的工具提案和工具结果；
+- checkpoint 版本、摘要和恢复摘要；
+- 终态原因和可重试标记。
+
+建议在 `foodmate-application/src/main/java/com/foodmate/application/runtime/` 下增加：
+
+- `engine/JavaAgentRuntime.java`：Runtime 入口和生命周期；
+- `engine/RuntimeStateMachine.java`：固定节点和状态转换；
+- `engine/RuntimeExecutionContext.java`：不可变执行上下文；
+- `engine/RuntimeNode.java`：节点接口；
+- `engine/nodes/*`：Router、Planner、Execution、Validator、Composer、Eval；
+- `engine/RuntimeCheckpointService.java`：checkpoint 读写和恢复校验；
+- `port/out/ChatModelPort.java`、`EmbeddingPort.java`、`RuntimeCheckpointPort.java`；
+- `messaging/JavaRuntimeCommandConsumer.java`：RocketMQ 命令消费者。
+
+### 4.2 协议兼容
+
+以下类型必须继续由 `foodmate-shared` 统一定义：
+
+- `V1RunCommand`；
+- `V1CancelCommand`；
+- `V1SkipCommand`；
+- `V1ToolProposal`；
+- `V1ToolResult`；
+- Runtime event envelope；
+- recovery/checkpoint payload；
+- 稳定错误码。
+
+迁移期间禁止重新定义 Python 风格的 Map DTO。所有跨进程或消息边界使用 Java record 和 Jackson 显式字段名。
+
+### 4.3 工具执行
+
+Runtime 只生成和消费工具提案，不直接写业务表。工具执行统一调用已有 Java `ToolGatewayService`，由它负责：
+
+- 工具注册表和 schema 校验；
+- SQL AST 只读保护；
+- 用户授权和确认；
+- 幂等键和执行结果；
+- 业务领域服务调用；
+- 工具审计。
+
+这样可以避免 Java Runtime 和 Java 控制面出现两套饮食业务规则。
+
+### 4.4 模型适配
+
+在 application 中定义模型端口，在 infra 中实现 provider：
+
+```java
+interface ChatModelPort {
+  ChatCompletion complete(ChatRequest request);
+}
+
+interface EmbeddingPort {
+  EmbeddingResult embed(List<String> texts);
+}
+```
+
+适配器统一实现：
+
+- connect/read timeout；
+- 最大重试次数和退避；
+- provider 错误到稳定错误码的映射；
+- token、成本、延迟和 provider trace 记录；
+- fallback provider；
+- deadline 和预算检查；
+- 敏感信息脱敏。
+
+第一阶段只实现 deterministic provider，第二阶段接入当前生产使用的 HTTP provider，避免状态机、网络适配和真实模型问题同时出现。
+
+### 4.5 RAG 和知识 Worker
+
+知识处理拆成四个独立 application 用例：
+
+1. 文档读取和规范化；
+2. 文本切块和 hash；
+3. Embedding 与 Milvus upsert/delete；
+4. 可见性更新、失败重试和 DLQ 重放。
+
+Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item version 保证幂等。Java 版本必须沿用现有 collection 名称、向量维度、metadata 字段和状态值，避免重建索引时产生协议漂移。
+
+## 5. 分阶段实施
+
+### Phase 0：基线冻结（1 个迭代）
+
+产物：
+
+- V1 协议 JSON 样例集；
+- Python 当前行为的事件序列和错误码快照；
+- deterministic 场景清单；
+- Java/Python 配置映射表；
+- 当前 Docker、RocketMQ topic/group 和健康检查清单。
+
+门禁：
+
+- Java 现有模块测试通过；
+- 协议样例可被 Java 反序列化并重新序列化；
+- `request_hash` 在 Java 重算结果与现有样例一致。
+
+### Phase 1：Java Runtime 协议壳（1 至 2 个迭代）
+
+实现：
+
+- Java Runtime HTTP internal endpoint；
+- Java RocketMQ command consumer；
+- live/readiness；
+- command 幂等、取消和事件发布；
+- deterministic `run.completed`、`run.failed` 和 `run.cancelled`；
+- 与现有 Java `RuntimeEventMessageProcessor` 的回环测试。
+
+验收：
+
+- 一条 run 能产生连续 event sequence；
+- 重复 dispatch 不产生重复终态；
+- deadline、取消和非法 schema 返回稳定错误码；
+- Java Runtime 重启后可以从 checkpoint 恢复。
+
+### Phase 2：状态机和工具链（2 至 3 个迭代）
+
+实现：
+
+- router/planner/context/composer/eval 节点；
+- 工具提案和工具结果等待；
+- approval、skip、clarification、budget extension；
+- SQL planner 与 AST guard 接入；
+- 多任务串行调度和恢复。
+
+验收：
+
+- calculation、nutrition、record、planning、knowledge_qna 五类 deterministic 场景通过；
+- 工具确认、拒绝、跳过、超时和重试行为与 Python 快照一致；
+- 失败恢复不会重复执行已完成 invocation。
+
+### Phase 3：模型和成本治理（1 至 2 个迭代）
+
+实现：
+
+- Chat/Embedding port 和 deterministic 实现；
+- 外部 HTTP provider；
+- model governance、价格、预算、fallback 和用量审计；
+- provider timeout/retry/circuit breaker。
+
+验收：
+
+- provider 成功、超时、限流、错误响应和 fallback 均有测试；
+- 超预算、超步骤和超模型调用次数会在 Java 侧终止；
+- 日志和审计中不出现 API key、原始 Authorization 或敏感上下文。
+
+### Phase 4：RAG 和知识 Worker（2 至 3 个迭代）
+
+实现：
+
+- Tika/图片文本解析；
+- chunk/hash；
+- Embedding batch 和 token/cost 限制；
+- Milvus upsert/search/delete；
+- knowledge index、visibility、purge 消费者；
+- DLQ replay 和 item retry。
+
+验收：
+
+- 同一 document/version 重复消息不重复写入；
+- 索引失败、超时和恢复符合现有状态机；
+- knowledge search 和 nutrition catalog search 的结果字段与前端兼容。
+
+### Phase 5：灰度切换和 Python 下线（1 个迭代）
+
+步骤：
+
+1. Java Runtime 使用独立灰度 consumer group 消费测试 topic；
+2. 对同一组命令比较 Python/Java 的事件、提案、结果、预算和 checkpoint；
+3. 切换非生产正式 topic/group；
+4. 观察至少一个完整业务周期的错误率、延迟、重复消息和 DLQ；
+5. 切换生产 group 和 Docker healthcheck；
+6. 删除 Python image、Python env、Python 专用密钥和未再使用的脚本；
+7. 运行完整 `mvnw.cmd verify` 和安全扫描。
+
+## 6. 配置和部署改造
+
+配置迁移采用一对一映射，先保留环境变量名称以降低切换风险：
+
+| 当前配置 | Java 目标 |
+| --- | --- |
+| `FOODMATE_MODEL_PROVIDER_*` | Java model adapter properties |
+| `FOODMATE_RAG_*` | Java embedding/Milvus properties |
+| `FOODMATE_ROCKETMQ_*` | Java consumer/producer properties |
+| `FOODMATE_AGENT_*` | Java runtime properties |
+| `RUNTIME_*_KEY` | Java service JWT properties |
+
+迁移完成后再做命名清理，避免功能迁移和配置改名同时发生。`docker/compose.yml` 第一阶段只增加 Java Runtime 开关和 readiness 检查，确认 Java 运行稳定后才删除 `agent-runtime` service。
+
+## 7. 测试门禁
+
+每个阶段都必须具备：
+
+- application 状态机单元测试；
+- shared 协议序列化/哈希测试；
+- infra provider timeout/retry/idempotency 测试；
+- RocketMQ message contract 测试；
+- Redis checkpoint 恢复测试；
+- 受影响模块测试。
+
+最终门禁：
+
+```powershell
+$env:JAVA_HOME='C:\Program Files\Microsoft\jdk-21.0.9.10-hotspot'
+.\mvnw.cmd verify
+```
+
+同时运行 deterministic E2E、真实模型 smoke、RAG/Milvus integration 和 Docker compose contract tests。
+
+## 8. 风险和回滚
+
+- **事件不一致**：保留 Python consumer group 和镜像，切回旧 group；Java 只处理灰度 topic。
+- **重复执行工具**：以 invocation_id、proposal_id 和 request_hash 做幂等，发现重复时暂停正式 consumer group。
+- **checkpoint 不兼容**：Java 读取旧 checkpoint 前做版本和 digest 校验；不兼容时进入明确失败状态，不自动覆盖。
+- **模型成本异常**：默认 deterministic，真实 provider 必须通过价格配置和预算校验才允许启用。
+- **RAG 索引污染**：使用独立 Java collection/profile 做验证，确认维度和 metadata 一致后再切换正式 collection。
+
+回滚只切换 consumer group、Docker service 和配置，不删除数据库数据、topic、checkpoint 或旧镜像，确保可恢复。
+
+## 9. 完成标准
+
+满足以下条件才算完成纯 Java 后端迁移：
+
+- 生产请求链路不再依赖 Python 进程；
+- AgentRun、工具执行、恢复、取消、预算和 SSE 行为通过契约测试；
+- 模型和 RAG 适配器通过真实依赖 smoke test；
+- Java Runtime 和控制面只使用 Java 构建、测试、镜像和安全扫描；
+- `docker/compose.yml`、README、架构文档、配置样例和脚本不再要求 Python Runtime；
+- Python 目录、镜像和专用配置已确认无引用后再清理。
+
+## 10. 迭代、分支和提交规范
+
+### 10.1 分支策略
+
+本次改造直接在当前 `main` 分支迭代。每完成一个大阶段，必须先完成该阶段的验证，再提交一次；阶段之间不使用临时分支，不把未完成的半成品提交为“完成”。当前仓库已确认处于 `main` 分支。
+
+每次开始新阶段前检查工作区：
+
+```powershell
+git branch --show-current
+git status --short
+```
+
+如果发现与当前阶段无关的修改，先保留并记录，不能覆盖、回滚或混入本阶段提交。
+
+### 10.2 大阶段与提交点
+
+| 阶段 | 提交时机 | 提交类型和示例 |
+| --- | --- | --- |
+| Phase 0 基线冻结 | 协议样例、配置映射和基线测试完成 | `docs(架构): 固化Java运行时迁移基线` |
+| Phase 1 协议壳 | Java 命令入口、事件、幂等、取消和 checkpoint 测试通过 | `feat(runtime): 增加Java运行时协议壳` |
+| Phase 2 状态机与工具链 | 固定状态机、工具提案、确认、恢复和 SQL 守卫通过 | `feat(runtime): 迁移Agent状态机与工具链` |
+| Phase 3 模型治理 | deterministic、真实 provider、预算、fallback 和审计通过 | `feat(model): 增加Java模型路由与成本治理` |
+| Phase 4 RAG Worker | 文档、Embedding、Milvus、索引和清理链路通过 | `feat(rag): 迁移知识索引与检索Worker` |
+| Phase 5 切换清理 | 灰度、回滚演练、Docker 和安全扫描通过 | `chore(deploy): 切换Java运行时并清理Python依赖` |
+
+提交标题遵循 Conventional Commits：`<type>(<scope>): <中文说明>`。允许的主要类型为 `feat`、`fix`、`refactor`、`test`、`docs`、`chore` 和 `perf`。标题使用祈使式、具体描述行为，长度控制在 72 个字符以内；不使用“完成”“更新一下”“临时修改”等无法说明内容的标题。
+
+大阶段提交的正文应说明：
+
+- 本次阶段带来的行为变化；
+- 关键协议或配置变化；
+- 已执行的验证命令及结果；
+- 已知限制或下一阶段前置条件。
+
+提交前检查：
+
+```powershell
+git diff --check
+git diff --stat
+git status --short
+```
+
+### 10.3 Java 代码风格
+
+Java 代码以 Java 21 为基线，遵循仓库中的 `config/checkstyle/alibaba-java21.xml`。每个大阶段提交前必须执行：
+
+```powershell
+$env:JAVA_HOME='C:\Program Files\Microsoft\jdk-21.0.9.10-hotspot'
+.\mvnw.cmd spotless:apply
+.\mvnw.cmd verify -Palibaba-code-style
+```
+
+其中 Spotless 负责统一 AOSP/Google Java Format 的机械格式，Alibaba Checkstyle 负责阿里规范检查；两者同时通过才允许提交。新增公共类、公共方法和跨模块契约必须有简洁 Javadoc，异常必须带稳定错误码或明确上下文，依赖使用构造函数注入。
+
+### 10.4 阶段完成门禁
+
+阶段负责人在提交前必须确认：
+
+1. 本阶段代码、测试、配置和文档已完整纳入提交；
+2. 受影响模块测试通过；
+3. `git diff --check` 无输出；
+4. `mvnw.cmd verify -Palibaba-code-style` 通过；
+5. 提交后 `git status --short` 只保留下一阶段明确需要的文件；
+6. 提交说明中的验证结果与实际命令输出一致。
+
+任何门禁失败都不提交为阶段完成；先修复问题，再重新运行对应门禁。

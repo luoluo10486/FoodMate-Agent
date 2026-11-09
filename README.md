@@ -23,7 +23,7 @@ FoodMate 是面向饮食记录、营养分析与备餐规划的任务型 Agent �
 
 - `foodmate-ui` 负责用户界面、认证交互、SSE 展示以及追问/写确认状态。
 - Java 控制面是用户、授权、饮食业务数据、工具执行、写确认和审计的唯一权威。
-- Python `agent-runtime` 负责受控 Agent 编排、模型适配与结果组装，不能直连 FoodMate 业务数据库。
+- Agent Runtime 负责受控 Agent 编排、模型适配与结果组装，不能直连 FoodMate 业务数据库；当前运行时迁移的边界和阶段见 [Java Agent Runtime 改造实施方案](./docxs/架构/Java-Agent-Runtime改造实施方案.md)。
 - PostgreSQL 是业务真值；Redis 保存协调、租约和 checkpoint 等技术状态；RocketMQ 提供至少一次异步传输。
 
 ![FoodMate Agent 运行闭环](./docxs/架构/图/FoodMateAgent运行闭环.svg)
