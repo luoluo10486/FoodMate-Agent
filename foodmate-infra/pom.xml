@@ -33,6 +33,11 @@
       <version>${rocketmq.version}</version>
     </dependency>
     <dependency>
+      <groupId>io.milvus</groupId>
+      <artifactId>milvus-sdk-java</artifactId>
+      <version>${milvus.version}</version>
+    </dependency>
+    <dependency>
       <groupId>com.foodmate</groupId>
       <artifactId>foodmate-application</artifactId>
       <version>${project.version}</version>

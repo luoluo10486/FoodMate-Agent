@@ -124,9 +124,37 @@ foodmate:
     base-url: http://model-gateway.internal
     api-key: ${MODEL_GATEWAY_KEY:}
   rag:
+    mode: ${FOODMATE_RAG_MODE:stub}
     top-k: 12
     rerank-top-n: 5
     collection: foodmate_knowledge
+    java-index:
+      backend: ${FOODMATE_RAG_JAVA_INDEX_BACKEND:memory}
+    embedding-model: ${FOODMATE_RAG_EMBEDDING_MODEL:deterministic-local-v1}
+    embedding-dimensions: ${FOODMATE_RAG_DETERMINISTIC_DIMENSION:64}
+    milvus:
+      uri: ${FOODMATE_RAG_MILVUS_URI:http://localhost:19530}
+      token: ${FOODMATE_RAG_MILVUS_TOKEN:}
+      database: ${FOODMATE_RAG_MILVUS_DATABASE:default}
+      collection: ${FOODMATE_RAG_MILVUS_COLLECTION:foodmate_knowledge_chunks}
+      connect-timeout-ms: ${FOODMATE_RAG_MILVUS_CONNECT_TIMEOUT_MS:5000}
+      rpc-deadline-ms: ${FOODMATE_RAG_MILVUS_RPC_DEADLINE_MS:10000}
+    embedding-batch-size: ${FOODMATE_RAG_EMBEDDING_BATCH_SIZE:32}
+    batch-token-limit: ${FOODMATE_RAG_BATCH_TOKEN_LIMIT:100000}
+    batch-cost-limit: ${FOODMATE_RAG_BATCH_COST_LIMIT:0}
+    chunk-max-characters: ${FOODMATE_RAG_CHUNK_MAX_CHARACTERS:1000}
+    chunk-target-characters: ${FOODMATE_RAG_CHUNK_TARGET_CHARACTERS:700}
+    chunk-overlap-characters: ${FOODMATE_RAG_CHUNK_OVERLAP_CHARACTERS:80}
+  knowledge:
+    java:
+      enabled: ${FOODMATE_KNOWLEDGE_JAVA_ENABLED:false}
+    rocketmq:
+      index-topic: ${FOODMATE_ROCKETMQ_TOPIC_KNOWLEDGE_INDEX:foodmate-knowledge-index-v1}
+      visibility-topic: ${FOODMATE_ROCKETMQ_TOPIC_KNOWLEDGE_VISIBILITY:foodmate-knowledge-visibility-v1}
+      purge-topic: ${FOODMATE_ROCKETMQ_TOPIC_KNOWLEDGE_PURGE:foodmate-knowledge-purge-v1}
+      java-index-consumer-group: ${FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_KNOWLEDGE_INDEX:foodmate-java-knowledge-index-v1}
+      java-visibility-consumer-group: ${FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_KNOWLEDGE_VISIBILITY:foodmate-java-knowledge-visibility-v1}
+      java-purge-consumer-group: ${FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_KNOWLEDGE_PURGE:foodmate-java-knowledge-purge-v1}
   milvus:
     host: localhost
     port: 19530

@@ -177,6 +177,7 @@ Java 新增错误码前必须先判断是否可以复用已有码；跨边界错
 | Knowledge index result | `foodmate-knowledge-index-result-v1` |
 | Knowledge visibility | `foodmate-knowledge-visibility-v1` |
 | Knowledge purge | `foodmate-knowledge-purge-v1` |
+| Knowledge purge result | `foodmate-knowledge-purge-result-v1` |
 
 Topic 和 consumer group 只允许 `[a-zA-Z0-9_-]+`；禁止点号。该约束由 `RocketMqSettings` 校验。
 
@@ -188,7 +189,19 @@ Topic 和 consumer group 只允许 `[a-zA-Z0-9_-]+`；禁止点号。该约束�
 foodmate-java-agent-event-v1
 foodmate-java-agent-proposal-v1
 foodmate-java-agent-result-v1
+foodmate-java-knowledge-index-result-v1
+foodmate-java-knowledge-purge-result-v1
 ```
+
+Phase 4 新增的 Java knowledge Worker group：
+
+```text
+foodmate-java-knowledge-index-v1
+foodmate-java-knowledge-visibility-v1
+foodmate-java-knowledge-purge-v1
+```
+
+Java knowledge group 只有在 `FOODMATE_KNOWLEDGE_JAVA_ENABLED=true` 时启用；默认关闭，避免与 Python knowledge group 并行消费同一正式消息。
 
 当前 Python command/result/knowledge group：
 
@@ -230,10 +243,10 @@ Java Phase 1 保持路径和响应状态码兼容，先在 `foodmate-api` 增加
 | `FOODMATE_AGENT_*` | Runtime 预算、stream、恢复和容器参数 | 第一阶段保留名称，映射到 Java properties |
 | `FOODMATE_JAVA_RUNTIME_ENABLED` | Java Runtime Phase 1 开关 | 默认 `false`；切换前必须停止 Python 正式 command consumer 或使用独立灰度 topic |
 | `FOODMATE_MODEL_PROVIDER_*` | Chat provider 和价格 | 迁移到 infra provider adapter |
-| `FOODMATE_RAG_*` | Embedding、Milvus、collection 和限额 | 迁移到 Java RAG adapter |
+| `FOODMATE_RAG_*` | Embedding、Milvus、collection 和限额 | Java RAG adapter；`FOODMATE_RAG_JAVA_INDEX_BACKEND` 默认 `memory`，显式 `milvus` 才创建 Milvus 客户端 |
 | `FOODMATE_ROCKETMQ_*` | NameServer、topic、group | 保留 topic，增加 Java Runtime group |
 | `RUNTIME_*_KEY` | Java/Python service JWT | Java Runtime 完成后清理 Python key |
-| `FOODMATE_KNOWLEDGE_*` | MinIO、知识 Worker | 迁移到 Java Worker properties |
+| `FOODMATE_KNOWLEDGE_*` | MinIO、知识 Worker | Java Worker properties；`FOODMATE_KNOWLEDGE_JAVA_ENABLED` 默认 `false` |
 
 根目录 `.env`、`agent-runtime/.env` 和任何真实 API key 不进入基线文档或 Git。
 
@@ -269,4 +282,41 @@ Phase 1 验收补充：
 - `V1RunCommand.AuthorizedContext` 支持 calculator、food log、meal plan、plan validator 请求的可选结构化字段；缺失字段仍序列化为兼容的旧协议形态。
 - checkpoint 事件使用 `tool_wait` 节点和任务 ID 集合，跳过事件允许 `WAITING_RESULT -> SKIPPED`；完整多任务恢复和确认后的跨 dispatch 接回留在下一迭代。
 - `docker/.env.example`、`docker/compose.yml` 和 `docker/rocketmq/init-topics.sh` 已登记 Java result consumer group，避免 RocketMQ 禁止自动建组时启动失败。
+
+## 10. Phase 3 模型治理基线增量
+
+Phase 3 已在 Java application/infra 固化模型端口和治理事实：
+
+- `ChatModelPort`、`EmbeddingPort`、`ModelInvocationService` 和 `ModelGovernanceService` 统一 provider、route、价格版本、预算快照、重试/fallback、熔断和用量审计；deterministic provider 默认不访问网络。
+- `OpenAiCompatibleModelClient` 在 infra 中实现 Chat/Embedding HTTP 适配，按 deadline、重试和熔断策略处理供应商故障；API key 只进入请求头，不进入日志、错误文本或 `run.model_usage`。
+- `RuntimeModelNodeService` 将 planner/composer/eval 作为固定状态机节点接入受治理模型，模型输出必须通过任务计划、答案和评估结果校验；无效输出回退到确定性结果。
+- 默认 `FOODMATE_RUNTIME_MODEL_ENABLED=false`、HTTP provider 关闭；真实 provider smoke、持久化模型用量审计和 checkpoint 模型预算恢复仍属于后续门禁。
+
+## 11. Phase 4 RAG 和知识 Worker 基线增量
+
+本阶段已落地的 Java 入口和协议事实：
+
+- `KnowledgeDocumentParser` 使用 Tika 解析 PDF/DOCX，严格 UTF-8 读取 Markdown/TXT，校验文件签名、安全标记、正文上限和 PII；当前不做 OCR。
+- `KnowledgeChunker` 按标题和章节路径生成稳定 chunk 顺序、embedding ID 和受限文本；`KnowledgeIndexWorkerService` 负责 MinIO 读取、Embedding 批处理、token/cost 限制、维度校验和 upsert。
+- `KnowledgeVectorIndexPort` 是 application 出口端口；`MemoryKnowledgeVectorIndex` 是默认本地实现，`MilvusKnowledgeVectorIndex` 使用 Milvus Java SDK 2.6.9，collection 主键为 `embedding_id`，向量字段为 `vector`，metadata 使用动态字段并校验 embedding identity。
+- Java consumers 为 `KnowledgeIndexWorkerMessageProcessor`、`KnowledgeVisibilityMessageProcessor` 和 `KnowledgePurgeWorkerMessageProcessor`，对应 topic 沿用知识索引、可见性和 purge 契约；结果分别发布到 `foodmate-knowledge-index-result-v1` 和 `foodmate-knowledge-purge-result-v1`。
+- `KnowledgeSearchService` 继续在检索结果上执行 PostgreSQL 公共发布状态复核，输出字段保持 `document_id`、`citation_id`、`title`、`version`、`section_path`、`snippet`；nutrition catalog 使用既有独立集合和实现。
+
+Phase 4 配置事实：
+
+| 配置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `FOODMATE_KNOWLEDGE_JAVA_ENABLED` | `false` | Java knowledge consumers 总开关 |
+| `FOODMATE_RAG_JAVA_INDEX_BACKEND` | `memory` | 本地默认内存索引；`milvus` 才创建 Milvus 客户端 |
+| `FOODMATE_RAG_MODE` | `stub` | Milvus adapter 要求显式 `local` |
+| `FOODMATE_RAG_EMBEDDING_MODEL` | `deterministic-local-v1` | Embedding identity 的一部分 |
+| `FOODMATE_RAG_DETERMINISTIC_DIMENSION` | `64` | Java application.yml 默认向量维度 |
+| `FOODMATE_RAG_MILVUS_COLLECTION` | `foodmate_knowledge_chunks` | Java Milvus collection 默认名 |
+
+Phase 4 验证结果：
+
+- `KnowledgeDocumentParserTest`、`KnowledgeChunkerTest`、`KnowledgeIndexWorkerServiceTest` 和 `KnowledgeWorkerMessageProcessorTest` 共 9 项通过。
+- `foodmate-application`、`foodmate-infra`、`foodmate-bootstrap` 的受影响编译通过；application 测试只依赖 `KnowledgeVectorIndexPort` mock，不反向依赖 infra。
+- 全量 `verify -Palibaba-code-style` 已通过：shared 15、application 312、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试），Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。
+- 本地未启动真实 Milvus、RocketMQ 和 MinIO，因此真实 schema/消息/对象存储 smoke 需要在 Phase 5 灰度环境执行。
 

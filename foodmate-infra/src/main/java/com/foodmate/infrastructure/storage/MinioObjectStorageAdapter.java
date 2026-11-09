@@ -2,6 +2,7 @@ package com.foodmate.infrastructure.storage;
 
 import com.foodmate.application.common.port.out.ObjectStoragePort;
 import io.minio.BucketExistsArgs;
+import io.minio.GetObjectArgs;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
@@ -69,6 +70,25 @@ public final class MinioObjectStorageAdapter implements ObjectStoragePort {
                 | XmlParserException
                 | RuntimeException exception) {
             throw storageFailure("unable to put object " + key, exception);
+        }
+    }
+
+    @Override
+    public byte[] read(String bucket, String key) {
+        try (InputStream input =
+                client.getObject(GetObjectArgs.builder().bucket(bucket).object(key).build())) {
+            return input.readAllBytes();
+        } catch (ErrorResponseException
+                | InsufficientDataException
+                | InternalException
+                | InvalidKeyException
+                | InvalidResponseException
+                | IOException
+                | NoSuchAlgorithmException
+                | ServerException
+                | XmlParserException
+                | RuntimeException exception) {
+            throw storageFailure("unable to read object " + key, exception);
         }
     }
 

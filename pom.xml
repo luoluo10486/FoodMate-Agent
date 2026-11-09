@@ -41,6 +41,8 @@
     <spotless.version>2.43.0</spotless.version>
     <google-java-format.version>1.27.0</google-java-format.version>
     <checkstyle.version>3.6.0</checkstyle.version>
+    <tika.version>3.2.3</tika.version>
+    <milvus.version>2.6.9</milvus.version>
   </properties>
 
   <dependencyManagement>

@@ -2,6 +2,9 @@ package com.foodmate.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.foodmate.application.knowledge.messaging.KnowledgeIndexResultMessageProcessor;
+import com.foodmate.application.knowledge.messaging.KnowledgeIndexWorkerMessageProcessor;
+import com.foodmate.application.knowledge.messaging.KnowledgePurgeWorkerMessageProcessor;
+import com.foodmate.application.knowledge.messaging.KnowledgeVisibilityMessageProcessor;
 import com.foodmate.application.retention.messaging.DataRetentionResultMessageProcessor;
 import com.foodmate.application.runtime.port.out.MessagePublisherPort;
 import com.foodmate.application.runtime.port.out.RuntimeClientPort;
@@ -180,6 +183,52 @@ public class RuntimeRocketMqConfiguration {
                     String topic,
             @Value(
                             "${foodmate.knowledge.rocketmq.java-result-consumer-group:foodmate-java-knowledge-index-result-v1}")
+                    String group) {
+        return RocketMqConsumerContainer.concurrent(
+                settings.nameServer(), group, topic, settings.consumerMaxRetries(), processor);
+    }
+
+    /** Java 知识索引 Worker；灰度期间与 Python consumer 使用独立开关和消费组。 */
+    @Bean(initMethod = "start", destroyMethod = "close")
+    @ConditionalOnProperty(name = "foodmate.knowledge.java.enabled", havingValue = "true")
+    RocketMqConsumerContainer knowledgeIndexConsumer(
+            RocketMqSettings settings,
+            KnowledgeIndexWorkerMessageProcessor processor,
+            @Value("${foodmate.knowledge.rocketmq.index-topic:foodmate-knowledge-index-v1}")
+                    String topic,
+            @Value(
+                            "${foodmate.knowledge.rocketmq.java-index-consumer-group:foodmate-java-knowledge-index-v1}")
+                    String group) {
+        return RocketMqConsumerContainer.concurrent(
+                settings.nameServer(), group, topic, settings.consumerMaxRetries(), processor);
+    }
+
+    /** Java 知识可见性投影 Worker；只更新向量索引元数据。 */
+    @Bean(initMethod = "start", destroyMethod = "close")
+    @ConditionalOnProperty(name = "foodmate.knowledge.java.enabled", havingValue = "true")
+    RocketMqConsumerContainer knowledgeVisibilityConsumer(
+            RocketMqSettings settings,
+            KnowledgeVisibilityMessageProcessor processor,
+            @Value(
+                            "${foodmate.knowledge.rocketmq.visibility-topic:foodmate-knowledge-visibility-v1}")
+                    String topic,
+            @Value(
+                            "${foodmate.knowledge.rocketmq.java-visibility-consumer-group:foodmate-java-knowledge-visibility-v1}")
+                    String group) {
+        return RocketMqConsumerContainer.concurrent(
+                settings.nameServer(), group, topic, settings.consumerMaxRetries(), processor);
+    }
+
+    /** Java 向量清理 Worker；结果回传 retention 结果 topic。 */
+    @Bean(initMethod = "start", destroyMethod = "close")
+    @ConditionalOnProperty(name = "foodmate.knowledge.java.enabled", havingValue = "true")
+    RocketMqConsumerContainer knowledgePurgeConsumer(
+            RocketMqSettings settings,
+            KnowledgePurgeWorkerMessageProcessor processor,
+            @Value("${foodmate.knowledge.rocketmq.purge-topic:foodmate-knowledge-purge-v1}")
+                    String topic,
+            @Value(
+                            "${foodmate.knowledge.rocketmq.java-purge-consumer-group:foodmate-java-knowledge-purge-v1}")
                     String group) {
         return RocketMqConsumerContainer.concurrent(
                 settings.nameServer(), group, topic, settings.consumerMaxRetries(), processor);

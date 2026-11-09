@@ -6,7 +6,7 @@
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
 - Phase 2 状态机和工具链：已完成两个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，本次恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`。恢复任务计划、依赖串行推进、确认拒绝和确认后跨 dispatch 提案回放已通过 application/shared 测试；预算扩展和等待超时仍列为后续工作。
 - Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均已有契约测试；真实 provider 默认关闭，生产启用前仍需完成真实供应商 smoke。
-- Phase 4 RAG 和知识 Worker：待实施。
+- Phase 4 RAG 和知识 Worker：已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。受影响模块定向测试 9 项通过，真实 Milvus/RocketMQ smoke 尚未在本地启用。
 - Phase 5 灰度切换和 Python 下线：待实施。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
@@ -363,20 +363,32 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 
 ### Phase 4：RAG 和知识 Worker（2 至 3 个迭代）
 
-实现：
+本阶段实际产物：
 
-- Tika/图片文本解析；
-- chunk/hash；
-- Embedding batch 和 token/cost 限制；
-- Milvus upsert/search/delete；
-- knowledge index、visibility、purge 消费者；
-- DLQ replay 和 item retry。
+- `KnowledgeDocumentParser` 使用 Apache Tika `AutoDetectParser` 解析 PDF/DOCX，Markdown/TXT 采用严格 UTF-8 解码；进入索引前校验文件签名、PDF/DOCX 有害标记、正文长度和 PII。当前不包含 OCR，图片型文档在上传协议中仍应被拒绝或由上游先转为文本。
+- `KnowledgeChunker` 按 Markdown 标题层级和章节路径分组，按句子/标点边界切块；每个 `document_id + version + chunk_no` 生成稳定 embedding ID，重复索引可重放。
+- `KnowledgeIndexWorkerService` 通过 `ObjectStoragePort` 读取 MinIO 对象，经 `ModelInvocationService` 执行 Embedding 批处理，执行批次 token/cost 限制、向量数量/维度校验和索引 upsert；对象 key 仅允许 `knowledge/` 命名空间，租户和 scope 固定校验为公共已发布范围。
+- `KnowledgeVectorIndexPort` 由 `MemoryKnowledgeVectorIndex` 和 `MilvusKnowledgeVectorIndex` 实现。内存实现用于默认本地运行和契约测试；Milvus 实现使用 Java SDK 2.6.9，复用 `embedding_id`、`vector` 及动态 metadata 字段，启动时校验 collection、维度和 embedding identity，并支持过滤检索、可见性更新、版本删除和重复清理。
+- `KnowledgeIndexWorkerMessageProcessor`、`KnowledgeVisibilityMessageProcessor`、`KnowledgePurgeWorkerMessageProcessor` 接入对应 RocketMQ topic；索引结果继续由既有 `KnowledgeIndexResultMessageProcessor` 幂等回写。索引消息 payload 补充 `title`、`object_key`、`scope`、`tenant_id`、`trace_id` 和 `embedding_model`，结果保留安全分块引用字段。
+- `foodmate.knowledge.java.enabled` 控制三个 Java knowledge consumer，默认 `false`，避免与 Python 正式 consumer group 并行消费。Java group 使用 `foodmate-java-knowledge-index-v1`、`foodmate-java-knowledge-visibility-v1` 和 `foodmate-java-knowledge-purge-v1`；`foodmate.rag.java-index.backend` 默认 `memory`，选择 `milvus` 时必须把 RAG mode 设为 `local` 并配置 URI、database、collection、token 和维度。
+- 既有 `KnowledgeSearchService` 继续只返回公共已发布引用，并再次通过 PostgreSQL 权威状态校验；内存和 Milvus 实现均输出相同的 `document_id`、`citation_id`、`title`、`version`、`section_path`、`snippet` 字段。DLQ/item retry 仍由已有 outbox 状态和消息重试机制承接，本阶段没有新增绕过 application 边界的重放入口。
 
-验收：
+本阶段验证：
 
-- 同一 document/version 重复消息不重复写入；
-- 索引失败、超时和恢复符合现有状态机；
-- knowledge search 和 nutrition catalog search 的结果字段与前端兼容。
+```powershell
+.\mvnw.cmd spotless:apply
+.\mvnw.cmd -pl foodmate-application,foodmate-infra -am test "-Dtest=KnowledgeDocumentParserTest,KnowledgeChunkerTest,KnowledgeIndexWorkerServiceTest,KnowledgeWorkerMessageProcessorTest" "-Dsurefire.failIfNoSpecifiedTests=false"
+.\mvnw.cmd -pl foodmate-infra,foodmate-bootstrap -am -DskipTests compile
+.\mvnw.cmd verify -Palibaba-code-style
+```
+
+定向知识测试共 9 项通过，application/infra/bootstrap 编译通过；全量 `verify -Palibaba-code-style` 已通过，shared 15、application 312、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试），Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。由于本地未启用真实 Milvus、RocketMQ 和 MinIO，真实基础设施 smoke、Milvus schema 兼容性和线上 DLQ 回放仍是 Phase 5 灰度前置检查。
+
+验收结论：
+
+- 同一 `document_id/version` 的重复索引通过稳定 ID 和 upsert 语义保持幂等；重复 purge 返回已验证的零删除事实。
+- 索引失败、预算超限、解析失败、Embedding 响应维度错误和不可验证删除均转换为稳定错误码；消息处理器按 reject/retry/结果回写分类。
+- knowledge search 的字段与现有 API 兼容，nutrition catalog search 保持既有独立实现和集合配置，不与本阶段上传知识文档集合混用。
 
 ### Phase 5：灰度切换和 Python 下线（1 个迭代）
 
@@ -397,9 +409,10 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 | 当前配置 | Java 目标 |
 | --- | --- |
 | `FOODMATE_MODEL_PROVIDER_*` | Java model adapter properties |
-| `FOODMATE_RAG_*` | Java embedding/Milvus properties |
+| `FOODMATE_RAG_*` | Java embedding/Milvus properties；Java Worker 默认使用 `FOODMATE_RAG_JAVA_INDEX_BACKEND=memory`，切 Milvus 时显式设为 `milvus` |
 | `FOODMATE_ROCKETMQ_*` | Java consumer/producer properties |
 | `FOODMATE_AGENT_*` | Java runtime properties |
+| `FOODMATE_KNOWLEDGE_*` | MinIO 和知识 Worker properties；Java consumer 由 `FOODMATE_KNOWLEDGE_JAVA_ENABLED` 控制，切换前保留 Python group 作为回滚入口 |
 | `RUNTIME_*_KEY` | Java service JWT properties |
 
 迁移完成后再做命名清理，避免功能迁移和配置改名同时发生。`docker/compose.yml` 第一阶段只增加 Java Runtime 开关和 readiness 检查，确认 Java 运行稳定后才删除 `agent-runtime` service。

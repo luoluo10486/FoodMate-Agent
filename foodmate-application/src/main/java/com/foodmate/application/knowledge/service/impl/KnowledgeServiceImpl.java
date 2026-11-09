@@ -198,10 +198,18 @@ public class KnowledgeServiceImpl implements KnowledgeService {
                                 + itemId
                                 + ",\"document_id\":"
                                 + documentId
-                                + ",\"version\":\""
+                                + ",\"title\":\""
+                                + jsonString(filename)
+                                + "\",\"object_key\":\""
+                                + jsonString(key)
+                                + "\",\"version\":\""
                                 + jsonString(batch.sourceVersion())
                                 + "\",\"mode\":\""
                                 + mode
+                                + "\",\"scope\":\"public_published\",\"tenant_id\":0,\"trace_id\":\""
+                                + jsonString(traceId)
+                                + "\",\"embedding_model\":\""
+                                + jsonString(currentEmbeddingModel())
                                 + "\"}");
             }
             audit(operatorId, traceId, "knowledge.import_batch.create", Long.toString(jobId));
@@ -385,6 +393,17 @@ public class KnowledgeServiceImpl implements KnowledgeService {
             throw new IllegalArgumentException("invalid RAG mode");
         }
         return mode;
+    }
+
+    /** 返回 Java/Python Worker 共享的 Embedding 模型名，防止同一 collection 混写。 */
+    private String currentEmbeddingModel() {
+        String model =
+                System.getenv()
+                        .getOrDefault("FOODMATE_RAG_EMBEDDING_MODEL", "deterministic-local-v1")
+                        .trim();
+        if (model.isBlank() || model.length() > 256 || model.contains("\""))
+            throw new IllegalArgumentException("invalid RAG embedding model");
+        return model;
     }
 
     private void failure(

@@ -121,6 +121,9 @@ for group in \
     "${GROUP_PYTHON_AGENT_COMMAND:-foodmate-python-agent-command-v1}" \
     "${GROUP_PYTHON_AGENT_RESULT:-foodmate-python-agent-result-v1}" \
     "${GROUP_PYTHON_KNOWLEDGE_INDEX:-foodmate-python-knowledge-index-v1}" \
+    "${GROUP_JAVA_KNOWLEDGE_INDEX:-foodmate-java-knowledge-index-v1}" \
+    "${GROUP_JAVA_KNOWLEDGE_VISIBILITY:-foodmate-java-knowledge-visibility-v1}" \
+    "${GROUP_JAVA_KNOWLEDGE_PURGE:-foodmate-java-knowledge-purge-v1}" \
     "${GROUP_JAVA_KNOWLEDGE_INDEX_RESULT:-foodmate-java-knowledge-index-result-v1}" \
     "${GROUP_PYTHON_KNOWLEDGE_VISIBILITY:-foodmate-python-knowledge-visibility-v1}" \
     "${GROUP_PYTHON_KNOWLEDGE_PURGE:-foodmate-python-knowledge-purge-v1}" \
