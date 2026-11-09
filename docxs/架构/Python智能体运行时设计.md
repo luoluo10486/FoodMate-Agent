@@ -4,11 +4,13 @@
 
 维护基线：2026-08-26
 
+> **历史文档声明（2026-11-10）**：本文记录迁移前 Python Agent Runtime 的设计、协议和验证证据，仅用于能力对账与回滚审计。纯 Java 后端改造已完成，Python Runtime、Python 虚拟环境和 LangGraph 不属于当前构建、Compose 或发布链路。新增实现、配置和测试必须遵循 [Java-Agent-Runtime 改造实施方案](./Java-Agent-Runtime改造实施方案.md)，不得按本文创建 Python 运行时。
+
 对应架构：[架构总览](./架构总览.md)、[Agent 运行架构](./Agent运行架构.md)、[Java 控制面工程设计](./Java控制面工程设计.md)
 
 对应契约：[双运行时内部契约 V1](../契约/双运行时内部契约V1.md)、[智能体行为与工具协议](../契约/智能体行为与工具协议.md)
 
-文档定位：本文同时记录 Python Agent Runtime 的工程边界、当前实现结构和未来扩展方向。当前实现已经包含固定 Workflow、Router、Planner、Execution、Step Validator、Reflector、Composer、Eval、预算、Proposal/Result、Redis checkpoint、RocketMQ 适配以及公共知识库 RAG；RAG 的本地 deterministic stub、确定性 Milvus、PDF/DOCX/Markdown/TXT 安全解析、索引 Worker、可见性过滤和安全引用均已有业务测试或 Docker 业务证据。真实云模型/embedding 长稳、生产规模和生产级治理仍是后续能力。Workflow 节点、在线 Eval Gate、循环预算和退回矩阵以[Agent 运行架构](./Agent运行架构.md)为架构依据，实际完成状态以本文当前实现对齐小节和执行记录为准。
+文档定位：本文记录迁移前 Python Agent Runtime 的工程边界、实现结构和历史验证证据。固定 Workflow、Router、Planner、Execution、Eval、预算、Proposal/Result、Redis checkpoint、RocketMQ 适配和公共知识库 RAG 已由 Java Runtime 按 V1 契约重新实现；本文中的 Python 代码、依赖和目录不再是当前实现。Workflow 节点、在线 Eval Gate、循环预算和退回矩阵以[Java-Agent-Runtime 改造实施方案](./Java-Agent-Runtime改造实施方案.md)为当前依据，历史证据以本文和执行记录为准。
 
 ## 当前实现对齐基线（2026-08-01）
 

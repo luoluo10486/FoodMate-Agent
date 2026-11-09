@@ -4,26 +4,28 @@
 维护基线：2026-09-11
 文档定位：本文是 Workflow、Agent 局部决策、在线 Eval Gate 和退回规则的架构依据；目标能力与当前代码状态必须同时阅读本节的实现对齐说明和 M1-4 实现逻辑文档，不能只根据目标设计推断完成情况。
 
+> **当前架构口径（2026-11-10）**：本文保留迁移前 Workflow、Eval 和双运行时设计，作为历史协议与能力对账资料。当前后端已完成纯 Java Runtime 迁移，固定状态机、模型治理、RAG Worker、RocketMQ 消费和 checkpoint 均由 Java 模块装配；LangGraph、Python Runtime 和 Python 虚拟环境不属于当前运行时。当前实现、部署和验证以 [Java-Agent-Runtime 改造实施方案](./Java-Agent-Runtime改造实施方案.md) 与 [架构总览](./架构总览.md) 为准。
+
 > D182 当前业务门禁：Java application/infra/api 目标 reactor 测试 `12/257/119/72` 全部通过（Infrastructure 条件跳过 `20`）；Python `247 passed、2 skipped、9 subtests`；前端 `46` 个测试文件、`306 passed`，typecheck/build 通过。该证据只覆盖业务正确性，不覆盖生产容量、长稳或完整故障恢复。
 
-## 当前实现对齐（2026-09-06）
+## 迁移前实现对齐（历史快照）
 
-- 当前 Python 主执行图由 agent_core.py 的固定 WorkflowGraph 实现，状态边不可由模型动态增加；langgraph_adapter.py 是可选白名单编译适配层，未安装 LangGraph 时不会伪装成已安装。
-- 当前 Runtime 使用标准库 HTTP Handler，不是完整 FastAPI/Pydantic 目标工程；Java/Python 仍通过现有 V1 envelope、request_hash、event_seq 和 Inbox 交换事实。
+- 迁移前 Python 主执行图由 agent_core.py 的固定 WorkflowGraph 实现，状态边不可由模型动态增加；langgraph_adapter.py 是可选白名单编译适配层，未安装 LangGraph 时不会伪装成已安装。
+- 迁移前 Runtime 使用标准库 HTTP Handler；Java/Python 通过 V1 envelope、request_hash、event_seq 和 Inbox 交换事实。当前 Java Runtime 已在同一 V1 契约下实现固定状态机，HTTP 入口只保留兼容和契约测试用途。
 - 当前已实现本地 deterministic Composer、独立 Eval、预算动作、Redis checkpoint、RocketMQ Event/Proposal/Result、Tool Result 回注、Java 恢复入口、浏览器 SSE 和公共知识库 RAG；M2-1 的批次索引/可见性、M2-2 的 Tool/SQL 业务闭环和 M2-3 的管理核心切片均已有业务证据。D174 已取得正式 WHO 资料的真实 Embedding/Milvus/Chat 引用闭环，R2/R3/R4 也已有单次真实云业务闭环；真实云 RAG/模型长稳、生产级长压、多实例业务流量和完整故障矩阵仍未完成。
 - 当前没有实际审核人员。高风险 request_review 不进入 waiting_review，而是安全降级、提示医生或注册营养师并记录原因。Human Approval 仍作为未来具备审核人员后的目标架构能力保留。
 - 当前代码默认使用 deterministic:local；云模型、真实价格和 Judge 必须显式配置，生产价格审计和人工校准尚未完成。
 - M1-5 核心业务已进入代码并通过本地验证：手工饮食记录创建/查询/编辑/删除/恢复、当前目录 matched/pending 营养分析、1,518 条 USDA foodPortions 换算、餐食计划完整资源生命周期和 `meal_plan.save_plan` 写确认统一由 Java application 用例编排；`food_log_writer` 的 create/update/delete/restore 已完成 Proposal/Confirm/Execute，并通过真实 PostgreSQL HTTP/RocketMQ 各 11/11 跨进程回归，覆盖 rejected/failed/superseded、revision 冲突和幂等重放。M2-1 公共知识库、M2-2 Tool/SQL 和 M2-3 管理核心切片已分别完成当前业务门禁。详细表结构以 [M1-5 实施方案](../项目/M1-5核心饮食业务与写确认实施方案.md) 为准。
-- Docker Runtime 的启动和 readiness 已验证；D174 已取得当前配置下正式资料的真实 Embedding + Milvus + Chat 单次业务闭环，D114 的 401 属于历史凭据记录。该证据不代表云模型长稳、正式价格对账或生产容量。
+- 迁移前 Docker Runtime 的启动和 readiness 已验证；D174 的真实 Embedding + Milvus + Chat 单次业务闭环属于历史证据。当前 Java 容器链路的真实依赖 smoke 仍需在 Docker Engine 可用时复验；该证据不代表云模型长稳、正式价格对账或生产容量。
 - M1-5 的 Agent 写操作必须经过 Proposal/Confirm 和幂等、`revision`、审计校验；当前 `meal_plan.save_plan` 和 `food_log_writer` 的 create/update/delete/restore 已实现本地切片并完成 HTTP/MQ 回归。手工页面保存可以直接提交，但仍复用同一 Java application 用例。模型不得直接估算并写入营养数值。
 - 当前运行和验证优先级是本地：M1-6 已完成本地 Actuator、基础 metrics、双 Java JVM、Runtime readiness、Redis AOF 探针恢复和 RocketMQ 重启恢复子项；PostgreSQL 进程重启、完整业务故障矩阵、生产压测和恢复指标仍待执行。staging/production、Kubernetes、完整生产监控、数据库备份恢复、云模型长期稳定性和账单审计均后置。
 
-## 1. 架构结论
+## 1. 架构结论（当前 Java 实现）
 
-FoodMate 采用生产型 `Workflow + Agent` 混合架构：
+FoodMate 当前采用 Java `Workflow + Agent` 混合架构：
 
 - Java 控制面维护 AgentRun 权威状态、权限、事务、副作用和审计。
-- Python Workflow 固定主流程、节点契约、循环上限和恢复点。
+- Java Workflow 固定主流程、节点契约、循环上限和恢复点。
 - Agent 只在 Router、Planner、Reflector、Composer 等局部节点内做受约束决策。
 - Tool、SQL 和业务写入只能由 Java 在策略校验后执行。
 - Human Approval 是高风险动作的显式等待节点，不由模型代替用户确认。
@@ -38,13 +40,13 @@ FoodMate 采用生产型 `Workflow + Agent` 混合架构：
 
 Java 保存面向业务和前端的粗粒度权威状态：
 
-当前数据库已通过 V5 增加终态 `superseded`，用于表示旧 Run 已被 continuation Run 接续；Java continuation 事务、终态保护和前端映射已经落地。Python 仍只能报告执行阶段，不能自行写入或撤销 `superseded`。
+当前数据库已通过 V5 增加终态 `superseded`，用于表示旧 Run 已被 continuation Run 接续；Java continuation 事务、终态保护和前端映射已经落地。Java Runtime 只能报告执行阶段，不能自行写入或撤销 `superseded`。
 
-该状态用于查询、SSE、取消和审计，不承担 Python 内部节点游标的职责。Java 必须按合法迁移矩阵拒绝状态回退和终态后事件。
+该状态用于查询、SSE、取消和审计，不承担 Java Runtime 内部节点游标的职责。Java 必须按合法迁移矩阵拒绝状态回退和终态后事件。
 
 ### 2.2 Workflow 节点状态
 
-Python checkpoint 保存当前 dispatch 的节点、计划版本、循环预算、待处理 proposal、已完成步骤和事件游标。节点状态不得覆盖 Java AgentRun，也不能被前端当作业务真值。
+Java checkpoint 保存当前 dispatch 的节点、计划版本、循环预算、待处理 proposal、已完成步骤和事件游标。节点状态不得覆盖 Java AgentRun，也不能被前端当作业务真值。
 
 ### 2.3 局部决策结果
 
@@ -78,7 +80,7 @@ Python checkpoint 保存当前 dispatch 的节点、计划版本、循环预算�
 
 ### 3.3 可配置的有界循环
 
-循环次数不是写死的架构常量。Python Runtime 启动时从环境变量读取并校验预算；下表数值只是默认值：
+循环次数不是写死的架构常量。Java Runtime 启动时从环境变量读取并校验预算；下表数值只是默认值：
 
 | 环境变量 | 默认值 | 含义 |
 |---|---:|---|
@@ -93,8 +95,8 @@ Python checkpoint 保存当前 dispatch 的节点、计划版本、循环预算�
 - 所有配置必须是非负整数；总步骤数和模型调用数必须大于零。非法配置使 Runtime readiness 失败，不能静默回退。
 - Runtime 接受 Run 时生成不可变 `RunBudgetSnapshot`，记录解析后的预算值和配置版本，并写入 checkpoint/trace。
 - 环境变量变更只影响变更后新接受的 Run；正在执行或恢复的 Run 继续使用原预算快照。
-- RunCommand 后续可以下发更严格的单 Run 限制；最终有效预算取 Runtime 上限与 RunCommand 限制的较小值，Java 不能通过命令扩大 Python Runtime 上限。
-- 同一工具 invocation 不由 Python 自行重复执行；重试必须复用幂等键并由 Java 裁决。
+- RunCommand 后续可以下发更严格的单 Run 限制；最终有效预算取 Runtime 上限与 RunCommand 限制的较小值，调用方不能通过命令扩大 Java Runtime 上限。
+- 同一工具 invocation 不由 Runtime 自行重复执行；重试必须复用幂等键并由 Java 裁决。
 - deadline、取消、token/cost 限制可以先于次数预算终止执行。
 - 任一预算耗尽都进入降级回答或 `failed`，禁止无限反思。
 
@@ -210,17 +212,17 @@ Final Eval Gate 的输入必须包含：用户目标、约束、候选答案、�
 - 线上抽样审计：异步复评已交付结果，只用于告警、数据集沉淀和版本回滚，不回写历史答案。
 - 发布门禁至少比较任务成功率、硬失败率、引用正确率、虚构执行率、平均循环次数、延迟和成本。
 
-## 9. Java 与 Python 职责边界
+## 9. Java 与 Runtime 职责边界（迁移前表格保留）
 
-| 决策 | Python | Java |
+| 决策 | 迁移前 Python | 当前 Java Runtime / Java 控制面 |
 |---|---|---|
-| 意图、计划、下一候选动作 | 建议 | 记录必要投影 |
-| Workflow 节点和循环预算 | 执行并 checkpoint | 下发全局限制、裁决终态 |
-| 工具/SQL proposal | 生成 | 授权、执行、幂等、审计 |
+| 意图、计划、下一候选动作 | 建议 | Runtime 生成并校验，控制面记录必要投影 |
+| Workflow 节点和循环预算 | 执行并 checkpoint | Java Runtime 执行并 checkpoint，控制面裁决终态 |
+| 工具/SQL proposal | 生成 | Java Runtime 生成，控制面授权、执行、幂等、审计 |
 | 人工审批 | 等待结果 | 创建、校验和固化审批 |
 | 结果质量 | Validator/Eval | 校验业务硬规则与状态迁移 |
 | 最终答案 | 生成候选 | 接受事件、持久化并 SSE |
-| AgentRun 状态 | 报告建议阶段 | 唯一权威 |
+| AgentRun 状态 | 报告建议阶段 | Java 控制面唯一权威 |
 
 ## 10. 实现门禁
 
@@ -461,15 +463,15 @@ M1 不引入 `pgvector`。当前使用 PostgreSQL 结构化过滤和确定性排
 
 当前已实现最近 8 条消息、结构化摘要（goals/constraints/decisions/open_questions/source_message_ids）、摘要版本/CAS、候选写入、Java 白名单/来源/冲突校验和用户管理接口；计划型记忆自动分配 7 天 TTL，临时型记忆自动分配 24 小时 TTL，过期记录不会参与冲突判断或 Context 注入。消息更正/删除后的最小摘要失效与重建、来源抑制和按 AgentRun 意图的类型过滤已接入；D180 又补充了偏好、预算范围、烹饪能力、回答语言自然表达及一次性要求过滤。语义衰减、删除防再生的完整缓存传播和向量记忆仍未实现。配置默认值以[配置指南](../项目/配置指南.md#56-上下文会话摘要与记忆)为准。
 
-## 17. Checkpoint 与 LangGraph
+## 17. Checkpoint 与 LangGraph（迁移前历史）
 
-Python 当前以 `agent_core.py` 的固定 `WorkflowGraph` 承载节点图、条件边、中断和恢复；`langgraph_adapter.py` 只在依赖显式安装时编译同一白名单图。Java AgentRun 状态机仍为业务权威。
+迁移前 Python 以 `agent_core.py` 的固定 `WorkflowGraph` 承载节点图、条件边、中断和恢复；`langgraph_adapter.py` 只在依赖显式安装时编译同一白名单图。当前 Java Runtime 直接使用固定状态机，未引入 LangGraph。
 
 - checkpoint 使用独立 Redis namespace、AOF、TTL、大小限制和应用层加密。
 - 简单直接回答不强制 checkpoint；规划完成、工具结果确认、进入等待和 Eval 前后保存安全恢复点。
 - 恢复前与 Java 对账 Run 终态、active dispatch、事件序号和 Tool/SQL invocation。
 - checkpoint 不保存完整会话、Chain-of-Thought、凭据或可从 Java 重取的业务真值。
-- LangGraph action 只能走白名单边，框架事件必须转换成 FoodMate RunEvent。
+- 历史 LangGraph action 只能走白名单边，框架事件必须转换成 FoodMate RunEvent；当前不存在该运行时依赖。
 
 ## 18. 可观测性与反馈
 
@@ -508,7 +510,7 @@ Python 当前以 `agent_core.py` 的固定 `WorkflowGraph` 承载节点图、条
 ### 21.1 三类基础设施分工
 
 - PostgreSQL：AgentRun、排队事实、Java Outbox/Inbox、状态投影、审计和 SSE Outbox 的业务真值。
-- Redis AOF：P0-P3 准入、permit/lease、Python Inbox/Event Outbox、LangGraph checkpoint 和技术幂等状态。
+- Redis AOF：P0-P3 准入、permit/lease、Java Runtime Inbox/Event Outbox、Java checkpoint 和技术幂等状态。
 - RocketMQ：RunCommand、CancelCommand、RunEvent、RuntimeError、Tool/SQL Proposal/Result 的跨运行时可靠运输。
 
 Redis 不是跨运行时消息总线，RocketMQ 不是 AgentRun 状态真值，PostgreSQL Outbox 也不是传输 Broker。
@@ -528,4 +530,4 @@ Java 只有获得 permit 后才创建并发布 RunCommand。双方使用本地 O
 
 ### 21.4 Eval 后回答分片
 
-候选答案通过 Final Eval 后才生成 `run.answer_stream`。Python 按 `FOODMATE_AGENT_STREAM_CHUNK_INTERVAL_MS` 或 `FOODMATE_AGENT_STREAM_CHUNK_MAX_BYTES` 满足其一进行切片，禁止逐 Token 发布 MQ 消息。
+候选答案通过 Final Eval 后才生成 `run.answer_stream`。Java Runtime 按 `FOODMATE_AGENT_STREAM_CHUNK_INTERVAL_MS` 或 `FOODMATE_AGENT_STREAM_CHUNK_MAX_BYTES` 满足其一进行切片，禁止逐 Token 发布 MQ 消息。

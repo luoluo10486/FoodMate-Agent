@@ -1,5 +1,7 @@
 # FoodMate Java 业务控制面工程骨架与跨语言边界设计
 
+> **当前架构口径（2026-11-10）**：本文前期章节保留 Java 控制面与 Python Runtime 双运行时的迁移设计，供协议和历史决策追溯。纯 Java 后端改造已经完成，当前实现、部署和发布门禁以 [Java-Agent-Runtime 改造实施方案](./Java-Agent-Runtime改造实施方案.md) 和 [架构总览](./架构总览.md) 为准；`agent-runtime`、Python SDK 和 LangGraph 不属于当前可执行链路。本文中的 Python 运行时、双运行时和“待创建”表述均是历史方案，不得作为新增代码或部署配置的依据。
+
 > M1-5 当前实现口径（2026-09-06）：Java application 已编排手工记录创建/查询/编辑/删除/恢复、分析、餐食计划完整资源生命周期和 `meal_plan.save_plan` Agent 提案共享的业务用例；`food_log_writer` 的 create/update/delete/restore 已接入 Proposal/Confirm/Execute，复用同一 `FoodLogService` 并回填资源 ID，且已通过真实 PostgreSQL HTTP/RocketMQ 各 11/11 跨进程回归，覆盖 rejected/failed/superseded、revision 冲突、幂等重放和 foodPortions 换算分支。计划生命周期已通过本地 PostgreSQL HTTP 回归，覆盖幂等重放、revision 冲突、购物清单失效和恢复。infra 负责 `food_logs`、`food_log_items`、营养目录、计划和 `approval_requests` 持久化；api 只做 HTTP 参数转换。当前仍本地优先，营养目录已有 1,000 条 approved/official USDA 食材和 1,518 条 approved USDA foodPortion 换算，V32/V33 seed/validation 已验证，更广泛 Tool/SQL、生产部署与备份恢复不属于本轮。
 
 版本：v1.2
@@ -8,22 +10,22 @@
 对应接口文档：[接口与数据规范](../契约/接口与数据规范.md)
 对应行为协议：[智能体行为与工具协议](../契约/智能体行为与工具协议.md)
 
-文档定位：本文件描述 Java 业务控制面的工程边界、Java 与 Python 的内部契约，以及旧 Java Agent 模块的迁移方式。产品边界、工具优先级、查询主路径和模型治理总原则，仍以总设计文档为准。
+文档定位：本文件描述 Java 业务控制面的工程边界、历史跨语言契约和旧 Java Agent 模块的迁移方式。当前 Java Runtime 的职责、接口和部署以改造实施方案为准；产品边界、工具优先级、查询主路径和模型治理总原则，仍以总设计文档为准。
 
 ---
 
-## 0. 先说结论
+## 0. 先说结论（历史迁移设计）
 
-FoodMate 目标架构采用两个运行时：
+迁移前 FoodMate 目标架构曾采用两个运行时：
 
 - **Java 业务控制面**：继续采用模块化单体，负责认证、RBAC、业务 API、事务、业务数据库、AgentRun、工具执行、SQL Guard、审计和前端 SSE。
 - **Python Agent 智能执行面**：从第一阶段就是独立进程，负责编排、Prompt、模型、RAG、记忆策略、SQL proposal、结构化输出和评测。
 
 这不是让 Java 和 Python 成为两个业务后端。Java 是业务真值和最终授权点，Python 只能提出动作与查询建议。Python 不持有业务数据库写权限，不直接执行业务工具，也不向前端提供接口。
 
-当前 Java 根 POM 实际保留 5 个 Maven 模块；仓库中旧 Java Agent 占位目录不属于当前 Reactor 构建。Router、Planner、RAG、模型和 SQL Planner 归 Python Runtime，Tool/SQL Guard 在有真实实现前先按现有 Java 模块内的包组织。
+当前 Java 根 POM 实际保留 5 个 Maven 模块；Router、Planner、RAG、模型和 SQL Planner 已迁入 Java `foodmate-application`、`foodmate-infra` 与 `foodmate-bootstrap`，旧 Python Runtime 目录不再参与构建。
 
-采用双运行时的原因是系统的智能复杂度集中在：
+采用双运行时的历史原因是系统的智能复杂度集中在：
 
 - Agent 编排
 - 查询理解
@@ -32,18 +34,18 @@ FoodMate 目标架构采用两个运行时：
 - 工具调用
 - 模型接入与模型治理
 
-这些能力需要 Python Agent 生态的快速迭代；同时业务权限、事务和审计必须继续由 Java 稳定治理。边界限定为两个部署单元，避免演化成任意微服务拆分。
+这些能力在迁移前曾依赖 Python Agent 生态；当前统一由 Java 21 实现，同时业务权限、事务和审计继续由 Java 稳定治理。当前边界是 Java 模块化单体和固定运行时，不再新增 Python 部署单元。
 
 - 领域边界会频繁变化
 - 接口协议会反复改
 - 调试链路变长
 - 部署、联调、排障成本明显上升
 
-当前阶段的推荐形态是：
+迁移前的推荐形态是：
 
 - **Java 内部按模块化单体设计**
-- **Python 内部按单一 Agent Runtime 设计**
-- **两个运行时通过同一版本化消息契约协作；目标异步主通道为 RocketMQ，HTTP 保留为兼容和测试适配**
+- **Python 内部按单一 Agent Runtime 设计**（迁移前）
+- **两个运行时通过同一版本化消息契约协作；目标异步主通道为 RocketMQ，HTTP 保留为兼容和测试适配**（迁移前）
 - **前端、业务数据库和业务工具只面向 Java**
 
 RocketMQ 采用普通消息，不使用事务消息。Java 以 PostgreSQL Outbox/Inbox 保证本地事务和幂等；Redis 负责准入，不替代 MQ。完整决策见[ADR-0005](../决策/ADR-0005-RocketMQ异步主通道.md)。
@@ -63,25 +65,25 @@ RocketMQ 采用普通消息，不使用事务消息。Java 以 PostgreSQL Outbox
 5. 记忆写入链路
 6. 模型调用链路
 
-### 1.2 为什么现在就拆 Agent Runtime
+### 1.2 为什么当时拆 Agent Runtime（历史）
 
-当前 Java Agent 模块只有占位代码，也没有接入 Spring AI，因此现在迁移没有实质沉没成本。若先在 Java 中完成编排、RAG 和模型接入，复杂后再迁移 Python，会形成重复建设。
+迁移前 Java Agent 模块只有占位代码，也没有接入 Spring AI，因此当时认为迁移没有实质沉没成本。该判断已被当前纯 Java 迁移结果取代。
 
-- Agent、RAG、模型和评测归一个 Python 运行时，不继续细拆微服务。
-- Java 只增加一个 Runtime Client 和内部工具入口，保持业务模块稳定。
-- 跨进程复杂度通过固定命令、事件、取消、幂等和错误契约控制。
+- Agent、RAG、模型和评测归一个 Python 运行时，不继续细拆微服务。（历史）
+- Java 只增加一个 Runtime Client 和内部工具入口，保持业务模块稳定。（历史）
+- 跨进程复杂度通过固定命令、事件、取消、幂等和错误契约控制；当前同一 Java 进程内仍保留相同 V1 契约边界。
 
-### 1.3 什么时候继续拆服务
+### 1.3 什么时候继续拆服务（历史决策）
 
-除 Java 控制面与 Python Runtime 这次必要拆分外，只有满足下面任一条件才继续拆服务：
+除 Java 模块化单体外，只有满足下面任一条件才继续拆服务：
 
 - 单次发布经常被不同模块相互阻塞
 - `worker` 的异步负载和主 API 竞争资源
-- Python Runtime 内的 RAG 或模型负载需要独立扩容
+- Java Runtime 内的 RAG 或模型负载需要独立扩容
 - 模型网关出现多租户、多配额、多供应商策略治理需求
 - 团队已经拆成至少两个稳定协作小组，需要独立发布节奏
 
-### 1.4 后续拆分顺序
+### 1.4 后续拆分顺序（历史草案）
 
 FoodMate 推荐的拆分顺序如下：
 
@@ -99,7 +101,7 @@ FoodMate 推荐的拆分顺序如下：
 
 ---
 
-## 2. 目标工程结构
+## 2. 目标工程结构（迁移前历史设计）
 
 ### 2.1 根工程
 
@@ -113,7 +115,7 @@ FoodMate 推荐的拆分顺序如下：
 - 管理统一构建规则
 - 聚合所有业务模块
 
-目标顶层结构：
+迁移前目标顶层结构：
 
 ```text
 foodmate/
@@ -139,7 +141,7 @@ foodmate/
   └── foodmate-shared/
 ```
 
-当前 Java 控制面采用 5 个 Maven 模块。Tool、Worker、领域规则、RAG、模型、编排和 SQL 的未来职责先在现有模块内以包组织；在出现独立部署、稳定边界或足够实现量前，不预建空 Maven module。
+当前 Java 后端采用 5 个 Maven 模块：`foodmate-shared`、`foodmate-application`、`foodmate-infra`、`foodmate-api` 和 `foodmate-bootstrap`。Tool、Worker、领域规则、RAG、模型、编排和 SQL 均已在现有模块内按包组织；不存在 Python Runtime 或空的独立 Runtime module。
 
 ### 2.2 模块清单与角色
 
@@ -151,7 +153,7 @@ foodmate/
 | `foodmate-gateway-client` | 历史/过渡目录 | 不参与当前根 POM Reactor；Runtime Client 的现行装配以实际 Java 模块和代码为准 |
 | `foodmate-infra` | Java 基础设施层 | PostgreSQL、Redis、对象存储、SQL Guard/只读执行适配 |
 | `foodmate-shared` | Java 共享层 | 稳定公共对象、错误、Trace；不共享 Java 类给 Python |
-| `agent-runtime` | Python 智能执行面 | 编排、Prompt、模型、RAG、SQL proposal、checkpoint 和评测 |
+| `agent-runtime` | Python 智能执行面（已删除） | 迁移前编排、Prompt、模型、RAG、SQL proposal、checkpoint 和评测 |
 
 ### 2.3 模块依赖方向
 

@@ -430,6 +430,22 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 5. 已删除 Python Runtime 源码、镜像、Proxy 配置、专用脚本、未被任何链路引用的 `agent-stub` Python 入口和无法由 Java 替代的 Python RAG 入口；营养目录仍由 Java/PostgreSQL 精确匹配负责。数据生成工具和历史执行记录中的 Python 内容不属于运行时入口，继续保留为迁移历史或离线数据工具。
 6. `docker compose config --quiet`、PowerShell AST、`git diff --check` 和 Java 规范门禁作为提交前检查；2026-11-10 全量 Maven `verify -Palibaba-code-style`、Compose 配置和 `git diff --check` 均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。Docker daemon 不可用，真实 RocketMQ/Milvus/MinIO smoke 明确记录为未执行；主实现提交为 `d56c311e`，Java-only 入口和文档图示收尾提交为 `42bcd3f7`。
 
+本次继续迭代：当前架构文档口径收口
+
+- [x] `Java控制面工程设计.md`、`Agent运行架构.md`、`系统设计与技术方案.md`、`Python智能体运行时设计.md` 明确迁移前双运行时内容仅用于历史对账，当前实现统一指向 Java Runtime。
+- [x] `路线图.md`、`测试策略.md` 和 `ADR-0005-RocketMQ异步主通道.md` 将当前 RocketMQ 方向、契约、测试和执行入口统一为 Java 控制面、Java Runtime 与 Java Knowledge Worker；LangGraph 不再作为新增实现依据。
+- [x] 保留迁移基线、历史测试和执行记录，不删除用于回滚审计的旧事实；当前架构入口统一指向本方案和 `架构总览.md`。
+- [ ] Docker Engine 恢复后补跑 Java-only Compose、RocketMQ、Milvus/MinIO 和真实模型 smoke；本次尝试启动 Docker Desktop，但 `com.docker.service` 无法由当前会话打开，未伪造通过结果。
+
+本次文档口径收口验证：
+
+```powershell
+git diff --check
+rg -n "当前.*Python Runtime|Python Agent Runtime 是唯一|Java/Python 目标正式" docxs/架构 docxs/项目/路线图.md docxs/测试/测试策略.md
+```
+
+结果：文档变更无空白错误；旧 Python/LangGraph 内容均明确标记为历史或迁移基线，当前入口指向 Java 改造方案。Java 全量门禁沿用 2026-11-10 `verify -Palibaba-code-style` 结果；真实依赖 smoke 继续受 Docker Engine 状态限制。
+
 ## 6. 配置和部署改造
 
 配置迁移采用一对一映射，先保留环境变量名称以降低切换风险：
