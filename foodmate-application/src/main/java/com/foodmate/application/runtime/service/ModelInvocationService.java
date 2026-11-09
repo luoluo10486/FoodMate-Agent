@@ -106,34 +106,60 @@ public final class ModelInvocationService {
         ModelGovernanceSnapshot policy = governance.resolve(scene, modelType);
         ModelBudgetGuard.Totals safeTotals =
                 totals == null ? ModelBudgetGuard.Totals.empty() : totals;
-        String providerCode = policy.providerCode();
-        EmbeddingPort port = embeddingPort(providerCode);
-        if (port == null)
-            throw new ModelProviderException(
-                    "MODEL_PROVIDER_UNAVAILABLE", "embedding provider is not configured", true);
-        Instant started = Instant.now();
-        EmbeddingPort.EmbeddingResponse response =
-                port.embed(request.withRoute(providerCode, policy.modelName()));
-        BigDecimal cost =
-                ModelCostCalculator.calculate(
-                        providerCode,
-                        response.usage(),
-                        policy.inputPricePerMillion(),
-                        policy.outputPricePerMillion(),
-                        priceAuditRequired(policy, providerCode));
-        ModelBudgetGuard.Totals next =
-                budgetGuard.accept(policy, safeTotals, response.usage(), cost);
-        ModelProviderException.ProviderAttempt attempt =
-                new ModelProviderException.ProviderAttempt(
-                        providerCode,
-                        policy.modelName(),
-                        "success",
-                        response.usage(),
-                        cost,
-                        elapsedMillis(started),
-                        response.providerRequestId(),
-                        null);
-        return new EmbeddingInvocation(policy, response, cost, next, List.of(attempt));
+        List<ModelProviderException.ProviderAttempt> attempts = new ArrayList<>();
+        for (String providerCode : candidates(policy)) {
+            String modelName =
+                    providerCode.equals(policy.providerCode())
+                            ? policy.modelName()
+                            : policy.fallbackModelName();
+            EmbeddingPort port = embeddingPort(providerCode);
+            if (port == null) {
+                attempts.add(failedAttempt(providerCode, modelName, "MODEL_PROVIDER_UNAVAILABLE"));
+                continue;
+            }
+            Instant started = Instant.now();
+            try {
+                EmbeddingPort.EmbeddingResponse response =
+                        port.embed(request.withRoute(providerCode, modelName));
+                BigDecimal cost =
+                        ModelCostCalculator.calculate(
+                                providerCode,
+                                response.usage(),
+                                policy.inputPricePerMillion(),
+                                policy.outputPricePerMillion(),
+                                priceAuditRequired(policy, providerCode));
+                ModelBudgetGuard.Totals next =
+                        budgetGuard.accept(policy, safeTotals, response.usage(), cost);
+                attempts.add(
+                        new ModelProviderException.ProviderAttempt(
+                                providerCode,
+                                modelName,
+                                "success",
+                                response.usage(),
+                                cost,
+                                elapsedMillis(started),
+                                response.providerRequestId(),
+                                null));
+                return new EmbeddingInvocation(policy, response, cost, next, List.copyOf(attempts));
+            } catch (ModelProviderException exception) {
+                attempts.add(
+                        new ModelProviderException.ProviderAttempt(
+                                providerCode,
+                                modelName,
+                                status(exception),
+                                null,
+                                null,
+                                elapsedMillis(started),
+                                null,
+                                exception.code()));
+                if (!exception.retryable()) throw withAttempts(exception, attempts);
+            }
+        }
+        throw new ModelProviderException(
+                "MODEL_PROVIDER_UNAVAILABLE",
+                "all configured embedding providers failed",
+                true,
+                attempts);
     }
 
     private ChatModelPort chatPort(String providerCode) {

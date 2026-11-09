@@ -100,6 +100,16 @@ foodmate:
     default-chat-model: qwen-plus
     default-embed-model: text-embedding-v4
     timeout-ms: 15000
+    http:
+      enabled: ${FOODMATE_MODEL_HTTP_ENABLED:false}
+      provider-code: ${FOODMATE_MODEL_HTTP_PROVIDER_CODE:cloud_primary}
+      base-url: ${FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_BASE_URL:http://model-gateway.internal/v1}
+      api-key: ${FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_API_KEY:}
+      request-timeout-ms: ${FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_TIMEOUT_MS:30000}
+      max-retries: ${FOODMATE_MODEL_HTTP_MAX_RETRIES:2}
+      retry-backoff-ms: ${FOODMATE_MODEL_HTTP_RETRY_BACKOFF_MS:100}
+      circuit-failure-threshold: ${FOODMATE_MODEL_HTTP_CIRCUIT_FAILURE_THRESHOLD:3}
+      circuit-open-ms: ${FOODMATE_MODEL_HTTP_CIRCUIT_OPEN_MS:30000}
     governance:
       default-provider: ${FOODMATE_MODEL_GOVERNANCE_DEFAULT_PROVIDER:deterministic}
       default-model: ${FOODMATE_MODEL_GOVERNANCE_DEFAULT_MODEL:qwen-plus}

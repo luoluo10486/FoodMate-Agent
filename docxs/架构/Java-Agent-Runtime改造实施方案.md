@@ -5,7 +5,7 @@
 - Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
 - Phase 2 状态机和工具链：已完成两个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，本次恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`。恢复任务计划、依赖串行推进、确认拒绝和确认后跨 dispatch 提案回放已通过 application/shared 测试；预算扩展、等待超时和真实模型驱动的 planner/composer/eval 仍列为后续工作。
-- Phase 3 模型和成本治理：首个 deterministic 迭代已完成，提交说明为 `feat(model): 增加Java模型端口与预算治理`；Chat/Embedding 端口、确定性 provider、价格审计和单 Run 预算守卫已通过 application 测试。真实 HTTP provider、网络重试和跨 provider fallback 仍待下一迭代。
+- Phase 3 模型和成本治理：已完成 deterministic 端口迭代和 OpenAI-compatible HTTP provider 迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback 和熔断均已有契约测试；Runtime 状态机的真实 planner/composer/eval 模型调用与 `run.model_usage` 发布仍待下一迭代。
 - Phase 4 RAG 和知识 Worker：待实施。
 - Phase 5 灰度切换和 Python 下线：待实施。
 
@@ -318,6 +318,25 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 ```
 
 结果：模型端口与治理测试 6 项通过；全量 reactor verify、Spotless、Alibaba Checkstyle 和 ArchUnit 通过，环境依赖测试按仓库规则跳过。
+
+本次 OpenAI-compatible HTTP provider 迭代实际产物：
+
+- `OpenAiCompatibleModelClient` 位于 infra，统一实现 `ChatModelPort` 和 `EmbeddingPort`，只读取 `foodmate.model.http.*` 配置；API key 仅进入 `Authorization` 请求头，不进入异常、日志或用量事实。
+- Chat 使用 `/chat/completions`，Embedding 使用 `/embeddings`，严格校验响应内容、usage、向量数量和维度；供应商响应只暴露稳定错误码和 provider request id。
+- 适配器按单次请求 deadline 计算有效 timeout；408、429、5xx、网络异常和超时按指数退避重试，连续失败达到阈值后打开 provider 熔断，成功请求清零失败计数。
+- `ModelInvocationService` 的 Chat 和 Embedding 均按治理快照执行 primary/fallback，记录脱敏的 provider attempt；预算守卫和已审计价格仍在 application 层生效。
+- `application.yml`、Compose 和 `docker/.env.example` 增加 Java HTTP provider 开关及 timeout/retry/circuit 配置，默认关闭并继续使用 deterministic provider，避免配置缺失时访问外网。
+
+本次 HTTP provider 迭代验证：
+
+```powershell
+.\mvnw.cmd spotless:apply
+.\mvnw.cmd -pl foodmate-infra -am "-Dtest=OpenAiCompatibleModelClientTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -pl foodmate-application,foodmate-infra -am "-Dtest=ModelInvocationServiceTest,OpenAiCompatibleModelClientTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd verify -Palibaba-code-style
+```
+
+结果：HTTP provider 契约测试 5 项通过；全量 reactor verify、Spotless、Alibaba Checkstyle 和 ArchUnit 通过，环境依赖测试按仓库规则跳过。尚未接入真实供应商 smoke、Runtime planner/composer/eval 和 `run.model_usage` 发布。
 
 验收：
 
