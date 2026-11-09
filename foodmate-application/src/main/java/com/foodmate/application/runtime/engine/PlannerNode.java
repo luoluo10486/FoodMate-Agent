@@ -1,7 +1,10 @@
 package com.foodmate.application.runtime.engine;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.foodmate.shared.runtime.V1IntentTask;
+import com.foodmate.shared.runtime.V1RunCommand;
 import java.util.List;
 
 /** 将路由事实转换为可被 Java 事件投影校验的任务计划。 */
@@ -16,6 +19,8 @@ public final class PlannerNode implements RuntimeNode<List<V1IntentTask>> {
     }
 
     public List<V1IntentTask> plan(RuntimeExecutionContext context) {
+        List<V1IntentTask> recovered = recoveredPlan(context.command().recoveryContext());
+        if (!recovered.isEmpty()) return recovered;
         RouterNode.Route route = context.route();
         if (route == null || !route.requiresTool()) return List.of();
         V1RunCommandView view = new V1RunCommandView(context.command());
@@ -32,6 +37,31 @@ public final class PlannerNode implements RuntimeNode<List<V1IntentTask>> {
                         List.of());
         V1IntentTask.validatePlan(List.of(task));
         return List.of(task);
+    }
+
+    private List<V1IntentTask> recoveredPlan(V1RunCommand.RecoveryContext recovery) {
+        if (recovery == null || recovery.taskPlan() == null || !recovery.taskPlan().isObject())
+            return List.of();
+        String version = recovery.taskPlan().path("task_plan_version").asText("");
+        JsonNode rawTasks = recovery.taskPlan().path("tasks");
+        if (!"task-plan-v1".equals(version) || !rawTasks.isArray())
+            throw new IllegalArgumentException("recovery task plan is invalid");
+        ObjectMapper reader =
+                mapper.copy().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        List<V1IntentTask> tasks =
+                java.util.stream.StreamSupport.stream(rawTasks.spliterator(), false)
+                        .map(
+                                raw -> {
+                                    try {
+                                        return reader.treeToValue(raw, V1IntentTask.class);
+                                    } catch (java.io.IOException exception) {
+                                        throw new IllegalArgumentException(
+                                                "recovery task is invalid", exception);
+                                    }
+                                })
+                        .toList();
+        V1IntentTask.validatePlan(tasks);
+        return tasks;
     }
 
     private record V1RunCommandView(com.foodmate.shared.runtime.V1RunCommand command) {

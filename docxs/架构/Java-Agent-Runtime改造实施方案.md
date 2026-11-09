@@ -4,7 +4,7 @@
 
 - Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
-- Phase 2 状态机和工具链：首个可运行迭代已完成，提交说明为 `feat(runtime): 建立Agent状态机与工具回环`；已通过 shared/application 受影响测试、全量 verify 和阿里代码规范门禁。完整多任务恢复、真实模型驱动的 planner/composer 和确认后的跨 dispatch 恢复仍列为 Phase 2 后续迭代，不提前标记完成。
+- Phase 2 状态机和工具链：已完成两个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，本次恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`。恢复任务计划、依赖串行推进、确认拒绝和确认后跨 dispatch 提案回放已通过 application/shared 测试；预算扩展、等待超时和真实模型驱动的 planner/composer/eval 仍列为后续工作。
 - Phase 3 模型和成本治理：待实施。
 - Phase 4 RAG 和知识 Worker：待实施。
 - Phase 5 灰度切换和 Python 下线：待实施。
@@ -260,9 +260,27 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 
 后续 Phase 2 迭代前置项：
 
-- 从 `recovery_context` 重建多任务计划并按依赖串行推进；当前状态机只生成单个确定性任务，恢复服务的 checkpoint 对账能力保持不变。
-- 将确认后的 proposal 通过新 dispatch 完整接回 Runtime，并补充拒绝、超时、预算扩展和 approval replay 的契约测试。
+- 增加等待用户超时、预算扩展和重试次数限制的状态转换，并补充对应的事件序列与恢复契约测试。
+- 将持久化 checkpoint 读取、版本校验和 Runtime 进程重启后的上下文重建接入独立的 `RuntimeCheckpointPort`；当前迭代已消费 `recovery_context`，但执行中的上下文仍保存在单进程内存。
 - 接入 Phase 3 的 ChatModel port 后，再把 planner/composer/eval 从确定性规则升级为受预算约束的模型节点。
+
+本次恢复调度迭代实际产物：
+
+- `PlannerNode` 从 `recovery_context.task_plan` 读取并校验 `task-plan-v1`，复用 `V1IntentTask.validatePlan` 校验任务 ID、顺序和依赖环；无恢复计划时保持单任务确定性规划。
+- `RuntimeExecutionContext` 增加任务路由、任务状态、结果、确认引用和恢复提案索引；`RuntimeStateMachine.advance` 按 `depends_on` 串行调度，依赖失败时输出 `run.task_skipped`，全部任务结束后统一生成终态摘要。
+- 恢复时重放 `completed_tool_results`，对已确认的 `confirmed_tool_proposals` 重新绑定新 dispatch 并保留原提案幂等键；被拒绝的 approval 输出 `TOOL_CONFIRMATION_REJECTED`，不会再次发布工具提案。
+- 工具结果同时接受当前 dispatch request hash 和原提案 request hash，兼容确认后新 dispatch 的回放；重复 `proposal_id` 仍按幂等结果吸收。
+- 新增恢复调度契约测试，覆盖多任务依赖顺序、确认后提案回放、确认拒绝和既有结果回环；未复制 SQL、授权或业务写入规则。
+
+本次恢复调度迭代验证：
+
+```powershell
+.\mvnw.cmd spotless:check
+.\mvnw.cmd -pl foodmate-application -am "-Dtest=RuntimeStateMachineTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -pl foodmate-application -am test
+```
+
+结果：恢复状态机测试 5 项通过，application/shared 受影响测试 296/15 项通过，Spotless、Alibaba Checkstyle 和 ArchUnit 均通过；全量 reactor `verify -Palibaba-code-style` 通过，环境依赖测试按仓库规则跳过。
 
 验证命令：
 

@@ -120,7 +120,180 @@ class RuntimeStateMachineTest {
         assertEquals("partial", completed().path("payload").path("result_type").asText());
     }
 
+    @Test
+    void recoveryPlanResumesTasksInDependencyOrder() throws Exception {
+        JsonNode taskPlan =
+                mapper.createObjectNode()
+                        .put("task_plan_version", "task-plan-v1")
+                        .set(
+                                "tasks",
+                                mapper.createArrayNode()
+                                        .add(task("task-1", 1, "calculation", List.of(), "pending"))
+                                        .add(
+                                                task(
+                                                        "task-2",
+                                                        2,
+                                                        "analysis",
+                                                        List.of("task-1"),
+                                                        "pending")));
+        V1RunCommand command =
+                command(
+                        "恢复多任务",
+                        calculatorRequest("20 * 1.1"),
+                        new V1RunCommand.RecoveryContext(
+                                "dispatch-old",
+                                1,
+                                4,
+                                "sha256:checkpoint",
+                                1,
+                                List.of(),
+                                List.of(),
+                                taskPlan,
+                                List.of(),
+                                List.of(),
+                                List.of()));
+
+        assertEquals("waiting_result", service.dispatch(command).status());
+        V1ToolProposal first = proposals().getFirst();
+        assertEquals("task-1", first.taskId());
+
+        assertEquals("waiting_result", service.applyToolResult(success(first)).status());
+        assertEquals(2, proposals().size());
+        V1ToolProposal second = proposals().get(1);
+        assertEquals("task-2", second.taskId());
+        assertEquals("database_query", second.toolName());
+
+        assertEquals("completed", service.applyToolResult(success(second)).status());
+        assertEquals(
+                List.of("task-1", "task-2"),
+                published.stream()
+                        .filter(request -> "proposal-topic".equals(request.topic()))
+                        .map(
+                                request -> {
+                                    try {
+                                        return mapper.readValue(
+                                                        request.body(), V1ToolProposal.class)
+                                                .taskId();
+                                    } catch (Exception exception) {
+                                        throw new AssertionError(exception);
+                                    }
+                                })
+                        .toList());
+    }
+
+    @Test
+    void recoveryConfirmedProposalIsReplayedOnNewDispatch() throws Exception {
+        JsonNode taskPlan =
+                mapper.createObjectNode()
+                        .put("task_plan_version", "task-plan-v1")
+                        .set(
+                                "tasks",
+                                mapper.createArrayNode()
+                                        .add(
+                                                task(
+                                                                "task-1",
+                                                                1,
+                                                                "record",
+                                                                List.of(),
+                                                                "waiting_confirmation")
+                                                        .set(
+                                                                "preview",
+                                                                mapper.createObjectNode()
+                                                                        .put(
+                                                                                "confirmation_ref",
+                                                                                "approval-1"))));
+        V1ToolProposal original =
+                new V1ToolProposal(
+                        "v1",
+                        "proposal-confirmed",
+                        "sha256:old-request",
+                        "1001",
+                        "tool",
+                        true,
+                        "food_log_writer",
+                        "approval-1",
+                        mapper.createObjectNode().put("food_name", "apple"),
+                        new V1ToolProposal.Payload("", "food-log-1", "food-log-1"),
+                        "dispatch-old",
+                        1,
+                        "task-1");
+        V1RunCommand command =
+                command(
+                        "记录苹果",
+                        null,
+                        new V1RunCommand.RecoveryContext(
+                                "dispatch-old",
+                                1,
+                                4,
+                                "sha256:checkpoint",
+                                1,
+                                List.of(),
+                                List.of(),
+                                taskPlan,
+                                List.of("approval-1"),
+                                List.of(),
+                                List.of(mapper.valueToTree(original))));
+
+        assertEquals("waiting_result", service.dispatch(command).status());
+        V1ToolProposal replayed = proposals().getFirst();
+        assertEquals("proposal-confirmed", replayed.proposalId());
+        assertEquals(command.dispatchId(), replayed.dispatchId());
+        assertEquals("sha256:old-request", replayed.requestHash());
+        assertEquals(false, replayed.requiresConfirmation());
+        assertEquals("completed", service.applyToolResult(success(replayed)).status());
+    }
+
+    @Test
+    void recoveryRejectedConfirmationFailsOnlyTheRejectedTask() throws Exception {
+        JsonNode taskPlan =
+                mapper.createObjectNode()
+                        .put("task_plan_version", "task-plan-v1")
+                        .set(
+                                "tasks",
+                                mapper.createArrayNode()
+                                        .add(
+                                                task(
+                                                                "task-1",
+                                                                1,
+                                                                "record",
+                                                                List.of(),
+                                                                "waiting_confirmation")
+                                                        .set(
+                                                                "preview",
+                                                                mapper.createObjectNode()
+                                                                        .put(
+                                                                                "confirmation_ref",
+                                                                                "approval-1"))));
+        V1RunCommand command =
+                command(
+                        "记录苹果",
+                        null,
+                        new V1RunCommand.RecoveryContext(
+                                "dispatch-old",
+                                1,
+                                4,
+                                "sha256:checkpoint",
+                                1,
+                                List.of(),
+                                List.of(),
+                                taskPlan,
+                                List.of(),
+                                List.of("approval-1"),
+                                List.of()));
+
+        assertEquals("completed", service.dispatch(command).status());
+        assertTrue(eventTypes().contains("run.task_failed"));
+        assertEquals("failed", completed().path("payload").path("result_type").asText());
+    }
+
     private V1RunCommand command(String content, JsonNode calculatorRequest) {
+        return command(content, calculatorRequest, null);
+    }
+
+    private V1RunCommand command(
+            String content,
+            JsonNode calculatorRequest,
+            V1RunCommand.RecoveryContext recoveryContext) {
         return new V1RunCommand(
                 "v1",
                 "1001",
@@ -166,7 +339,24 @@ class RuntimeStateMachineTest {
                                 900,
                                 1,
                                 "fixture-v1")),
-                null);
+                recoveryContext);
+    }
+
+    private ObjectNode task(
+            String taskId, int sourceOrder, String intent, List<String> dependsOn, String status) {
+        ObjectNode task =
+                mapper.createObjectNode()
+                        .put("task_id", taskId)
+                        .put("source_order", sourceOrder)
+                        .put("task_text", intent)
+                        .put("intent", intent)
+                        .put("confidence", 1.0)
+                        .put("risk_level", "low")
+                        .put("status", status);
+        task.set("entities", mapper.createObjectNode());
+        task.set("missing_slots", mapper.createArrayNode());
+        task.set("depends_on", mapper.valueToTree(dependsOn));
+        return task;
     }
 
     private JsonNode calculatorRequest(String expression) {
@@ -176,11 +366,46 @@ class RuntimeStateMachineTest {
     }
 
     private V1ToolProposal proposal() throws Exception {
+        return proposals().getFirst();
+    }
+
+    private List<V1ToolProposal> proposals() {
         for (MessagePublisherPort.PublishRequest request : published) {
             if (!"proposal-topic".equals(request.topic())) continue;
-            return mapper.readValue(request.body(), V1ToolProposal.class);
+            try {
+                return published.stream()
+                        .filter(item -> "proposal-topic".equals(item.topic()))
+                        .map(
+                                item -> {
+                                    try {
+                                        return mapper.readValue(item.body(), V1ToolProposal.class);
+                                    } catch (Exception exception) {
+                                        throw new AssertionError(exception);
+                                    }
+                                })
+                        .toList();
+            } catch (AssertionError error) {
+                throw error;
+            }
         }
         throw new AssertionError("proposal was not published");
+    }
+
+    private V1ToolResult success(V1ToolProposal proposal) {
+        return new V1ToolResult(
+                "v1",
+                proposal.proposalId(),
+                proposal.requestHash(),
+                proposal.runId(),
+                proposal.payload().invocationId(),
+                "succeeded",
+                null,
+                List.of(),
+                null,
+                proposal.toolName(),
+                null,
+                proposal.taskId(),
+                true);
     }
 
     private List<String> eventTypes() throws Exception {

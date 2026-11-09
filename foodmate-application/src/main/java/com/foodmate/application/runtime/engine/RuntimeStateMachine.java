@@ -23,6 +23,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import org.springframework.beans.factory.ObjectProvider;
@@ -78,32 +79,15 @@ public final class RuntimeStateMachine {
 
         router.execute(context);
         planner.execute(context);
-        if (!context.route().requiresTool()) return finishSimple(context);
+        restoreRecovery(context);
+        prepareTaskRoutes(context);
+        if (context.tasks().isEmpty() && !context.route().requiresTool())
+            return finishSimple(context);
 
         emit(context, "run.routed", routedPayload(context));
         emit(context, "run.tasks_planned", plannedPayload(context));
         emit(context, "run.context_assembled", contextAssembler.execute(context).value());
-        String taskId = context.tasks().getFirst().taskId();
-        context.taskState(taskId, "started");
-        emit(context, "run.task_started", taskPayload(context, taskId));
-        V1ToolProposal proposal = execution.execute(context).value();
-        emit(context, "run.checkpoint_saved", checkpointPayload(context, taskId));
-        context.taskState(taskId, "waiting_result");
-        emit(
-                context,
-                "run.task_waiting_result",
-                taskPayload(context, taskId)
-                        .put("proposal_id", proposal.proposalId())
-                        .put("invocation_id", proposal.payload().invocationId()));
-        emit(
-                context,
-                "run.tool_started",
-                taskPayload(context, taskId)
-                        .put("proposal_id", proposal.proposalId())
-                        .put("invocation_id", proposal.payload().invocationId())
-                        .put("tool_name", proposal.toolName()));
-        publishProposal(proposal);
-        return result(context, "waiting_result");
+        return advance(context);
     }
 
     /** 将工具网关结果应用到等待中的 dispatch，并继续到终态。 */
@@ -120,7 +104,8 @@ public final class RuntimeStateMachine {
         if (proposal == null || !proposal.proposalId().equals(result.proposalId()))
             throw new RuntimeException(
                     "RUNTIME_STATE_CONFLICT", "tool result proposal is not pending");
-        if (!context.command().requestHash().equals(result.requestHash()))
+        if (!context.command().requestHash().equals(result.requestHash())
+                && !proposal.requestHash().equals(result.requestHash()))
             throw new RuntimeException(
                     "RUNTIME_EVENT_IDEMPOTENCY_CONFLICT", "tool result hash conflicts");
 
@@ -159,7 +144,7 @@ public final class RuntimeStateMachine {
                             .put("task_id", taskId));
             return result(context, "waiting_confirmation");
         }
-        if ("succeeded".equals(result.status())) {
+        if (successful(result.status())) {
             context.taskState(taskId, "completed");
             emit(context, "run.task_completed", taskPayload(context, taskId));
         } else if ("skipped".equals(result.status())) {
@@ -185,13 +170,8 @@ public final class RuntimeStateMachine {
                                             ? "TOOL_EXECUTION_FAILED"
                                             : result.errorCode()));
         }
-        emit(context, "run.eval_decided", evalPayload(result));
-        ObjectNode completed = completedPayload(context, result);
-        emit(context, "run.completed", completed);
-        context.terminal(true);
         processedResults.put(result.proposalId(), result);
-        contexts.remove(key(context.command().runId(), context.command().dispatchId()));
-        return result(context, "completed");
+        return advance(context);
     }
 
     /** 在工具等待或确认阶段跳过当前步骤。 */
@@ -214,15 +194,7 @@ public final class RuntimeStateMachine {
                 taskPayload(context, taskId)
                         .put("error_code", "TOOL_STEP_SKIPPED")
                         .put("reason", command.reason()));
-        emit(
-                context,
-                "run.eval_decided",
-                object().put("eval_result", "degrade").put("eval_reason", "TOOL_STEP_SKIPPED"));
-        emit(context, "run.completed", completedPayload(context, null));
-        context.terminal(true);
-        contexts.remove(key(command.runId(), command.dispatchId()));
-        return new JavaRuntimeCommandService.Result(
-                command.runId(), command.dispatchId(), command.attempt(), "completed");
+        return advance(context);
     }
 
     /** 取消当前 dispatch；事件序号从已有 Runtime 轨迹继续。 */
@@ -246,6 +218,228 @@ public final class RuntimeStateMachine {
         contexts.remove(key(command.runId(), command.dispatchId()));
         return new JavaRuntimeCommandService.Result(
                 command.runId(), command.dispatchId(), command.attempt(), "cancelled");
+    }
+
+    private void restoreRecovery(RuntimeExecutionContext context) {
+        V1RunCommand.RecoveryContext recovery = context.command().recoveryContext();
+        if (recovery == null) return;
+        JsonNode taskPlan = recovery.taskPlan();
+        if (taskPlan != null && taskPlan.isObject()) {
+            for (JsonNode rawTask : taskPlan.path("tasks")) {
+                String taskId = rawTask.path("task_id").asText("");
+                if (taskId.isBlank()) continue;
+                String state = rawTask.path("status").asText("pending");
+                if (Set.of(
+                                "started",
+                                "waiting_result",
+                                "waiting_confirmation",
+                                "completed",
+                                "failed",
+                                "skipped")
+                        .contains(state)) context.taskState(taskId, state);
+                String confirmationRef =
+                        rawTask.path("preview").path("confirmation_ref").asText("");
+                if (confirmationRef.isBlank())
+                    confirmationRef = rawTask.path("confirmation_ref").asText("");
+                context.confirmationRef(taskId, confirmationRef);
+                if (recovery.rejectedApprovalRequestIds().contains(confirmationRef))
+                    context.rejectTask(taskId);
+            }
+        }
+        for (V1ToolResult result : recovery.completedToolResults()) {
+            validateResult(result);
+            context.addResult(result);
+            if (result.taskId() != null && !result.taskId().isBlank())
+                context.taskState(result.taskId(), terminalState(result.status()));
+        }
+        for (JsonNode rawProposal : recovery.confirmedToolProposals()) {
+            try {
+                V1ToolProposal original = mapper.treeToValue(rawProposal, V1ToolProposal.class);
+                String taskId = original.taskId();
+                if (taskId == null || taskId.isBlank())
+                    throw new IllegalArgumentException("confirmed proposal task is missing");
+                if (!recovery.confirmedApprovalRequestIds().contains(original.confirmationRef()))
+                    throw new IllegalArgumentException("confirmed proposal is not approved");
+                context.recoveredProposal(
+                        taskId, execution.replay(context.command(), original, taskId));
+            } catch (JsonProcessingException | IllegalArgumentException exception) {
+                throw new RuntimeException(
+                        "RECOVERY_CONTEXT_INVALID", "confirmed tool proposal is invalid");
+            }
+        }
+    }
+
+    private void prepareTaskRoutes(RuntimeExecutionContext context) {
+        for (V1IntentTask task : context.tasks())
+            context.routeForTask(task.taskId(), router.route(context.command(), task));
+        if (!context.tasks().isEmpty()) {
+            RouterNode.Route first = context.routeForTask(context.tasks().getFirst().taskId());
+            if (first != null) context.route(first);
+        }
+    }
+
+    private JavaRuntimeCommandService.Result advance(RuntimeExecutionContext context) {
+        while (true) {
+            String rejectedTask = rejectedTask(context);
+            if (rejectedTask != null) {
+                context.currentTaskId(rejectedTask);
+                context.taskState(rejectedTask, "started");
+                emit(context, "run.task_started", taskPayload(context, rejectedTask));
+                context.taskState(rejectedTask, "failed");
+                emit(
+                        context,
+                        "run.task_failed",
+                        taskPayload(context, rejectedTask)
+                                .put("error_code", "TOOL_CONFIRMATION_REJECTED"));
+                continue;
+            }
+
+            String waitingConfirmation = waitingConfirmationTask(context);
+            if (waitingConfirmation != null) {
+                String confirmationRef = context.confirmationRef(waitingConfirmation);
+                if (confirmationRef == null || confirmationRef.isBlank()) {
+                    context.taskState(waitingConfirmation, "failed");
+                    emit(
+                            context,
+                            "run.task_failed",
+                            taskPayload(context, waitingConfirmation)
+                                    .put("error_code", "RECOVERY_CONFIRMATION_NOT_REPLAYABLE"));
+                    continue;
+                }
+                emit(
+                        context,
+                        "run.task_waiting_confirmation",
+                        taskPayload(context, waitingConfirmation)
+                                .put("confirmation_ref", confirmationRef));
+                emit(
+                        context,
+                        "run.checkpoint_saved",
+                        checkpointPayload(context, waitingConfirmation));
+                emit(
+                        context,
+                        "run.clarification_requested",
+                        object().put("reason", "TOOL_CONFIRMATION_REQUIRED")
+                                .put("approval_request_id", confirmationRef)
+                                .put("task_id", waitingConfirmation));
+                return result(context, "waiting_confirmation");
+            }
+
+            String taskId = nextReadyTask(context);
+            if (taskId == null) {
+                if (context.taskStates().values().stream()
+                        .anyMatch(
+                                state -> !Set.of("completed", "failed", "skipped").contains(state)))
+                    throw new RuntimeException(
+                            "RUNTIME_STATE_CONFLICT", "task dependencies cannot be scheduled");
+                return finishCompleted(context);
+            }
+            if (dependencyFailed(context, taskId)) {
+                context.taskState(taskId, "skipped");
+                emit(
+                        context,
+                        "run.task_skipped",
+                        taskPayload(context, taskId).put("error_code", "TASK_DEPENDENCY_FAILED"));
+                continue;
+            }
+
+            context.currentTaskId(taskId);
+            RouterNode.Route route = context.routeForTask(taskId);
+            if (route == null)
+                throw new RuntimeException("RUNTIME_STATE_CONFLICT", "task route missing");
+            context.route(route);
+            context.taskState(taskId, "started");
+            emit(context, "run.task_started", taskPayload(context, taskId));
+            if (!route.requiresTool()) {
+                context.taskState(taskId, "completed");
+                emit(context, "run.task_completed", taskPayload(context, taskId));
+                continue;
+            }
+
+            V1ToolProposal proposal = context.recoveredProposal(taskId);
+            if (proposal == null) proposal = execution.proposal(context, taskId, route);
+            context.pendingProposal(proposal);
+            emit(context, "run.checkpoint_saved", checkpointPayload(context, taskId));
+            context.taskState(taskId, "waiting_result");
+            emit(
+                    context,
+                    "run.task_waiting_result",
+                    taskPayload(context, taskId)
+                            .put("proposal_id", proposal.proposalId())
+                            .put("invocation_id", proposal.payload().invocationId()));
+            emit(
+                    context,
+                    "run.tool_started",
+                    taskPayload(context, taskId)
+                            .put("proposal_id", proposal.proposalId())
+                            .put("invocation_id", proposal.payload().invocationId())
+                            .put("tool_name", proposal.toolName()));
+            publishProposal(proposal);
+            return result(context, "waiting_result");
+        }
+    }
+
+    private JavaRuntimeCommandService.Result finishCompleted(RuntimeExecutionContext context) {
+        emit(context, "run.eval_decided", evalPayload(context));
+        emit(context, "run.completed", completedPayload(context, null));
+        return finish(context, "completed");
+    }
+
+    private String nextReadyTask(RuntimeExecutionContext context) {
+        for (V1IntentTask task : context.tasks()) {
+            String state = context.taskState(task.taskId());
+            if (!("pending".equals(state)
+                    || "waiting_result".equals(state)
+                    || ("waiting_confirmation".equals(state)
+                            && context.recoveredProposal(task.taskId()) != null))) continue;
+            if (task.dependsOn().stream()
+                    .allMatch(dependency -> "completed".equals(context.taskState(dependency))))
+                return task.taskId();
+        }
+        return null;
+    }
+
+    private String waitingConfirmationTask(RuntimeExecutionContext context) {
+        return context.tasks().stream()
+                .map(V1IntentTask::taskId)
+                .filter(taskId -> "waiting_confirmation".equals(context.taskState(taskId)))
+                .filter(taskId -> context.recoveredProposal(taskId) == null)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private String rejectedTask(RuntimeExecutionContext context) {
+        return context.tasks().stream()
+                .map(V1IntentTask::taskId)
+                .filter(context::isRejectedTask)
+                .filter(taskId -> "waiting_confirmation".equals(context.taskState(taskId)))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private boolean dependencyFailed(RuntimeExecutionContext context, String taskId) {
+        return context.tasks().stream()
+                .filter(task -> task.taskId().equals(taskId))
+                .findFirst()
+                .map(
+                        task ->
+                                task.dependsOn().stream()
+                                        .anyMatch(
+                                                dependency ->
+                                                        Set.of("failed", "skipped")
+                                                                .contains(
+                                                                        context.taskState(
+                                                                                dependency))))
+                .orElse(false);
+    }
+
+    private String terminalState(String status) {
+        if (successful(status)) return "completed";
+        if ("skipped".equals(status)) return "skipped";
+        return "failed";
+    }
+
+    private boolean successful(String status) {
+        return "succeeded".equals(status) || "success".equals(status);
     }
 
     private JavaRuntimeCommandService.Result finishSimple(RuntimeExecutionContext context) {
@@ -450,7 +644,14 @@ public final class RuntimeStateMachine {
                         .addObject()
                         .put("task_id", entry.getKey())
                         .put("reason", "TOOL_STEP_SKIPPED");
-            confirmations.addObject().put("task_id", entry.getKey()).put("status", "confirmed");
+            confirmations
+                    .addObject()
+                    .put("task_id", entry.getKey())
+                    .put(
+                            "status",
+                            "failed".equals(entry.getValue()) || "skipped".equals(entry.getValue())
+                                    ? "rejected"
+                                    : "confirmed");
         }
         ArrayNode results = payload.putArray("task_results");
         context.results().values().forEach(result -> results.add(mapper.valueToTree(result)));
@@ -458,17 +659,14 @@ public final class RuntimeStateMachine {
     }
 
     private String answer(RuntimeExecutionContext context, V1ToolResult latest) {
-        if (latest == null) return SIMPLE_ANSWER;
+        if (latest == null && context.results().isEmpty()) return SIMPLE_ANSWER;
         return composer.execute(context).value().path("answer").asText();
     }
 
-    private ObjectNode evalPayload(V1ToolResult result) {
-        return object().put("eval_result", "succeeded".equals(result.status()) ? "pass" : "degrade")
-                .put(
-                        "eval_reason",
-                        "succeeded".equals(result.status())
-                                ? "TOOL_RESULT_VALID"
-                                : "TOOL_RESULT_FAILED");
+    private ObjectNode evalPayload(RuntimeExecutionContext context) {
+        boolean success = context.taskStates().values().stream().allMatch("completed"::equals);
+        return object().put("eval_result", success ? "pass" : "degrade")
+                .put("eval_reason", success ? "TOOL_RESULT_VALID" : "TOOL_RESULT_FAILED");
     }
 
     private V1RunCommand syntheticCommand(V1CancelCommand command) {

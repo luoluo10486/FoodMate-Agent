@@ -15,15 +15,29 @@ public final class ExecutionNode implements RuntimeNode<V1ToolProposal> {
 
     @Override
     public NodeResult<V1ToolProposal> execute(RuntimeExecutionContext context) {
-        V1ToolProposal proposal = proposal(context);
+        V1ToolProposal proposal =
+                proposal(
+                        context,
+                        context.currentTaskId(),
+                        context.routeForTask(context.currentTaskId()));
         context.pendingProposal(proposal);
         return new NodeResult<>("tool_wait", proposal, false);
     }
 
     public V1ToolProposal proposal(RuntimeExecutionContext context) {
-        RouterNode.Route route = context.route();
+        return proposal(context, context.currentTaskId(), context.route());
+    }
+
+    public V1ToolProposal proposal(
+            RuntimeExecutionContext context, String taskId, RouterNode.Route route) {
+        if (route == null || !route.requiresTool())
+            throw new IllegalArgumentException("tool route is required");
         V1RunCommand command = context.command();
-        V1IntentTask task = context.tasks().isEmpty() ? null : context.tasks().getFirst();
+        V1IntentTask task =
+                context.tasks().stream()
+                        .filter(item -> item.taskId().equals(taskId))
+                        .findFirst()
+                        .orElse(null);
         JsonNode authorized = mapper.valueToTree(command.authorizedContext());
         JsonNode request = authorized.get(requestField(route.toolName()));
         String invocationId = text(request, "invocation_id");
@@ -49,6 +63,24 @@ public final class ExecutionNode implements RuntimeNode<V1ToolProposal> {
                 command.dispatchId(),
                 command.attempt(),
                 task == null ? null : task.taskId());
+    }
+
+    /** 将已确认的原始 Proposal 接回新 dispatch，保留其幂等键和 request hash。 */
+    public V1ToolProposal replay(V1RunCommand command, V1ToolProposal original, String taskId) {
+        return new V1ToolProposal(
+                original.schemaVersion(),
+                original.proposalId(),
+                original.requestHash(),
+                command.runId(),
+                original.proposalType(),
+                false,
+                original.toolName(),
+                original.confirmationRef(),
+                original.input(),
+                original.payload(),
+                command.dispatchId(),
+                command.attempt(),
+                taskId == null ? original.taskId() : taskId);
     }
 
     private JsonNode input(

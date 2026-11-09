@@ -1,6 +1,7 @@
 package com.foodmate.application.runtime.engine;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.foodmate.shared.runtime.V1IntentTask;
 import com.foodmate.shared.runtime.V1RunCommand;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -35,6 +36,38 @@ public final class RouterNode implements RuntimeNode<RouterNode.Route> {
         if (sql != null)
             return new Route("analysis", "database_query", "sql_read", false, risk(content));
         return new Route(null, null, null, false, risk(content));
+    }
+
+    /** 根据恢复后的任务意图选择固定工具边，不允许任务计划动态增加节点。 */
+    public Route route(V1RunCommand command, V1IntentTask task) {
+        if (task == null) return route(command);
+        String riskLevel = task.riskLevel();
+        return switch (task.intent()) {
+            case "calculation" -> new Route(task.intent(), "calculator", "tool", false, riskLevel);
+            case "analysis" ->
+                    new Route(task.intent(), "database_query", "sql_read", false, riskLevel);
+            case "record" -> new Route(task.intent(), "food_log_writer", "tool", true, riskLevel);
+            case "planning" -> planningRoute(command, task, riskLevel);
+            case "knowledge_qna" -> new Route(task.intent(), null, null, false, riskLevel);
+            default -> throw new IllegalArgumentException("unsupported task intent");
+        };
+    }
+
+    private Route planningRoute(V1RunCommand command, V1IntentTask task, String riskLevel) {
+        JsonNode authorized = command.authorizedContext() == null ? null : authorized(command);
+        if (authorized != null && authorized.has("plan_validator_request"))
+            return new Route(task.intent(), "plan_validator", "tool", false, riskLevel);
+        return new Route(task.intent(), "meal_plan.save_plan", "tool", true, riskLevel);
+    }
+
+    private JsonNode authorized(V1RunCommand command) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper()
+                    .findAndRegisterModules()
+                    .valueToTree(command.authorizedContext());
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
     }
 
     private static JsonNode field(V1RunCommand.AuthorizedContext authorized, String name) {

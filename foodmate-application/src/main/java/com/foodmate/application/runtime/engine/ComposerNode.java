@@ -17,17 +17,21 @@ public final class ComposerNode implements RuntimeNode<ObjectNode> {
         payload.put("status", "completed");
         payload.put(
                 "result_type",
-                "succeeded".equals(result == null ? null : result.status()) ? "normal" : "failed");
+                successful(result == null ? null : result.status()) ? "normal" : "failed");
         return new NodeResult<>("eval", payload, false);
     }
 
     private String answer(V1ToolResult result) {
         if (result == null) return "当前请求未得到工具结果。";
-        if (!"succeeded".equals(result.status())) return "当前请求未能完成工具处理，请稍后重试。";
+        if (!successful(result.status())) return "当前请求未能完成工具处理，请稍后重试。";
         if ("calculator".equals(result.toolName()) && !result.rows().isEmpty())
             return "计算结果：" + result.rows().getFirst().path("result").asText();
         if ("database_query".equals(result.toolName()))
             return "已完成数据查询，共返回 " + result.rows().size() + " 条记录。";
         return "已完成请求处理。";
+    }
+
+    private boolean successful(String status) {
+        return "succeeded".equals(status) || "success".equals(status);
     }
 }
