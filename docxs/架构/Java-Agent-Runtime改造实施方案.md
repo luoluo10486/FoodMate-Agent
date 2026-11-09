@@ -3,7 +3,7 @@
 ## 实施状态
 
 - Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
-- Phase 1 Java Runtime 协议壳：待实施。
+- Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
 - Phase 2 状态机和工具链：待实施。
 - Phase 3 模型和成本治理：待实施。
 - Phase 4 RAG 和知识 Worker：待实施。
@@ -206,6 +206,24 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - command 幂等、取消和事件发布；
 - deterministic `run.completed`、`run.failed` 和 `run.cancelled`；
 - 与现有 Java `RuntimeEventMessageProcessor` 的回环测试。
+
+本阶段实际产物：
+
+- `JavaRuntimeCommandServiceImpl` 提供 deterministic run/cancel 事件链，沿用 V1 `event_seq`、`request_hash` 和稳定错误码；skip 在工具阶段前明确返回 `RUNTIME_STATE_CONFLICT`。
+- `JavaRuntimeCommandMessageProcessor` 消费 RocketMQ command topic，按 `RunCommand`、`CancelCommand`、`SkipCommand` 分类处理 schema 错误和可重试错误。
+- `JavaRuntimeController` 提供 V1 HTTP 兼容入口以及强类型 live/readiness 响应；服务 JWT 和 contract version 校验沿用现有安全契约。
+- `RuntimeRocketMqConfiguration`、`application.yml`、Docker compose 和 `.env.example` 增加 opt-in Java consumer/group；默认仍关闭 Java Runtime，避免与 Python 正式 consumer 并行。
+- 增加 application service、API controller 和事件序列测试，覆盖成功、deadline、cancel、skip、健康检查、snake_case 响应和重复事件投影路径。
+
+验证命令：
+
+```powershell
+.\mvnw.cmd spotless:apply
+.\mvnw.cmd -pl foodmate-api -am test
+.\mvnw.cmd verify -Palibaba-code-style
+```
+
+结果：受影响模块测试 100 项通过；全量 reactor 测试通过（shared 14、application 289、infra 122、api 100、bootstrap 64，其中环境依赖测试按仓库规则跳过）；Spotless、Alibaba Checkstyle、ArchUnit 均通过。
 
 验收：
 

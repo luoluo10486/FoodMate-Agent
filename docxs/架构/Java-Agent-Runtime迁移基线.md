@@ -227,6 +227,7 @@ Java Phase 1 保持路径和响应状态码兼容，先在 `foodmate-api` 增加
 | 配置组 | 当前用途 | Java 迁移策略 |
 | --- | --- | --- |
 | `FOODMATE_AGENT_*` | Runtime 预算、stream、恢复和容器参数 | 第一阶段保留名称，映射到 Java properties |
+| `FOODMATE_JAVA_RUNTIME_ENABLED` | Java Runtime Phase 1 开关 | 默认 `false`；切换前必须停止 Python 正式 command consumer 或使用独立灰度 topic |
 | `FOODMATE_MODEL_PROVIDER_*` | Chat provider 和价格 | 迁移到 infra provider adapter |
 | `FOODMATE_RAG_*` | Embedding、Milvus、collection 和限额 | 迁移到 Java RAG adapter |
 | `FOODMATE_ROCKETMQ_*` | NameServer、topic、group | 保留 topic，增加 Java Runtime group |
@@ -244,4 +245,17 @@ Phase 0 已冻结以下事实：
 3. Phase 1 的最小新增范围是 Java Runtime 命令入口、状态执行器、事件生产器、取消处理、幂等和健康检查；
 4. 迁移期间必须保持 V1 字段、topic、事件序列和稳定错误码；
 5. Java Runtime 灰度时不能与 Python 使用同一正式消费组并行执行同一命令。
+
+Phase 1 实现已经落在以下 Java 入口：
+
+- `JavaRuntimeCommandServiceImpl`：deterministic run/cancel 事件生产；
+- `JavaRuntimeCommandMessageProcessor`：RocketMQ V1 命令解析和错误分类；
+- `RuntimeRocketMqConfiguration#javaRuntimeCommandConsumer`：Java command consumer；
+- `JavaRuntimeController`：V1 HTTP 兼容入口和 live/ready 检查。
+
+Phase 1 验收补充：
+
+- 健康接口返回 `JavaRuntimeHealthResponse`，不再使用控制器 `Map`，满足 API typed payload 和 ArchUnit 边界规则。
+- `JavaRuntimeAcceptedResponse` 使用 `SnakeCaseStrategy`，保证 HTTP 接受响应继续输出 `run_id`、`dispatch_id` 等 V1 字段。
+- 默认配置 `FOODMATE_JAVA_RUNTIME_ENABLED=false`；灰度启用前必须使用独立 Java command consumer group，并确认 Python 正式 group 不会同时消费同一批命令。
 

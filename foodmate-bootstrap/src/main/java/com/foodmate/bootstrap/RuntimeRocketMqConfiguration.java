@@ -5,6 +5,7 @@ import com.foodmate.application.knowledge.messaging.KnowledgeIndexResultMessageP
 import com.foodmate.application.retention.messaging.DataRetentionResultMessageProcessor;
 import com.foodmate.application.runtime.port.out.MessagePublisherPort;
 import com.foodmate.application.runtime.port.out.RuntimeClientPort;
+import com.foodmate.application.runtime.processor.JavaRuntimeCommandMessageProcessor;
 import com.foodmate.application.runtime.processor.RuntimeEventMessageProcessor;
 import com.foodmate.application.runtime.processor.RuntimeProposalMessageProcessor;
 import com.foodmate.application.runtime.service.RuntimeDlqService;
@@ -132,6 +133,23 @@ public class RuntimeRocketMqConfiguration {
                 settings.nameServer(),
                 settings.javaProposalConsumerGroup(),
                 settings.proposalTopic(),
+                settings.consumerMaxRetries(),
+                processor);
+    }
+
+    /** 消费 Java Runtime 自身的 V1 命令；启用后替代 Python command consumer。 */
+    @Bean(initMethod = "start", destroyMethod = "close")
+    @ConditionalOnProperty(name = "foodmate.runtime.java.enabled", havingValue = "true")
+    RocketMqConsumerContainer javaRuntimeCommandConsumer(
+            RocketMqSettings settings,
+            JavaRuntimeCommandMessageProcessor processor,
+            @Value(
+                            "${foodmate.runtime.rocketmq.java-command-consumer-group:foodmate-java-agent-command-v1}")
+                    String group) {
+        return RocketMqConsumerContainer.orderly(
+                settings.nameServer(),
+                group,
+                settings.commandTopic(),
                 settings.consumerMaxRetries(),
                 processor);
     }

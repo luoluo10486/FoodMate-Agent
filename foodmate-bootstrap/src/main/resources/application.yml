@@ -61,6 +61,9 @@ foodmate:
     cookie-secure: ${FOODMATE_COOKIE_SECURE:true}
   runtime:
     stub-enabled: false
+    java:
+      # Phase 1 Java Runtime consumer is opt-in while Python remains the default fallback.
+      enabled: ${FOODMATE_JAVA_RUNTIME_ENABLED:false}
     contract-version: ${RUNTIME_CONTRACT_VERSION:v1}
     # 业务派发通道：http 是 M1-3 兼容/契约测试通道，rocketmq 是 ADR-0005 正式主通道。
     # 两者互斥，同一进程只能启用一个。
@@ -76,6 +79,7 @@ foodmate:
       result-topic: ${FOODMATE_ROCKETMQ_TOPIC_AGENT_RESULT:foodmate-agent-result-v1}
       java-event-consumer-group: ${FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_EVENT:foodmate-java-agent-event-v1}
       java-proposal-consumer-group: ${FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_PROPOSAL:foodmate-java-agent-proposal-v1}
+      java-command-consumer-group: ${FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_COMMAND:foodmate-java-agent-command-v1}
       producer-group: ${FOODMATE_ROCKETMQ_PRODUCER_GROUP_JAVA:foodmate-java-agent-command-producer-v1}
       send-timeout-ms: ${FOODMATE_ROCKETMQ_SEND_TIMEOUT_MS:3000}
       producer-max-retries: ${FOODMATE_ROCKETMQ_PRODUCER_MAX_RETRIES:3}
