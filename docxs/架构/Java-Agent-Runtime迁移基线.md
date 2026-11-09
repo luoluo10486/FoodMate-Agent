@@ -345,6 +345,7 @@ Phase 5 验证边界：
 - waiting-user 超时由 Java `RuntimeAdmissionReconciler` 定时执行，依据 active dispatch 的最新等待事件和最新预算快照裁决，失败码为 `RUNTIME_WAITING_USER_TIMEOUT`；裁决后释放 dispatch/outbox/permit 并写入 `run.failed` SSE 事件。
 - 失败重试从 `agent_run_budget_snapshots.max_step_retries` 读取限制，已使用 retry 次数为 `previous_attempt - 1`；超过限制返回 `RUNTIME_RETRY_LIMIT_EXCEEDED`，不会创建新 dispatch。旧测试构造器未提供该字段时仅作为兼容 fixture 使用，生产映射始终读取数据库快照。
 - `run.checkpoint_saved.payload_json` 现在可带 `model_totals` 对象：`model_calls`、`total_tokens`、`cost_cny`。Java 恢复服务将其复制到下一次 `recovery_context`，状态机恢复为 `ModelBudgetGuard.Totals`；旧 checkpoint 缺少对象时按零值启动。
+- 预算扩展仍由既有 `BudgetExtensionService` 和 `BudgetExtensionRepository` 负责确认摘要、快照 revision、幂等重试和新 dispatch 入队；本阶段只校正等待超时、失败重试上限和 checkpoint 模型累计恢复。
 - 本阶段没有增加 schema migration；现有 `runtime_event_inbox_v2`、`agent_run_budget_snapshots` 和 `RuntimeRecoveryRepository` 已提供所需持久化事实，因此没有重复增加 `RuntimeCheckpointPort`。
 
 验证结果：`RuntimeRecoveryServiceTest` 8 项、`RuntimeStateMachineTest` 6 项通过；全量 `mvnw.cmd verify -Palibaba-code-style` 通过，shared 15、application 313、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试），Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。Docker daemon 不可用，真实 RocketMQ、Milvus、MinIO 和云模型 smoke 未执行。
