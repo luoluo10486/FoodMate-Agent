@@ -1,0 +1,247 @@
+# Java Agent Runtime 迁移基线
+
+## 1. 基线目的
+
+本文记录 Java Runtime 改造开始前从仓库实际代码和配置提取的事实。后续每个大阶段的行为对比、测试和提交都以本文记录的协议和基础设施名称为准；发现事实变化时，先更新本文和实施方案，再继续编码。
+
+采集基线时的 Git 分支为 `main`。当前 Maven 根工程实际包含：
+
+```text
+foodmate-shared
+foodmate-application
+foodmate-infra
+foodmate-api
+foodmate-bootstrap
+```
+
+## 2. Runtime 边界
+
+### 2.1 Python 当前入口
+
+代码位置：
+
+- `agent-runtime/runtime_server.py`：HTTP server、V1 run/cancel/skip、事件发布和恢复；
+- `agent-runtime/agent_core.py`：实际编排逻辑和自定义 `WorkflowGraph`；
+- `agent-runtime/mq_runtime.py`：RocketMQ、Redis checkpoint、inbox 和 proposal result；
+- `agent-runtime/model_provider.py`：provider 路由、重试、fallback、价格和用量；
+- `agent-runtime/knowledge_worker.py`：知识索引、可见性和清理；
+- `agent-runtime/knowledge_rag.py`、`nutrition_catalog_rag.py`：检索和向量处理。
+
+`agent-runtime/langgraph_adapter.py` 仅在测试中调用 `build_graph()`，Runtime 主入口没有调用它；Java 迁移不实现 LangGraph 兼容层。
+
+### 2.2 Java 当前入口
+
+Java 已经具备以下控制面能力：
+
+- `foodmate-application`：`RuntimeDispatchPublisher`、`RuntimeEventMessageProcessor`、`RuntimeProposalMessageProcessor`、恢复、取消、工具注册和工具网关；
+- `foodmate-infra`：`V1RocketMqRuntimeClient`、`RocketMqMessagePublisher`、事件/提案持久化适配器；
+- `foodmate-bootstrap`：RocketMQ producer、Java 事件/提案 consumer 和 Runtime 配置；
+- `foodmate-api`：AgentRun 查询、取消、恢复、skip 和 SSE 接口。
+
+因此 Phase 1 只需要补齐 Java Runtime 的命令消费、执行和事件生产，不重新设计 Java 控制面协议。
+
+## 3. V1 协议基线
+
+协议类型由 `foodmate-shared/src/main/java/com/foodmate/shared/runtime` 定义：
+
+| 类型 | 方向 | 必须保持的字段 |
+| --- | --- | --- |
+| `V1RunCommand` | Java → Runtime | `schema_version`、`run_id`、`dispatch_id`、`attempt`、`request_id`、`trace_id`、`request_hash`、`deadline_at`、`message`、`authorized_context`、`runtime_options` |
+| `V1CancelCommand` | Java → Runtime | `run_id`、`dispatch_id`、`attempt`、`cancel_id`、`request_hash`、`deadline_at`、`reason` |
+| `V1SkipCommand` | Java → Runtime | `run_id`、`dispatch_id`、`proposal_id`、`invocation_id`、`proposal_request_hash`、`reason` |
+| `V1RunEvent` | Runtime → Java | `run_id`、`dispatch_id`、`attempt`、`event_id`、`event_seq`、`request_id`、`trace_id`、`request_hash`、`event_type`、`payload` |
+| `V1ToolProposal` | Runtime → Java | `proposal_id`、`request_hash`、`run_id`、`proposal_type`、`requires_confirmation`、`tool_name`、`input`、`payload` |
+| `V1ToolResult` | Java → Runtime | `proposal_id`、`request_hash`、`run_id`、`invocation_id`、`status`、`error_code`、`rows` |
+
+Java 构造器当前强制 `schema_version=v1`，run/dispatch/request/hash/event_id 等标识不能为空，`attempt` 和 `event_seq` 必须为正数。
+
+### 3.1 命令最小样例
+
+以下样例只用于协议测试，不代表真实凭据或真实用户数据：
+
+```json
+{
+  "schema_version": "v1",
+  "run_id": "1001",
+  "dispatch_id": "dispatch-1001-1",
+  "attempt": 1,
+  "request_id": "request-1001",
+  "trace_id": "trace-1001",
+  "request_hash": "sha256:fixture",
+  "deadline_at": "2026-11-09T12:00:30Z",
+  "message": {
+    "message_id": "message-1001",
+    "content": "帮我计算今天的早餐热量",
+    "attachments": []
+  },
+  "authorized_context": {
+    "session_id": "session-1001",
+    "timezone": "Asia/Shanghai",
+    "locale": "zh-CN",
+    "tool_contract_version": "v1",
+    "recent_messages": [],
+    "session_summary": null,
+    "long_term_memories": [],
+    "sql_read_request": null,
+    "knowledge_scope": "private",
+    "food_log_writer_authorized": false,
+    "meal_plan_writer_authorized": false
+  },
+  "runtime_options": {
+    "prompt_set_version": "foodmate-m1-4-deterministic-v1",
+    "max_steps": 12,
+    "stream_answer": true,
+    "budget_snapshot": {
+      "max_total_tokens": 12000,
+      "max_cost_cny": 5,
+      "max_step_retries": 2,
+      "max_replans": 1,
+      "max_answer_rewrites": 1,
+      "max_total_steps": 12,
+      "max_model_calls": 12,
+      "queue_timeout_seconds": 30,
+      "execution_timeout_seconds": 120,
+      "node_timeout_seconds": 30,
+      "waiting_user_timeout_seconds": 900,
+      "revision": 1,
+      "config_version": "fixture-v1"
+    }
+  },
+  "recovery_context": null
+}
+```
+
+### 3.2 事件序列基线
+
+deterministic 最小成功路径预期产生连续的 `event_seq`：
+
+```text
+1 run.accepted
+2 run.routed
+3 run.context_assembled
+4 run.tasks_planned
+5 run.task_started       (多意图场景才出现)
+6 run.model_usage       (模型路径才出现)
+7 run.eval_decided
+8 run.completed
+```
+
+取消和失败路径使用 `run.cancel_acknowledged`、`run.cancelled` 或 `run.failed` 终止。工具路径额外包含 `run.tool_started`、`run.tool_finished`、`run.checkpoint_saved` 和等待确认/结果事件。实际序列以同一 dispatch 内连续递增为硬约束，Java `EventInbox` 已拒绝重复、乱序和 gap。
+
+## 4. 错误码基线
+
+当前 Python 和 Java 代码已出现的稳定码包括：
+
+```text
+RUNTIME_CONTRACT_INVALID
+RUNTIME_AUTH_INVALID
+RUNTIME_STATE_CONFLICT
+RUNTIME_DISPATCH_IDEMPOTENCY_CONFLICT
+RUNTIME_EVENT_IDEMPOTENCY_CONFLICT
+RUNTIME_EVENT_OUT_OF_ORDER
+RUNTIME_EVENT_GAP
+RUNTIME_COORDINATION_UNAVAILABLE
+RUNTIME_DEADLINE_EXCEEDED
+RUNTIME_EXECUTION_FAILED
+RUNTIME_MQ_STARTUP_FAILED
+RUNTIME_INBOX_KIND_INVALID
+RUNTIME_SKIP_COMMAND_INVALID
+RUNTIME_SKIP_IDEMPOTENCY_CONFLICT
+RUNTIME_SKIP_STATE_CONFLICT
+RUNTIME_STREAM_CONFIG_INVALID
+TOOL_RUNTIME_UNAVAILABLE
+TOOL_EXECUTION_FAILED
+TOOL_STEP_SKIPPED
+MODEL_PROVIDER_UNAVAILABLE
+MODEL_PROVIDER_REJECTED
+MODEL_PROVIDER_INVALID_RESPONSE
+MODEL_RATE_LIMIT
+MODEL_TIMEOUT
+MODEL_ALIAS_INVALID
+MODEL_PRICE_UNCONFIGURED
+```
+
+Java 新增错误码前必须先判断是否可以复用已有码；跨边界错误禁止直接暴露 provider 原始错误文本。
+
+## 5. RocketMQ 基线
+
+### 5.1 Topic
+
+| 用途 | Topic |
+| --- | --- |
+| Java → Runtime command | `foodmate-agent-command-v1` |
+| Runtime → Java event | `foodmate-agent-event-v1` |
+| Runtime → Java tool proposal | `foodmate-agent-proposal-v1` |
+| Java → Runtime tool result | `foodmate-agent-result-v1` |
+| Knowledge index | `foodmate-knowledge-index-v1` |
+| Knowledge index result | `foodmate-knowledge-index-result-v1` |
+| Knowledge visibility | `foodmate-knowledge-visibility-v1` |
+| Knowledge purge | `foodmate-knowledge-purge-v1` |
+
+Topic 和 consumer group 只允许 `[a-zA-Z0-9_-]+`；禁止点号。该约束由 `RocketMqSettings` 校验。
+
+### 5.2 当前 consumer group
+
+当前 Java event/proposal group：
+
+```text
+foodmate-java-agent-event-v1
+foodmate-java-agent-proposal-v1
+```
+
+当前 Python command/result/knowledge group：
+
+```text
+foodmate-python-agent-command-v1
+foodmate-python-agent-result-v1
+foodmate-python-knowledge-index-v1
+foodmate-python-knowledge-visibility-v1
+foodmate-python-knowledge-purge-v1
+```
+
+Java Runtime 灰度阶段使用独立 group，确认消息序列和幂等行为后再替换 Python command/knowledge group，避免同一正式命令被两个消费者同时执行。
+
+## 6. HTTP 和健康检查基线
+
+Python Runtime 当前容器端口为 `9000`，宿主映射默认 `9002`。现有内部路径包括：
+
+```text
+POST /foodmate/internal/v1/runs
+POST /foodmate/internal/v1/runs/{run_id}/cancel
+POST /foodmate/internal/v1/runs/{run_id}/tool-proposals/{proposal_id}/skip
+GET  /foodmate/internal/health/live
+GET  /foodmate/internal/health/ready
+```
+
+Java Phase 1 保持路径和响应状态码兼容，先在 `foodmate-api` 增加 internal controller，再决定同进程端口还是独立 Java Runtime 端口。readiness 至少包含：
+
+- Runtime consumer/producer 状态；
+- Redis checkpoint 状态；
+- 必要时的模型 provider 状态；
+- 配置合法性。
+
+## 7. 配置基线
+
+当前配置来源主要是 `docker/.env.example` 和 `docker/compose.yml`：
+
+| 配置组 | 当前用途 | Java 迁移策略 |
+| --- | --- | --- |
+| `FOODMATE_AGENT_*` | Runtime 预算、stream、恢复和容器参数 | 第一阶段保留名称，映射到 Java properties |
+| `FOODMATE_MODEL_PROVIDER_*` | Chat provider 和价格 | 迁移到 infra provider adapter |
+| `FOODMATE_RAG_*` | Embedding、Milvus、collection 和限额 | 迁移到 Java RAG adapter |
+| `FOODMATE_ROCKETMQ_*` | NameServer、topic、group | 保留 topic，增加 Java Runtime group |
+| `RUNTIME_*_KEY` | Java/Python service JWT | Java Runtime 完成后清理 Python key |
+| `FOODMATE_KNOWLEDGE_*` | MinIO、知识 Worker | 迁移到 Java Worker properties |
+
+根目录 `.env`、`agent-runtime/.env` 和任何真实 API key 不进入基线文档或 Git。
+
+## 8. Phase 0 结论
+
+Phase 0 已冻结以下事实：
+
+1. Python 主流程是自定义固定工作流，不需要迁移 LangGraph；
+2. Java 已有完整控制面和大部分事件/工具接收端；
+3. Phase 1 的最小新增范围是 Java Runtime 命令入口、状态执行器、事件生产器、取消处理、幂等和健康检查；
+4. 迁移期间必须保持 V1 字段、topic、事件序列和稳定错误码；
+5. Java Runtime 灰度时不能与 Python 使用同一正式消费组并行执行同一命令。
+

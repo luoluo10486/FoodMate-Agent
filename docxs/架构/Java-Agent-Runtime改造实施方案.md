@@ -1,5 +1,16 @@
 # FoodMate Java Agent Runtime 改造实施方案
 
+## 实施状态
+
+- Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
+- Phase 1 Java Runtime 协议壳：待实施。
+- Phase 2 状态机和工具链：待实施。
+- Phase 3 模型和成本治理：待实施。
+- Phase 4 RAG 和知识 Worker：待实施。
+- Phase 5 灰度切换和 Python 下线：待实施。
+
+每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
+
 ## 1. 目标和边界
 
 ### 1.1 目标
