@@ -4,7 +4,7 @@
 
 - Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
-- Phase 2 状态机和工具链：已完成三个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`，可靠性迭代提交 `ec5d923b`（`feat(runtime): 完善等待超时与预算恢复`），并补充 checkpoint 形状修复（`fix(runtime): 拒绝损坏的模型预算快照`）。恢复任务计划、依赖串行推进、确认拒绝、确认后跨 dispatch 提案回放、等待用户超时和失败重试上限均已接入；预算扩展确认、快照追加和新 dispatch 入口由既有 `BudgetExtensionService` 提供，本阶段未改变其业务约束。
+- Phase 2 状态机和工具链：已完成三个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`，可靠性迭代提交 `ec5d923b`（`feat(runtime): 完善等待超时与预算恢复`），并补充 checkpoint 形状修复（`fix(runtime): 拒绝损坏的模型预算快照`）。恢复任务计划、依赖串行推进、确认拒绝、确认后跨 dispatch 提案回放、等待用户超时和失败重试上限均已接入；预算扩展确认、快照追加、新 dispatch 入口及其专项契约测试均已落地，由既有 `BudgetExtensionService` 提供，本阶段未改变其业务约束。
 - Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均已有契约测试；真实 provider 默认关闭，生产启用前仍需完成真实供应商 smoke。
 - Phase 4 RAG 和知识 Worker：已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。受影响模块定向测试 9 项通过，真实 Milvus/RocketMQ smoke 尚未在本地启用。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像和脚本已移除。
@@ -251,6 +251,7 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - `V1RunCommand.AuthorizedContext` 增加计算、写入、计划校验和工具结果的可选结构化请求字段；`V1ToolResult` 增加 `skippable` 并保持旧构造器兼容。
 - RocketMQ 增加 Java result consumer 和 `foodmate-java-agent-result-v1` group；`docker/.env.example`、Compose 和 topic 初始化脚本同步更新，阶段早期默认 Java Runtime 关闭，Phase 5 已切换为正式 Java group。
 - 新增状态机、结果 consumer 和 shared 状态迁移测试，覆盖 calculator 工具提案、结果回环、跳过、幂等结果和非法消息。
+- 新增 `BudgetExtensionServiceImplTest`，覆盖预算快照追加、新 dispatch payload、排队标记、重复确认幂等、确认金额不一致、额度上限和非安全降级状态拒绝；测试只验证 application 事务契约，不复制数据库实现。
 
 本次迭代验收：
 
@@ -260,9 +261,17 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 
 后续演进项：
 
-- 为既有预算扩展确认、快照追加和新 dispatch 入口补充专项契约测试。
 - 持久化 checkpoint 读取、版本校验和恢复入队已由 `RuntimeRecoveryRepository` 承担；当前不重复引入只为形式分层的 `RuntimeCheckpointPort`，未来切换存储介质时再按真实边界评估独立端口。
 - planner/composer/eval 已接入受预算约束的 ChatModel port；真实供应商 smoke 仍按 Phase 3 门禁执行。
+
+本次预算扩展契约测试验证：
+
+```powershell
+.\mvnw.cmd -pl foodmate-application -am "-Dtest=BudgetExtensionServiceImplTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd verify -Palibaba-code-style
+```
+
+结果：预算扩展定向测试 5 项通过；全量 reactor 测试 shared 15、application 319、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试）通过，Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。
 
 本次恢复调度迭代实际产物：
 
