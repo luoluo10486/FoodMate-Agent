@@ -4,8 +4,8 @@
 
 - Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
-- Phase 2 状态机和工具链：已完成两个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，本次恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`。恢复任务计划、依赖串行推进、确认拒绝和确认后跨 dispatch 提案回放已通过 application/shared 测试；预算扩展、等待超时和真实模型驱动的 planner/composer/eval 仍列为后续工作。
-- Phase 3 模型和成本治理：已完成 deterministic 端口迭代和 OpenAI-compatible HTTP provider 迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback 和熔断均已有契约测试；Runtime 状态机的真实 planner/composer/eval 模型调用与 `run.model_usage` 发布仍待下一迭代。
+- Phase 2 状态机和工具链：已完成两个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，本次恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`。恢复任务计划、依赖串行推进、确认拒绝和确认后跨 dispatch 提案回放已通过 application/shared 测试；预算扩展和等待超时仍列为后续工作。
+- Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `01a8239b`，提交说明为 `feat(runtime): 接入受治理模型节点`。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均已有契约测试；真实 provider 默认关闭，生产启用前仍需完成真实供应商 smoke。
 - Phase 4 RAG 和知识 Worker：待实施。
 - Phase 5 灰度切换和 Python 下线：待实施。
 
@@ -337,6 +337,23 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 ```
 
 结果：HTTP provider 契约测试 5 项通过；全量 reactor verify、Spotless、Alibaba Checkstyle 和 ArchUnit 通过，环境依赖测试按仓库规则跳过。尚未接入真实供应商 smoke、Runtime planner/composer/eval 和 `run.model_usage` 发布。
+
+本次 Runtime 模型节点迭代实际产物：
+
+- `RuntimeModelNodeService` 将 planner、composer、eval 接入既有 `ModelInvocationService`，请求使用固定 scene、输出 token 上限、deadline 和 trace id；模型只能返回受限 JSON，任务计划继续通过 `V1IntentTask.validatePlan` 校验，答案和评估结果无效时回退到确定性结果。
+- `RuntimeStateMachine` 在配置开关 `foodmate.runtime.model.enabled` 开启后执行受预算约束的模型节点，并在 planner/composer/eval 后发布 `run.model_usage`；事件只包含 provider attempt、token、成本、延迟和版本事实，不包含 prompt、授权上下文或 API key。
+- `RuntimeExecutionContext` 保存单 Run 模型预算累计值；planner、composer、eval 共用同一预算快照，超过调用次数、Token 或成本上限时由模型治理层拒绝。
+- `application.yml`、Compose 和 `.env.example` 增加 `FOODMATE_RUNTIME_MODEL_ENABLED`，默认关闭；未开启时保持原有 deterministic 事件和答案链路。
+
+本次 Runtime 模型节点迭代验证：
+
+```powershell
+.\mvnw.cmd spotless:apply
+.\mvnw.cmd -pl foodmate-application -am "-Dtest=RuntimeStateMachineTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd verify -Palibaba-code-style
+```
+
+结果：Runtime 状态机 6 项测试通过；全量 reactor verify、Spotless、Alibaba Checkstyle 和 ArchUnit 通过，环境依赖测试按仓库规则跳过。deterministic provider 的输出用于契约测试，HTTP provider 的真实供应商 smoke、持久化模型用量审计和 checkpoint 中的模型预算恢复仍是后续门禁。
 
 验收：
 

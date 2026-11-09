@@ -3,6 +3,7 @@ package com.foodmate.application.runtime.service.impl;
 import com.foodmate.application.runtime.engine.RuntimeStateMachine;
 import com.foodmate.application.runtime.port.out.MessagePublisherPort;
 import com.foodmate.application.runtime.service.JavaRuntimeCommandService;
+import com.foodmate.application.runtime.service.ModelInvocationService;
 import com.foodmate.application.runtime.service.V1RuntimeEventService;
 import com.foodmate.shared.runtime.V1CancelCommand;
 import com.foodmate.shared.runtime.V1RunCommand;
@@ -30,13 +31,29 @@ public final class JavaRuntimeCommandServiceImpl implements JavaRuntimeCommandSe
     public JavaRuntimeCommandServiceImpl(
             ObjectProvider<MessagePublisherPort> publisherProvider,
             ObjectProvider<V1RuntimeEventService> eventProvider,
+            String eventTopic,
+            String proposalTopic) {
+        this(publisherProvider, eventProvider, eventTopic, proposalTopic, null, false);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public JavaRuntimeCommandServiceImpl(
+            ObjectProvider<MessagePublisherPort> publisherProvider,
+            ObjectProvider<V1RuntimeEventService> eventProvider,
             @Value("${foodmate.runtime.rocketmq.event-topic:foodmate-agent-event-v1}")
                     String eventTopic,
             @Value("${foodmate.runtime.rocketmq.proposal-topic:foodmate-agent-proposal-v1}")
-                    String proposalTopic) {
+                    String proposalTopic,
+            ObjectProvider<ModelInvocationService> modelProvider,
+            @Value("${foodmate.runtime.model.enabled:false}") boolean modelEnabled) {
         this.stateMachine =
                 new RuntimeStateMachine(
-                        publisherProvider, eventProvider, eventTopic, proposalTopic);
+                        publisherProvider,
+                        eventProvider,
+                        eventTopic,
+                        proposalTopic,
+                        modelProvider,
+                        modelEnabled);
     }
 
     @Override

@@ -1,5 +1,6 @@
 package com.foodmate.application.runtime.engine;
 
+import com.foodmate.application.runtime.model.ModelBudgetGuard;
 import com.foodmate.shared.runtime.V1IntentTask;
 import com.foodmate.shared.runtime.V1RunCommand;
 import com.foodmate.shared.runtime.V1ToolProposal;
@@ -27,6 +28,7 @@ public final class RuntimeExecutionContext {
     private V1ToolProposal pendingProposal;
     private String currentTaskId;
     private boolean terminal;
+    private ModelBudgetGuard.Totals modelTotals = ModelBudgetGuard.Totals.empty();
 
     public RuntimeExecutionContext(V1RunCommand command) {
         this.command = command;
@@ -156,5 +158,14 @@ public final class RuntimeExecutionContext {
 
     public void terminal(boolean value) {
         terminal = value;
+    }
+
+    public ModelBudgetGuard.Totals modelTotals() {
+        return modelTotals;
+    }
+
+    public void modelTotals(ModelBudgetGuard.Totals value) {
+        if (value == null) throw new IllegalArgumentException("model totals is null");
+        modelTotals = value;
     }
 }

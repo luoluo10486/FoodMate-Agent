@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.foodmate.application.runtime.messaging.MessageProperties;
 import com.foodmate.application.runtime.port.out.MessagePublisherPort;
 import com.foodmate.application.runtime.service.JavaRuntimeCommandService;
+import com.foodmate.application.runtime.service.ModelInvocationService;
 import com.foodmate.application.runtime.service.V1RuntimeEventService;
 import com.foodmate.shared.runtime.RuntimeException;
 import com.foodmate.shared.runtime.V1CancelCommand;
@@ -21,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,6 +50,7 @@ public final class RuntimeStateMachine {
     private final ContextAssemblerNode contextAssembler = new ContextAssemblerNode();
     private final ExecutionNode execution = new ExecutionNode();
     private final ComposerNode composer = new ComposerNode();
+    private final RuntimeModelNodeService modelNodes;
     private final ConcurrentMap<String, RuntimeExecutionContext> contexts =
             new ConcurrentHashMap<>();
     private final ConcurrentMap<String, V1ToolResult> processedResults = new ConcurrentHashMap<>();
@@ -57,11 +60,24 @@ public final class RuntimeStateMachine {
             ObjectProvider<V1RuntimeEventService> eventProvider,
             String eventTopic,
             String proposalTopic) {
+        this(publisherProvider, eventProvider, eventTopic, proposalTopic, null, false);
+    }
+
+    public RuntimeStateMachine(
+            ObjectProvider<MessagePublisherPort> publisherProvider,
+            ObjectProvider<V1RuntimeEventService> eventProvider,
+            String eventTopic,
+            String proposalTopic,
+            ObjectProvider<ModelInvocationService> modelProvider,
+            boolean modelEnabled) {
         this.publisher = publisherProvider == null ? null : publisherProvider.getIfAvailable();
         this.eventService = eventProvider == null ? null : eventProvider.getIfAvailable();
         this.eventTopic = eventTopic;
         this.proposalTopic = proposalTopic;
         this.mapper = new ObjectMapper().findAndRegisterModules();
+        ModelInvocationService models =
+                modelEnabled && modelProvider != null ? modelProvider.getIfAvailable() : null;
+        this.modelNodes = models == null ? null : new RuntimeModelNodeService(models);
     }
 
     /** 接收一条 RunCommand，执行到工具等待点或终态。 */
@@ -80,6 +96,7 @@ public final class RuntimeStateMachine {
         router.execute(context);
         planner.execute(context);
         restoreRecovery(context);
+        applyModelPlan(context);
         prepareTaskRoutes(context);
         if (context.tasks().isEmpty() && !context.route().requiresTool())
             return finishSimple(context);
@@ -269,6 +286,21 @@ public final class RuntimeStateMachine {
         }
     }
 
+    private void applyModelPlan(RuntimeExecutionContext context) {
+        if (modelNodes == null || hasRecoveredPlan(context.command())) return;
+        RuntimeModelNodeService.ModelResult<List<V1IntentTask>> result =
+                modelNodes.plan(context.command(), context.tasks(), context.modelTotals());
+        context.modelTotals(result.invocation().totals());
+        emitModelUsage(context, result.invocation(), "planner");
+        if (result.applied()) context.replaceTasks(result.value());
+    }
+
+    private boolean hasRecoveredPlan(V1RunCommand command) {
+        return command.recoveryContext() != null
+                && command.recoveryContext().taskPlan() != null
+                && command.recoveryContext().taskPlan().isObject();
+    }
+
     private void prepareTaskRoutes(RuntimeExecutionContext context) {
         for (V1IntentTask task : context.tasks())
             context.routeForTask(task.taskId(), router.route(context.command(), task));
@@ -379,8 +411,9 @@ public final class RuntimeStateMachine {
     }
 
     private JavaRuntimeCommandService.Result finishCompleted(RuntimeExecutionContext context) {
+        String answer = answer(context, null);
         emit(context, "run.eval_decided", evalPayload(context));
-        emit(context, "run.completed", completedPayload(context, null));
+        emit(context, "run.completed", completedPayload(context, null, answer));
         return finish(context, "completed");
     }
 
@@ -443,12 +476,13 @@ public final class RuntimeStateMachine {
     }
 
     private JavaRuntimeCommandService.Result finishSimple(RuntimeExecutionContext context) {
+        String answer = answer(context, null);
         emit(context, "run.routed", object().put("route", "deterministic-java-runtime"));
         emit(context, "run.context_assembled", contextAssembler.execute(context).value());
         emit(
                 context,
                 "run.completed",
-                object().put("answer", SIMPLE_ANSWER)
+                object().put("answer", answer)
                         .put("status", "completed")
                         .put("result_type", "normal"));
         return finish(context, "completed");
@@ -535,6 +569,54 @@ public final class RuntimeStateMachine {
         publishEvent(event);
     }
 
+    private void emitModelUsage(
+            RuntimeExecutionContext context,
+            ModelInvocationService.ChatInvocation invocation,
+            String node) {
+        ObjectNode payload = object();
+        payload.put(
+                "model_call_id",
+                "model-" + context.command().dispatchId() + "-" + context.lastEventSequence());
+        payload.put("scene", invocation.policy().scene());
+        payload.put("provider_code", invocation.policy().providerCode());
+        payload.put("model_name", invocation.policy().modelName());
+        payload.put("node", node);
+        payload.put("status", "success");
+        payload.put("route_version", invocation.policy().routeVersion());
+        payload.put("price_version", invocation.policy().priceVersion());
+        payload.put("budget_policy_version", invocation.policy().budgetPolicyVersion());
+        payload.put("latency_ms", latency(invocation));
+        payload.put("provider_request_id", invocation.response().providerRequestId());
+        ObjectNode usage = payload.putObject("usage");
+        usage.put("input_tokens", invocation.response().usage().inputTokens());
+        usage.put("output_tokens", invocation.response().usage().outputTokens());
+        usage.put("cached_input_tokens", invocation.response().usage().cachedInputTokens());
+        usage.put("total_tokens", invocation.response().usage().totalTokens());
+        ObjectNode cost = payload.putObject("cost");
+        cost.put("amount", invocation.costCny());
+        cost.put("currency", "CNY");
+        ArrayNode attempts = payload.putArray("provider_attempts");
+        invocation
+                .attempts()
+                .forEach(
+                        attempt -> {
+                            ObjectNode value = attempts.addObject();
+                            value.put("provider_code", attempt.providerCode());
+                            value.put("model_name", attempt.modelName());
+                            value.put("status", attempt.status());
+                            value.put("latency_ms", attempt.latencyMs());
+                            value.put("error_code", attempt.errorCode());
+                            if (attempt.usage() != null)
+                                value.put("total_tokens", attempt.usage().totalTokens());
+                        });
+        emit(context, "run.model_usage", payload);
+    }
+
+    private int latency(ModelInvocationService.ChatInvocation invocation) {
+        long total = invocation.attempts().stream().mapToLong(attempt -> attempt.latencyMs()).sum();
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(0, total));
+    }
+
     private void publishEvent(V1RunEvent event) {
         try {
             String body = mapper.writeValueAsString(event);
@@ -616,9 +698,10 @@ public final class RuntimeStateMachine {
         return payload;
     }
 
-    private ObjectNode completedPayload(RuntimeExecutionContext context, V1ToolResult latest) {
+    private ObjectNode completedPayload(
+            RuntimeExecutionContext context, V1ToolResult latest, String answer) {
         ObjectNode payload = object();
-        payload.put("answer", answer(context, latest));
+        payload.put("answer", answer == null ? answer(context, latest) : answer);
         payload.put("status", "completed");
         long completed = context.taskStates().values().stream().filter("completed"::equals).count();
         long failed = context.taskStates().values().stream().filter("failed"::equals).count();
@@ -659,14 +742,33 @@ public final class RuntimeStateMachine {
     }
 
     private String answer(RuntimeExecutionContext context, V1ToolResult latest) {
-        if (latest == null && context.results().isEmpty()) return SIMPLE_ANSWER;
-        return composer.execute(context).value().path("answer").asText();
+        String deterministic =
+                latest == null && context.results().isEmpty()
+                        ? SIMPLE_ANSWER
+                        : composer.execute(context).value().path("answer").asText();
+        if (modelNodes == null) return deterministic;
+        RuntimeModelNodeService.ModelResult<String> result =
+                modelNodes.compose(
+                        context.command(),
+                        deterministic,
+                        new ArrayList<>(context.results().values()),
+                        context.modelTotals());
+        context.modelTotals(result.invocation().totals());
+        emitModelUsage(context, result.invocation(), "composer");
+        return result.value();
     }
 
     private ObjectNode evalPayload(RuntimeExecutionContext context) {
         boolean success = context.taskStates().values().stream().allMatch("completed"::equals);
-        return object().put("eval_result", success ? "pass" : "degrade")
-                .put("eval_reason", success ? "TOOL_RESULT_VALID" : "TOOL_RESULT_FAILED");
+        if (modelNodes == null)
+            return object().put("eval_result", success ? "pass" : "degrade")
+                    .put("eval_reason", success ? "TOOL_RESULT_VALID" : "TOOL_RESULT_FAILED");
+        RuntimeModelNodeService.ModelResult<RuntimeModelNodeService.EvalDecision> result =
+                modelNodes.evaluate(context.command(), success, context.modelTotals());
+        context.modelTotals(result.invocation().totals());
+        emitModelUsage(context, result.invocation(), "eval");
+        return object().put("eval_result", result.value().result())
+                .put("eval_reason", result.value().reason());
     }
 
     private V1RunCommand syntheticCommand(V1CancelCommand command) {

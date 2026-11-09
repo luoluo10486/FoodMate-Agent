@@ -96,6 +96,8 @@ foodmate:
       python-public-key: ${RUNTIME_PYTHON_PUBLIC_KEY:}
       python-public-keys: ${RUNTIME_PYTHON_PUBLIC_KEYS:}
       python-kid: ${RUNTIME_PYTHON_KID:}
+    model:
+      enabled: ${FOODMATE_RUNTIME_MODEL_ENABLED:false}
   model:
     default-chat-model: qwen-plus
     default-embed-model: text-embedding-v4
@@ -149,7 +151,6 @@ foodmate:
       enabled: ${FOODMATE_AGENT_FEEDBACK_ENABLED:true}
       comment-max-length: ${FOODMATE_AGENT_FEEDBACK_COMMENT_MAX_LENGTH:1000}
       audit-high-risk-enabled: ${FOODMATE_AGENT_FEEDBACK_AUDIT_HIGH_RISK_ENABLED:true}
-
 mybatis-plus:
   global-config:
     db-config:

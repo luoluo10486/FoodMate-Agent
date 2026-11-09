@@ -9,7 +9,10 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.foodmate.application.runtime.model.DeterministicChatModelPort;
 import com.foodmate.application.runtime.port.out.MessagePublisherPort;
+import com.foodmate.application.runtime.service.ModelGovernanceService;
+import com.foodmate.application.runtime.service.ModelInvocationService;
 import com.foodmate.application.runtime.service.impl.JavaRuntimeCommandServiceImpl;
 import com.foodmate.shared.runtime.V1RunCommand;
 import com.foodmate.shared.runtime.V1RunEvent;
@@ -284,6 +287,66 @@ class RuntimeStateMachineTest {
         assertEquals("completed", service.dispatch(command).status());
         assertTrue(eventTypes().contains("run.task_failed"));
         assertEquals("failed", completed().path("payload").path("result_type").asText());
+    }
+
+    @Test
+    void enabledModelNodesPublishUsageAndKeepValidatedDeterministicFallback() throws Exception {
+        ModelGovernanceService governance =
+                new ModelGovernanceService(
+                        null,
+                        "deterministic",
+                        "stub-chat-v1",
+                        "route-v1",
+                        "price-v1",
+                        "budget-v1",
+                        1000,
+                        new BigDecimal("0.50"),
+                        8,
+                        1,
+                        1000,
+                        BigDecimal.ZERO,
+                        BigDecimal.ZERO);
+        ModelInvocationService models =
+                new ModelInvocationService(
+                        governance, List.of(new DeterministicChatModelPort()), List.of());
+        MessagePublisherPort publisher = mock(MessagePublisherPort.class);
+        when(publisher.publish(any()))
+                .thenAnswer(
+                        invocation -> {
+                            published.add(invocation.getArgument(0));
+                            return new MessagePublisherPort.PublishResult("message-1");
+                        });
+        JavaRuntimeCommandServiceImpl modeled =
+                new JavaRuntimeCommandServiceImpl(
+                        provider(publisher),
+                        provider(null),
+                        "event-topic",
+                        "proposal-topic",
+                        provider(models),
+                        true);
+        V1RunCommand command = command("20 * 1.1", calculatorRequest("20 * 1.1"));
+
+        assertEquals("waiting_result", modeled.dispatch(command).status());
+        V1ToolProposal proposal = proposals().getFirst();
+        assertEquals("completed", modeled.applyToolResult(success(proposal)).status());
+        assertEquals(3, eventTypes().stream().filter("run.model_usage"::equals).count());
+        JsonNode usage =
+                published.stream()
+                        .filter(request -> "event-topic".equals(request.topic()))
+                        .map(
+                                request -> {
+                                    try {
+                                        return mapper.readTree(request.body());
+                                    } catch (Exception exception) {
+                                        throw new AssertionError(exception);
+                                    }
+                                })
+                        .filter(node -> "run.model_usage".equals(node.path("event_type").asText()))
+                        .findFirst()
+                        .orElseThrow();
+        assertEquals("planner", usage.path("payload").path("node").asText());
+        assertTrue(!usage.path("payload").has("prompt"));
+        assertEquals("已完成请求处理。", completed().path("payload").path("answer").asText());
     }
 
     private V1RunCommand command(String content, JsonNode calculatorRequest) {
