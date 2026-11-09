@@ -324,6 +324,8 @@ Phase 4 验证结果：
 
 Phase 5 以 `main` 分支当前实现为准，后端正式运行边界已经收敛为 Java：
 
+主实现提交：`d56c311e chore(deploy): 切换Java运行时并清理Python依赖`。
+
 - `docker/compose.yml` 只保留 Java `foodmate` 应用容器及 PostgreSQL、Redis、RocketMQ、MinIO、Milvus 依赖；`agent-runtime`、RocketMQ Proxy、Python Dockerfile 和 Python 专用启动资源已删除。
 - `FOODMATE_JAVA_RUNTIME_ENABLED=true`、`FOODMATE_KNOWLEDGE_JAVA_ENABLED=true` 为 Compose 和 Java application 默认值。正式 Java group 为 `foodmate-java-agent-command-v1`、`foodmate-java-agent-event-v1`、`foodmate-java-agent-proposal-v1`、`foodmate-java-agent-result-v1` 及三组 Java knowledge worker group。
 - `RUNTIME_JAVA_PRIVATE_KEY`、`RUNTIME_JAVA_PUBLIC_KEY`、`RUNTIME_JAVA_PUBLIC_KEYS` 和 `RUNTIME_JAVA_KID` 是 Java service JWT 的默认配置。legacy HTTP 兼容入口只在显式开启并提供 legacy key 时工作，供回滚和契约测试使用，不属于 Compose 默认主通道。
@@ -333,6 +335,6 @@ Phase 5 以 `main` 分支当前实现为准，后端正式运行边界已经收�
 
 Phase 5 验证边界：
 
-- 已执行 Java 格式化、全量 `mvnw.cmd verify -Palibaba-code-style`、PowerShell AST、Compose 配置校验和安全扫描；shared 15、application 312、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试），Spotless、Alibaba Checkstyle、ArchUnit 和安全扫描均通过。
+- 已执行 Java 格式化、全量 `mvnw.cmd verify -Palibaba-code-style`、PowerShell AST、Compose 配置校验和安全扫描；shared 15、application 312、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试），Spotless、Alibaba Checkstyle、ArchUnit 和安全扫描均通过。主实现提交为 `d56c311e`。
 - 本机 Docker daemon 不可用时，不把 RocketMQ、Milvus、MinIO 真实 smoke 或容器内云模型请求标记为通过；这些命令必须在可用 Docker 环境补跑并登记。
 
