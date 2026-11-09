@@ -5,7 +5,7 @@
 - Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
 - Phase 2 状态机和工具链：已完成两个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，本次恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`。恢复任务计划、依赖串行推进、确认拒绝和确认后跨 dispatch 提案回放已通过 application/shared 测试；预算扩展、等待超时和真实模型驱动的 planner/composer/eval 仍列为后续工作。
-- Phase 3 模型和成本治理：待实施。
+- Phase 3 模型和成本治理：首个 deterministic 迭代已完成，提交说明为 `feat(model): 增加Java模型端口与预算治理`；Chat/Embedding 端口、确定性 provider、价格审计和单 Run 预算守卫已通过 application 测试。真实 HTTP provider、网络重试和跨 provider fallback 仍待下一迭代。
 - Phase 4 RAG 和知识 Worker：待实施。
 - Phase 5 灰度切换和 Python 下线：待实施。
 
@@ -300,6 +300,24 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - 外部 HTTP provider；
 - model governance、价格、预算、fallback 和用量审计；
 - provider timeout/retry/circuit breaker。
+
+本次 deterministic 迭代实际产物：
+
+- `ChatModelPort`、`EmbeddingPort`、`ModelUsage` 和 `ModelProviderException` 固化 application 到 infra 的模型协议；请求校验 deadline、超时、模型名、Token 上限、向量维度和 trace id，返回不携带 Prompt、答案以外的敏感上下文。
+- `DeterministicChatModelPort` 和 `DeterministicEmbeddingPort` 作为 Java 本地 provider，不发网络请求；Chat 输出、Embedding 向量和 provider request id 可重复，适合本地运行和契约测试。
+- `ModelInvocationService` 从 `ModelGovernanceService` 读取 route、price 和 budget snapshot，按 primary provider 选择端口，并保留合法 fallback 候选；每次调用返回脱敏 provider attempt、Token usage、延迟和成本事实。
+- `ModelCostCalculator` 对 deterministic 成本记为零；云 provider 缺少价格或价格版本时在审计模式下失败关闭。`ModelBudgetGuard` 对单 Run 的 model calls、total tokens 和 cost CNY 做累计上限校验。
+- 本迭代没有接入 Runtime 状态机的 planner/composer/eval，也没有读取供应商密钥；下一迭代在同一端口上加入 OpenAI-compatible HTTP provider、timeout、retry、fallback 和 `run.model_usage` 发布。
+
+本次 deterministic 迭代验证：
+
+```powershell
+.\mvnw.cmd spotless:apply
+.\mvnw.cmd -pl foodmate-application -am "-Dtest=ModelInvocationServiceTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd verify -Palibaba-code-style
+```
+
+结果：模型端口与治理测试 6 项通过；全量 reactor verify、Spotless、Alibaba Checkstyle 和 ArchUnit 通过，环境依赖测试按仓库规则跳过。
 
 验收：
 
