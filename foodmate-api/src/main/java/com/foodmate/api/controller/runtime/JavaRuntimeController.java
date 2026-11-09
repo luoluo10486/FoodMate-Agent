@@ -107,7 +107,7 @@ public final class JavaRuntimeController {
                     authorization.substring(7),
                     publicKeys,
                     "foodmate-control-plane",
-                    "foodmate-agent-runtime",
+                    "foodmate-java-runtime",
                     scope);
         } catch (IllegalStateException exception) {
             throw new com.foodmate.shared.runtime.RuntimeException(

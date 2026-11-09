@@ -19,7 +19,7 @@ class ServiceJwtTest {
                 ServiceJwt.sign(
                         privateKey,
                         "foodmate-control-plane",
-                        "foodmate-agent-runtime",
+                        "foodmate-java-runtime",
                         "runtime:dispatch",
                         "java-2026-01",
                         60);
@@ -29,7 +29,7 @@ class ServiceJwtTest {
                                 token,
                                 publicKey,
                                 "foodmate-control-plane",
-                                "foodmate-agent-runtime",
+                                "foodmate-java-runtime",
                                 "runtime:dispatch"));
         assertThrows(
                 IllegalStateException.class,
@@ -38,7 +38,7 @@ class ServiceJwtTest {
                                 token,
                                 publicKey,
                                 "foodmate-control-plane",
-                                "foodmate-agent-runtime",
+                                "foodmate-java-runtime",
                                 "runtime:cancel"));
     }
 
@@ -53,7 +53,7 @@ class ServiceJwtTest {
                 ServiceJwt.sign(
                         oldPrivate,
                         "foodmate-control-plane",
-                        "foodmate-agent-runtime",
+                        "foodmate-java-runtime",
                         "runtime:dispatch",
                         "java-old",
                         60);
@@ -65,14 +65,14 @@ class ServiceJwtTest {
                                 ServiceJwt.parsePublicKeyRing(
                                         "java-old=" + oldPublic + ",java-new=" + newPublic, "", ""),
                                 "foodmate-control-plane",
-                                "foodmate-agent-runtime",
+                                "foodmate-java-runtime",
                                 "runtime:dispatch"));
 
         String unknownKidToken =
                 ServiceJwt.sign(
                         oldPrivate,
                         "foodmate-control-plane",
-                        "foodmate-agent-runtime",
+                        "foodmate-java-runtime",
                         "runtime:dispatch",
                         "java-removed",
                         60);
@@ -84,7 +84,7 @@ class ServiceJwtTest {
                                 ServiceJwt.parsePublicKeyRing(
                                         "java-old=" + oldPublic + ",java-new=" + newPublic, "", ""),
                                 "foodmate-control-plane",
-                                "foodmate-agent-runtime",
+                                "foodmate-java-runtime",
                                 "runtime:dispatch"));
     }
 

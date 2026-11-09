@@ -3,7 +3,6 @@ param(
     [ValidateSet(
         "all",
         "java-restart",
-        "python-restart",
         "postgres-restart",
         "redis-restart",
         "rocketmq-restart",
@@ -18,8 +17,7 @@ param(
     [switch]$IncludeAgentRun,
     [switch]$KeepTestData,
     [int]$RecoveryTimeoutSeconds = 120,
-    [string]$JavaBaseUrl = "http://127.0.0.1:8080",
-    [string]$RuntimeBaseUrl = "http://127.0.0.1:9002"
+    [string]$JavaBaseUrl = "http://127.0.0.1:8080"
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,7 +27,6 @@ if ($RecoveryTimeoutSeconds -lt 10 -or $RecoveryTimeoutSeconds -gt 900) {
 
 $scenarioNames = @(
     "java-restart",
-    "python-restart",
     "postgres-restart",
     "redis-restart",
     "rocketmq-restart",
@@ -43,12 +40,10 @@ $selectedScenarios = if ($Scenario -eq "all") { $scenarioNames } else { @($Scena
 
 $containerAllowList = @(
     "foodmate",
-    "foodmate-agent-runtime",
     "foodmate-postgres",
     "foodmate-redis",
     "foodmate-rocketmq-namesrv",
-    "foodmate-rocketmq-broker",
-    "foodmate-rocketmq-proxy"
+    "foodmate-rocketmq-broker"
 )
 
 function ConvertTo-SafeText([object]$value) {
@@ -544,7 +539,7 @@ function Invoke-ContainerRestart([string]$component, [string[]]$containers) {
         docker restart $container | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "failed to restart $container" }
         if ($container -eq "foodmate") { $recovery += Wait-HttpReady "java_readiness_after_restart" "$JavaBaseUrl/actuator/health/readiness" }
-        elseif ($container -eq "foodmate-agent-runtime") { $recovery += Wait-HttpReady "python_readiness_after_restart" "$RuntimeBaseUrl/foodmate/internal/health/ready" }
+        elseif ($container -eq "foodmate") { $recovery += Wait-HttpReady "java_readiness_after_restart" "$JavaBaseUrl/actuator/health/readiness" }
         else { $recovery += Wait-ContainerReady $container }
     }
     return [pscustomobject]@{ fault_injected_at = $started; component = ($containers -join ","); readiness_recovered_at = (Get-Date).ToUniversalTime().ToString("o"); recovery = @($recovery) }
@@ -584,7 +579,7 @@ if ($missing.Count -gt 0) { throw "Required local containers are unavailable: $(
 
 $beforeReady = @(
     Get-HttpStatus "java_readiness" "$JavaBaseUrl/actuator/health/readiness"
-    Get-HttpStatus "python_readiness" "$RuntimeBaseUrl/foodmate/internal/health/ready"
+    Get-HttpStatus "java_runtime_readiness" "$JavaBaseUrl/actuator/health/readiness"
 )
 if (@($beforeReady | Where-Object { -not $_.ready }).Count -gt 0) { throw "Readiness prerequisite failed; no fault was injected" }
 
@@ -609,10 +604,9 @@ if (-not $Execute) {
         $result.final_status = "preflight_only"
         $result.component = switch ($name) {
             "java-restart" { "foodmate" }
-            "python-restart" { "foodmate-agent-runtime" }
             "postgres-restart" { "foodmate-postgres" }
             "redis-restart" { "foodmate-redis" }
-            "rocketmq-restart" { "foodmate-rocketmq-namesrv,foodmate-rocketmq-broker,foodmate-rocketmq-proxy" }
+            "rocketmq-restart" { "foodmate-rocketmq-namesrv,foodmate-rocketmq-broker" }
             default { "application-and-database-evidence" }
         }
         $report.scenarios += [pscustomobject]$result
@@ -638,20 +632,18 @@ try {
         $result = New-ScenarioResult $name $before
         $result.component = switch ($name) {
             "java-restart" { "foodmate" }
-            "python-restart" { "foodmate-agent-runtime" }
             "postgres-restart" { "foodmate-postgres" }
             "redis-restart" { "foodmate-redis" }
-            "rocketmq-restart" { "foodmate-rocketmq-namesrv,foodmate-rocketmq-broker,foodmate-rocketmq-proxy" }
+            "rocketmq-restart" { "foodmate-rocketmq-namesrv,foodmate-rocketmq-broker" }
             default { "application-and-database-evidence" }
         }
         $watch = [Diagnostics.Stopwatch]::StartNew()
         try {
             switch ($name) {
                 "java-restart" { $result.evidence = Invoke-ContainerRestart "java" @("foodmate"); Test-BusinessRead $probe $JavaBaseUrl | Out-Null }
-                "python-restart" { $result.evidence = Invoke-ContainerRestart "python" @("foodmate-agent-runtime"); Test-BusinessRead $probe $JavaBaseUrl | Out-Null }
                 "postgres-restart" { $result.evidence = Invoke-ContainerRestart "postgres" @("foodmate-postgres"); Wait-HttpReady "java_readiness_after_postgres_restart" "$JavaBaseUrl/actuator/health/readiness"; Test-BusinessRead $probe $JavaBaseUrl | Out-Null }
-                "redis-restart" { $result.evidence = Invoke-ContainerRestart "redis" @("foodmate-redis"); Wait-HttpReady "python_readiness_after_redis_restart" "$RuntimeBaseUrl/foodmate/internal/health/ready"; Test-BusinessRead $probe $JavaBaseUrl | Out-Null }
-                "rocketmq-restart" { $result.evidence = Invoke-ContainerRestart "rocketmq" @("foodmate-rocketmq-proxy", "foodmate-rocketmq-broker", "foodmate-rocketmq-namesrv"); Test-BusinessRead $probe $JavaBaseUrl | Out-Null }
+                "redis-restart" { $result.evidence = Invoke-ContainerRestart "redis" @("foodmate-redis"); Wait-HttpReady "java_readiness_after_redis_restart" "$JavaBaseUrl/actuator/health/readiness"; Test-BusinessRead $probe $JavaBaseUrl | Out-Null }
+                "rocketmq-restart" { $result.evidence = Invoke-ContainerRestart "rocketmq" @("foodmate-rocketmq-broker", "foodmate-rocketmq-namesrv"); Test-BusinessRead $probe $JavaBaseUrl | Out-Null }
                 "duplicate-proposal" { $result.evidence = Invoke-DuplicateProposal $probe $JavaBaseUrl }
                 { $_ -in @("outbox-ack-lost", "inbox-not-ack", "duplicate-event", "sse-last-event-id") } {
                     if (-not $IncludeAgentRun) { throw "Scenario $name requires -IncludeAgentRun to create a real run" }

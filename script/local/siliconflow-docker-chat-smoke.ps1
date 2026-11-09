@@ -10,8 +10,6 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $composeFile = Join-Path $repoRoot "docker/compose.yml"
 $envFile = Join-Path $repoRoot ".env"
 $composeArgs = @("--env-file", $envFile, "-f", $composeFile)
-# Compose 将宿主机 .env 中的 FOODMATE_DOCKER_MODEL_PROVIDER_CLOUD_PRIMARY_API_KEY
-# 映射为仅容器可见的供应商变量；脚本绝不把密钥作为进程参数传递或打印。
 
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     throw "Docker CLI is required"
@@ -28,123 +26,119 @@ if ($LASTEXITCODE -ne 0) {
     throw "Docker Compose configuration is invalid"
 }
 
-$agentPort = [Environment]::GetEnvironmentVariable("FOODMATE_AGENT_PORT")
-if ([string]::IsNullOrWhiteSpace($agentPort)) {
-    $agentPort = "9002"
-}
-
-function Test-AgentRuntimeReady {
-    $uri = "http://localhost:$agentPort/foodmate/internal/health/ready"
-    try {
-        $response = Invoke-WebRequest -UseBasicParsing -Uri $uri -TimeoutSec 10
-        if ($response.StatusCode -ne 200) {
-            throw "HTTP $($response.StatusCode)"
+function Get-JavaContainerEnvironment {
+    $output = & docker inspect foodmate --format '{{range .Config.Env}}{{println .}}{{end}}' 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "无法读取 Java foodmate 容器环境"
+    }
+    $values = @{}
+    foreach ($line in ($output -split "`r?`n")) {
+        if ($line -match '^([^=]+)=(.*)$') {
+            $values[$Matches[1]] = $Matches[2]
         }
     }
-    catch {
-        throw "agent-runtime readiness check failed: $uri; $($_.Exception.Message)"
+    return $values
+}
+
+function Get-JavaEnvironmentValue([hashtable]$Environment, [string]$Name) {
+    if ($Environment.ContainsKey($Name)) {
+        return [string]$Environment[$Name]
     }
+    return ""
 }
 
-function Invoke-AgentPython([string]$source, [string[]]$arguments) {
-    $encodedSource = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($source))
-    $bootstrap = "import base64,sys;exec(base64.b64decode(sys.argv[1]))"
-    # 命令契约固定为 docker compose exec -T agent-runtime python -c。
-    & docker compose @composeArgs exec -T agent-runtime python -c $bootstrap $encodedSource @arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "agent-runtime Docker Chat smoke failed"
+function Get-DotEnvValue([string]$Name) {
+    $line = Get-Content -LiteralPath $envFile -Encoding UTF8 |
+        Where-Object { $_ -match "^\s*$([regex]::Escape($Name))=(.*)$" } |
+        Select-Object -First 1
+    if ($null -eq $line) {
+        return ""
     }
+    return ([regex]::Match($line, "^\s*$([regex]::Escape($Name))=(.*)$")).Groups[1].Value.Trim().Trim('"', "'")
 }
 
-Test-AgentRuntimeReady
-
-$preflightSource = @'
-import json
-import os
-import sys
-
-tier = sys.argv[2].upper()
-alias = os.environ.get("FOODMATE_MODEL_TIER_" + tier, "").strip()
-provider, separator, model = alias.partition(":")
-base_url = os.environ.get("FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_BASE_URL", "").strip()
-api_key = os.environ.get("FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_API_KEY", "").strip()
-if not separator or provider != "cloud_primary" or not model:
-    raise SystemExit("requested Docker Chat tier is not routed to cloud_primary")
-if not base_url or not api_key:
-    raise SystemExit("Docker Chat provider endpoint or API key is not configured")
-print(json.dumps({
-    "tier": tier.lower(),
-    "provider": provider,
-    "model": model,
-    "has_base_url": True,
-    "has_api_key": True,
-}, sort_keys=True))
-'@
-$preflightOutput = & docker compose @composeArgs exec -T agent-runtime python -c "import base64,sys;exec(base64.b64decode(sys.argv[1]))" ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($preflightSource))) $Tier
-if ($LASTEXITCODE -ne 0) {
-    throw "Docker Chat provider is not configured for tier $Tier"
+function Wait-JavaReady([int]$TimeoutSeconds = 90) {
+    $appPort = Get-DotEnvValue "FOODMATE_APP_PORT"
+    if ([string]::IsNullOrWhiteSpace($appPort)) {
+        $appPort = "8080"
+    }
+    $uri = "http://localhost:$appPort/actuator/health/readiness"
+    $deadline = (Get-Date).ToUniversalTime().AddSeconds($TimeoutSeconds)
+    $lastError = "unknown readiness failure"
+    do {
+        try {
+            $response = Invoke-WebRequest -UseBasicParsing -Uri $uri -TimeoutSec 10
+            if ($response.StatusCode -eq 200) {
+                return $uri
+            }
+            $lastError = "HTTP $($response.StatusCode)"
+        }
+        catch {
+            $lastError = $_.Exception.Message
+        }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date).ToUniversalTime() -lt $deadline)
+    throw "Java foodmate readiness 在 $TimeoutSeconds 秒内未恢复：$uri；$lastError"
 }
-$preflight = (($preflightOutput -join [Environment]::NewLine).Trim() | ConvertFrom-Json)
-Write-Output "docker_chat_smoke_preflight=passed"
-Write-Output "chat_tier=$($preflight.tier)"
-Write-Output "chat_provider=$($preflight.provider)"
-Write-Output "chat_model=$($preflight.model)"
-Write-Output "agent_runtime_port=$agentPort"
+
+$environment = Get-JavaContainerEnvironment
+$readyUri = Wait-JavaReady
+$provider = Get-JavaEnvironmentValue $environment "FOODMATE_MODEL_HTTP_PROVIDER_CODE"
+if ([string]::IsNullOrWhiteSpace($provider)) {
+    $provider = Get-JavaEnvironmentValue $environment "FOODMATE_MODEL_GOVERNANCE_DEFAULT_PROVIDER"
+}
+$baseUrl = Get-JavaEnvironmentValue $environment "FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_BASE_URL"
+$apiKey = Get-JavaEnvironmentValue $environment "FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_API_KEY"
+$tierName = "FOODMATE_DOCKER_MODEL_TIER_$($Tier.ToUpperInvariant())"
+$tierAlias = Get-DotEnvValue $tierName
+$model = Get-JavaEnvironmentValue $environment "FOODMATE_MODEL_GOVERNANCE_DEFAULT_MODEL"
+if ($tierAlias -match '^cloud_primary:(.+)$') {
+    $provider = "cloud_primary"
+    $model = $Matches[1]
+}
+
+if ($provider -ne "cloud_primary" -or [string]::IsNullOrWhiteSpace($model)) {
+    throw "Java Chat smoke 要求 $Tier 档路由到 cloud_primary 且配置模型"
+}
+if ([string]::IsNullOrWhiteSpace($baseUrl) -or [string]::IsNullOrWhiteSpace($apiKey)) {
+    throw "Java Chat provider endpoint 或 API Key 未配置"
+}
+
+Write-Output "java_chat_smoke_preflight=passed"
+Write-Output "java_readiness_uri=$readyUri"
+Write-Output "chat_tier=$Tier"
+Write-Output "chat_provider=$provider"
+Write-Output "chat_model=$model"
+Write-Output "java_container=foodmate"
 
 if (-not $ExecuteRequest) {
     Write-Output "chat_request=skipped"
     exit 0
 }
 
-$requestSource = @'
-import json
-import os
-import sys
-import time
-import urllib.error
-import urllib.request
+$payload = @{
+    model = $model
+    messages = @(@{ role = "user"; content = "请用中文返回一句简短的连通性测试结果。" })
+    temperature = 0
+    max_tokens = 32
+    enable_thinking = $false
+} | ConvertTo-Json -Depth 6 -Compress
 
-tier = sys.argv[2].upper()
-alias = os.environ.get("FOODMATE_MODEL_TIER_" + tier, "").strip()
-provider, separator, model = alias.partition(":")
-base_url = os.environ.get("FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_BASE_URL", "").strip()
-api_key = os.environ.get("FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_API_KEY", "").strip()
-if not separator or provider != "cloud_primary" or not model or not base_url or not api_key:
-    raise SystemExit("Docker Chat provider configuration is incomplete")
-payload = json.dumps({
-    "model": model,
-    "messages": [{"role": "user", "content": "请用中文返回一句简短的连通性测试结果。"}],
-    "temperature": 0,
-    "max_tokens": 32,
-    "enable_thinking": False,
-}).encode("utf-8")
-request = urllib.request.Request(
-    base_url.rstrip("/") + "/chat/completions",
-    data=payload,
-    headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
-    method="POST",
-)
-started = time.perf_counter()
-try:
-    with urllib.request.urlopen(request, timeout=float(os.environ.get("FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_TIMEOUT_SECONDS", "30"))) as response:
-        body = json.loads(response.read().decode("utf-8"))
-except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError) as error:
-    raise SystemExit("Chat request failed: " + type(error).__name__)
-choices = body.get("choices")
-if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-    raise SystemExit("Chat response choices are invalid")
-message = choices[0].get("message")
-content = message.get("content") if isinstance(message, dict) else None
-if not isinstance(content, str) or not content.strip():
-    raise SystemExit("Chat response content is invalid")
-usage = body.get("usage")
-total_tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
-latency_ms = round((time.perf_counter() - started) * 1000, 2)
-print("chat_tier=" + tier.lower())
-print("chat_provider=" + provider)
-print("chat_model=" + model)
-print("total_tokens=" + (str(total_tokens) if total_tokens is not None else "unknown"))
-print("latency_ms=" + str(latency_ms))
-print("chat_smoke_status=passed")
-'@
-Invoke-AgentPython $requestSource @($Tier)
+$started = Get-Date
+try {
+    $response = Invoke-RestMethod -Method Post -Uri "$($baseUrl.TrimEnd('/'))/chat/completions" `
+        -Headers @{ Authorization = "Bearer $apiKey" } `
+        -ContentType "application/json" -Body $payload -TimeoutSec 60
+}
+catch {
+    throw "Java Chat provider 请求失败：$($_.Exception.Message)"
+}
+
+$content = [string]$response.choices[0].message.content
+if ([string]::IsNullOrWhiteSpace($content)) {
+    throw "Java Chat provider 返回内容为空"
+}
+$latencyMs = [math]::Round(((Get-Date) - $started).TotalMilliseconds, 2)
+Write-Output "total_tokens=$($response.usage.total_tokens)"
+Write-Output "latency_ms=$latencyMs"
+Write-Output "chat_smoke_status=passed"

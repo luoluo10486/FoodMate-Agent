@@ -18,13 +18,11 @@ foodmate-ui/node_modules/
 foodmate-ui/dist/
 foodmate-ui/.tsbuild/
 
-# Python runtime generated files
-agent-runtime/.venv/
+# Legacy local runtime generated files
 __pycache__/
 *.py[cod]
 .pytest_cache/
-agent-runtime/*.egg-info/
 
 # Local M1-4 process diagnostics
 java-m14.err
-python-m14-run.err
+legacy-m14-run.err

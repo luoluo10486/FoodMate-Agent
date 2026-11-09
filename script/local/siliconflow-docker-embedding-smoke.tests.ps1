@@ -4,11 +4,11 @@ $scriptPath = Join-Path $repoRoot "script/local/siliconflow-docker-embedding-smo
 $scriptText = Get-Content -Raw -LiteralPath $scriptPath
 
 foreach ($required in @(
-        'Get-AgentRuntimeRagConfig',
-        'ConvertFrom-Json',
+        'Get-JavaContainerEnvironment',
+        'Get-JavaEnvironmentValue',
         'FOODMATE_RAG_EMBEDDING_PROFILE',
         'FOODMATE_RAG_EMBEDDING_MODEL',
-        'Assert-ProfileConfiguration',
+        'Wait-JavaReady',
         'EmbeddingProfile'
     )) {
     if ($scriptText -notmatch [regex]::Escape($required)) {
@@ -21,16 +21,16 @@ if ($scriptText -match '\$Profile\b') {
 if ($scriptText -match '(?i)FOODMATE_.*API_KEY\s*=\s*[^#]+') {
     throw "Docker Embedding smoke must not contain a credential value"
 }
-if ($scriptText -notmatch 'expected_model') {
+if ($scriptText -notmatch 'expectedModel') {
     throw "Docker Embedding smoke must compare the configured model with the requested profile"
 }
-if ($scriptText -notmatch 'function Test-AgentRuntimeReady') {
+if ($scriptText -notmatch 'function Get-JavaContainerEnvironment') {
     throw "Docker Embedding smoke must keep a bounded Runtime readiness probe"
 }
-if ($scriptText -notmatch 'function Wait-AgentRuntimeReady') {
+if ($scriptText -notmatch 'function Wait-JavaReady') {
     throw "Docker Embedding smoke must wait for Runtime readiness after container recreation"
 }
-if ($scriptText -notmatch 'Wait-AgentRuntimeReady') {
+if ($scriptText -notmatch 'Wait-JavaReady') {
     throw "Docker Embedding smoke must use the bounded readiness wait"
 }
 

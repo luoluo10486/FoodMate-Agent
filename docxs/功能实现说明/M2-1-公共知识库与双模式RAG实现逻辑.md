@@ -14,7 +14,7 @@
 
 ## 2. Java 控制面
 
-`KnowledgeServiceImpl` 编排批次上传、文档版本、显式发布/下线/软删除/恢复和管理员重试。Java 是元数据、ACL、状态和索引结果的权威方；Python 不能修改 PostgreSQL 业务状态。
+`KnowledgeServiceImpl` 编排批次上传、文档版本、显式发布/下线/软删除/恢复和管理员重试。Java 是元数据、ACL、状态和索引结果的权威方；知识 Worker 不能修改 PostgreSQL 业务状态。
 
 数据库结构由 `V16__m2_1_knowledge_import.sql` 至 `V29__m2_1_embedding_trace.sql` 逐步建立：
 
@@ -22,7 +22,7 @@
 - `knowledge_import_items`：文件接收、解析、索引状态、尝试次数、lease 和错误摘要。
 - `knowledge_documents`：来源、版本、授权说明、可见性和当前版本。
 - `knowledge_chunks`：chunk 序号、章节路径、版本、固定 ACL metadata 和稳定 `embedding_id`。
-- `knowledge_index_outbox`、`knowledge_visibility_outbox`：向 Python 投递可重放事实。
+- `knowledge_index_outbox`、`knowledge_visibility_outbox`：向 Java 知识 Worker 投递可重放事实。
 - `knowledge_import_sse_outbox`：批次状态变化的持久 SSE 事实。
 
 业务写入、MinIO 私有对象写入、统一审计和 Outbox 在同一事务边界内完成；数据库失败时补偿删除本次新对象。索引结果按 `item_id + version` 幂等回写，并在成功时保存 chunk 数、模型版本、Token/成本摘要和 provider trace 摘要。自动重试最多 3 次，超过后进入 `index_failed`，只有管理员可以手动重试。
@@ -38,13 +38,13 @@
 
 发布只允许当前版本且索引完成的文档。恢复只回到 `draft`，不会自动发布。状态变化同时产生统一审计和可见性 Outbox。
 
-## 3. Python Worker
+## 3. Java 知识 Worker
 
-`knowledge_worker.py` 消费 `foodmate-knowledge-index-v1`，通过受限 MinIO namespace 读取对象，调用 `knowledge_rag.py` 的安全解析器和分块器，然后写入配置的索引后端。消息只包含 ID、版本、模式、尝试次数和关联摘要，不包含文件原文、对象凭据、预签名地址或 API Key。
+`KnowledgeIndexWorkerMessageProcessor` 消费 `foodmate-knowledge-index-v1`，通过受限 MinIO namespace 读取对象，调用 application 层解析器和分块器，然后写入配置的索引后端。消息只包含 ID、版本、模式、尝试次数和关联摘要，不包含文件原文、对象凭据、预签名地址或 API Key。
 
 任务去重键为 `item_id + version + mode`。Worker 使用 Redis 完成事实防重复领取；stub 索引使用稳定的 chunk/embedding ID，Milvus 使用相同的稳定 ID upsert。因此，Milvus 已成功但 Java 结果回写重试时不会产生重复实体。
 
-发布、下线、删除和恢复消费 `foodmate-knowledge-visibility-v1`。stub 更新 Redis 中的文档可见性 metadata，local 更新 Milvus metadata；重复消息只重复设置同一事实，不新增 chunk 或 vector。Python 只接受公共 scope，不能由模型文本、前端参数或消息 metadata 扩大检索范围。
+发布、下线、删除和恢复消费 `foodmate-knowledge-visibility-v1`。stub 更新 Redis 中的文档可见性 metadata，local 更新 Milvus metadata；重复消息只重复设置同一事实，不新增 chunk 或 vector。Java Worker 只接受公共 scope，不能由模型文本、前端参数或消息 metadata 扩大检索范围。
 
 ## 4. 两种 Embedding 模式
 
@@ -67,16 +67,16 @@
 
 ### 4.2.1 营养目录向量索引
 
-营养目录不直接混入公共知识文档 collection。`nutrition_foods` 仍是食材名称、营养数值和来源版本的 PostgreSQL 权威表；全量语义索引由 `script/local/index-nutrition-catalog.ps1 -ExecutePaid` 从当前 `approved + official + 未删除` 目录读取，按批次调用 Embedding 并写入独立的 `FOODMATE_RAG_NUTRITION_MILVUS_COLLECTION`。当前 Qwen profile 的实际集合为 `foodmate_nutrition_foods`，每条目录记录生成一个稳定的 `nutr_<sha256>` embedding ID，重复执行使用 upsert，不新增重复向量。
+营养目录不直接混入公共知识文档 collection。`nutrition_foods` 仍是食材名称、营养数值和来源版本的 PostgreSQL 权威表；当前 Java 运行时只通过 PostgreSQL 精确候选和单位换算提供营养事实，历史 Python 语义索引脚本已随纯 Java 切换移除。后续若恢复营养语义索引，必须在 Java application/infra 增加独立 collection 端口、权限和重建用例后再启用，不能把外部向量候选当作营养事实。
 
 local 模式的营养向量和名称、形态、来源、目录版本等检索 metadata 存在 Milvus；stub 模式使用独立的 `FOODMATE_RAG_NUTRITION_STUB_REDIS_PREFIX`，默认值为 `foodmate:rag:nutrition:stub`。两种模式不混写，切换 Embedding profile 时必须使用新的营养 collection 并重新构建。
 
 Runtime 的内部入口为 `POST /foodmate/internal/v1/nutrition/search`，查询只在营养 collection 中做候选召回，并固定过滤公共、已发布、已索引、当前版本和未删除条件。返回的是 `nutrition_food_id` 等候选信息；Java 写入饮食记录时仍先走 `nutrition_foods` 的标准名/中文名/别名精确匹配，并从 PostgreSQL 回读营养值和单位换算，向量候选不会直接成为营养事实。公共知识问答的 `knowledge_search` 仍只查询普通知识文档 collection，不会因为营养目录建索引而混入两类结果。
 
-Compose 中 Python 服务名为 `agent-runtime`，容器内入口为 `python runtime_server.py`，端口为 `9000`；宿主机默认映射到 `9002`。修改 Python 源码使用：
+Compose 只启动 Java `foodmate` 服务，Runtime、模型适配和知识 Worker 在同一 Java 进程内装配。修改 Java 代码后使用：
 
 ```powershell
-docker compose --env-file .env -f docker/compose.yml up -d --build agent-runtime
+docker compose --env-file .env -f docker/compose.yml up -d --build foodmate
 ```
 
 修改运行配置使用 `--force-recreate`，仅 `restart` 不会更新容器环境变量。切换 profile 可使用 `script/local/switch-rag-embedding-profile.ps1`，真实单次协议检查使用 `script/local/siliconflow-docker-embedding-smoke.ps1 -EmbeddingProfile <profile> -ExecuteRequest`。脚本不会接受命令行密钥，也不会打印或保存密钥。
@@ -85,21 +85,20 @@ docker compose --env-file .env -f docker/compose.yml up -d --build agent-runtime
 
 ### 4.3 Docker 启动与切换操作
 
-Docker Compose 的 `agent-runtime` 服务直接构建 `docker/python.Dockerfile`，容器入口为
-`python runtime_server.py`，容器监听 `9000`，宿主机映射为 `9002`。Java 容器通过
-Compose 网络中的 `agent-runtime:9000` 调用 Python；宿主机只使用 `localhost:9002` 做
-readiness 或 smoke 检查。
+Docker Compose 只构建 Java `foodmate` 镜像，Runtime 和知识 Worker 不再有独立 Python
+服务或 Proxy 依赖；宿主机使用 `localhost:8080/actuator/health/readiness` 做 readiness
+检查。
 
-启动或更新 Python 镜像：
+启动或更新 Java 镜像：
 
 ```powershell
-docker compose --env-file .env -f docker/compose.yml up -d --build agent-runtime
+docker compose --env-file .env -f docker/compose.yml up -d --build foodmate
 ```
 
 只修改 `.env` 中的 profile、endpoint、模型或密钥映射时，必须强制重建容器：
 
 ```powershell
-docker compose --env-file .env -f docker/compose.yml up -d --force-recreate agent-runtime
+docker compose --env-file .env -f docker/compose.yml up -d --force-recreate foodmate
 ```
 
 `restart` 只会重启旧容器，不会重新读取新的环境变量。实际切换通过
@@ -116,7 +115,7 @@ docker compose --env-file .env -f docker/compose.yml up -d --force-recreate agen
 
 ## 5. 检索与引用
 
-每个 AgentRun 的 Java `V1RunCommand` 固定携带 `knowledge_scope=public_published`。Python 检索前固定过滤 tenant、scope、visibility、索引状态、当前版本和删除标记；最多召回 12 个候选，rerank 至 6 个，最终最多 4 条引用，每个文档最多贡献 2 条。
+每个 AgentRun 的 Java `V1RunCommand` 固定携带 `knowledge_scope=public_published`。Java 检索前固定过滤 tenant、scope、visibility、索引状态、当前版本和删除标记；最多召回 12 个候选，rerank 至 6 个，最终最多 4 条引用，每个文档最多贡献 2 条。
 
 引用只包含标题、版本、章节路径、chunk ID、分数和安全片段，不包含 MinIO 地址、对象键、预签名 URL 或完整原文。无命中或证据不足时不注入知识上下文，也不生成伪造来源。Java 在 SSE 投影前再次校验文档可见性，避免发布后下线的竞态泄漏。
 

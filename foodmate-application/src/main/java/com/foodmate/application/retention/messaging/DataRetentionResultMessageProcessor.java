@@ -8,7 +8,7 @@ import com.foodmate.application.runtime.messaging.MqConsumeDecision;
 import com.foodmate.application.runtime.messaging.MqMessageHandler;
 import org.springframework.stereotype.Service;
 
-/** 消费 Python 向量清理事实，并以幂等方式收敛任务状态。 */
+/** 消费向量清理事实，并以幂等方式收敛任务状态。 */
 @Service
 public class DataRetentionResultMessageProcessor implements MqMessageHandler {
     private final DataRetentionDeliveryService service;

@@ -41,37 +41,29 @@ try {
         throw "Docker Compose configuration is invalid"
     }
 
-    & docker compose @composeArgs up -d --force-recreate agent-runtime
+    & docker compose @composeArgs up -d --force-recreate foodmate
     if ($LASTEXITCODE -ne 0) {
-        throw "agent-runtime recreation failed"
+        throw "Java Runtime recreation failed"
     }
 
-    $pythonSource = @'
-import json
-import sys
-
-from paid_execution import PaidExecutionSession
-
-session = PaidExecutionSession.from_environment()
-# python -c 的第一个参数是 base64 源代码，业务场景位于第二个参数。
-session.begin_scenario(sys.argv[2])
-print(json.dumps({
-    "paid_execution": session.settings.enabled,
-    "scenario": session.scenarios[0],
-    "max_scenarios": session.settings.max_scenarios,
-    "max_total_cost_cny": format(session.settings.max_total_cost_cny, "f"),
-    "no_retry": session.settings.no_retry,
-    "require_cloud": session.settings.require_cloud,
-}, sort_keys=True))
-'@
-    $encodedSource = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pythonSource))
-    $bootstrap = "import base64,sys;exec(base64.b64decode(sys.argv[1]))"
-    $output = & docker compose @composeArgs exec -T agent-runtime python -c $bootstrap $encodedSource $Scenario
-    if ($LASTEXITCODE -ne 0) {
-        throw "agent-runtime paid execution gate verification failed"
+    $containerEnvironment = & docker inspect foodmate --format '{{range .Config.Env}}{{println .}}{{end}}' 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "无法读取 Java Runtime 付费门禁配置" }
+    $values = @{}
+    foreach ($line in ($containerEnvironment -split "`r?`n")) {
+        if ($line -match '^([^=]+)=(.*)$') { $values[$Matches[1]] = $Matches[2] }
+    }
+    if ($values["FOODMATE_DOCKER_PAID_EXECUTION_ENABLED"] -ne "true" -or
+        $values["FOODMATE_DOCKER_PAID_REQUIRE_CLOUD"] -ne "true" -or
+        $values["FOODMATE_DOCKER_PAID_NO_RETRY"] -ne "true") {
+        throw "Java Runtime paid execution gate verification failed"
     }
     Write-Output "paid_execution_preflight=passed"
-    $output | ForEach-Object { Write-Output $_ }
+    Write-Output ("paid_execution=true")
+    Write-Output ("scenario={0}" -f $Scenario)
+    Write-Output ("max_scenarios={0}" -f $values["FOODMATE_DOCKER_PAID_MAX_SCENARIOS"])
+    Write-Output ("max_total_cost_cny={0}" -f $values["FOODMATE_DOCKER_PAID_MAX_TOTAL_COST_CNY"])
+    Write-Output "no_retry=true"
+    Write-Output "require_cloud=true"
 }
 finally {
     Remove-Item Env:FOODMATE_DOCKER_PAID_EXECUTION_ENABLED -ErrorAction SilentlyContinue

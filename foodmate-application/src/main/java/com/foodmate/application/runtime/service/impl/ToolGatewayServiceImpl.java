@@ -33,7 +33,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Java Tool Gateway：Python 只提交 Proposal，Java 负责权限、SQL Guard、执行和审计。 */
+/** Java Tool Gateway：Runtime 只提交 Proposal，Java 负责权限、SQL Guard、执行和审计。 */
 @Service
 public class ToolGatewayServiceImpl implements ToolGatewayService {
     private static final int MAX_ID_LENGTH = 128;

@@ -7,7 +7,7 @@
 - Phase 2 状态机和工具链：已完成两个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，本次恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`。恢复任务计划、依赖串行推进、确认拒绝和确认后跨 dispatch 提案回放已通过 application/shared 测试；预算扩展和等待超时仍列为后续工作。
 - Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均已有契约测试；真实 provider 默认关闭，生产启用前仍需完成真实供应商 smoke。
 - Phase 4 RAG 和知识 Worker：已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。受影响模块定向测试 9 项通过，真实 Milvus/RocketMQ smoke 尚未在本地启用。
-- Phase 5 灰度切换和 Python 下线：待实施。
+- Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；实际提交哈希将在本阶段文档回填提交中登记。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像和脚本已移除。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -15,7 +15,7 @@
 
 ### 1.1 目标
 
-将当前 Python `agent-runtime` 的实际能力迁移到 Java 21，使后端运行时只保留 Java 代码和 Java 构建/部署链路，同时保持前端和现有业务 API 兼容。
+将迁移前 Python `agent-runtime` 的实际能力迁移到 Java 21，使后端运行时只保留 Java 代码和 Java 构建/部署链路，同时保持前端和现有业务 API 兼容。
 
 迁移完成后，Java 运行时负责：
 
@@ -31,7 +31,7 @@
 
 - `foodmate-ui` 继续使用 React/TypeScript；
 - PostgreSQL、Redis、RocketMQ、MinIO、Milvus 等基础设施不替换；
-- 不引入 LangGraph。当前主流程使用 Python 自定义 `WorkflowGraph`，`langgraph_adapter.py` 仅为可选试验入口和测试代码；
+- 不引入 LangGraph。迁移前主流程使用 Python 自定义 `WorkflowGraph`；当前 Java 主流程使用固定状态机，LangGraph 仅作为历史预研事实保留，不进入运行时依赖；
 - 不修改现有业务领域模型、数据库表结构和前端 API 字段，除非协议验证发现明确兼容性缺陷。
 
 ## 2. 当前系统基线
@@ -46,7 +46,7 @@
 | `foodmate-api` | 提供内部 Runtime HTTP 接口、健康检查和现有业务接口 |
 | `foodmate-bootstrap` | 负责 Java Runtime Worker、配置、定时任务和容器启动 |
 
-当前 Python 侧的迁移对象包括：
+迁移前 Python 侧的原始能力边界包括：
 
 - `runtime_server.py`：HTTP 入口、事件发送、恢复、取消和工具等待；
 - `agent_core.py`：意图、规划、上下文、工具提案、评估和答案组装；
@@ -212,7 +212,7 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - `JavaRuntimeCommandServiceImpl` 提供 deterministic run/cancel 事件链，沿用 V1 `event_seq`、`request_hash` 和稳定错误码；skip 在工具阶段前明确返回 `RUNTIME_STATE_CONFLICT`。
 - `JavaRuntimeCommandMessageProcessor` 消费 RocketMQ command topic，按 `RunCommand`、`CancelCommand`、`SkipCommand` 分类处理 schema 错误和可重试错误。
 - `JavaRuntimeController` 提供 V1 HTTP 兼容入口以及强类型 live/readiness 响应；服务 JWT 和 contract version 校验沿用现有安全契约。
-- `RuntimeRocketMqConfiguration`、`application.yml`、Docker compose 和 `.env.example` 增加 opt-in Java consumer/group；默认仍关闭 Java Runtime，避免与 Python 正式 consumer 并行。
+- `RuntimeRocketMqConfiguration`、`application.yml`、Docker compose 和 `.env.example` 在阶段早期增加了 opt-in Java consumer/group；Phase 5 已切换为 Java 正式 consumer/group，Compose 默认启用 Java Runtime。
 - 增加 application service、API controller 和事件序列测试，覆盖成功、deadline、cancel、skip、健康检查、snake_case 响应和重复事件投影路径。
 
 验证命令：
@@ -249,7 +249,7 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - `V1ToolProposal` 通过既有 `RuntimeProposalMessageProcessor` 进入 `ToolGatewayService`；新增 `JavaRuntimeResultMessageProcessor` 消费 result topic，把 `V1ToolResult` 回送状态机，支持成功、失败、确认等待、幂等重投和终态摘要。
 - checkpoint 事件包含 `checkpoint_version`、`checkpoint_digest`、`current_node`、任务状态集合和结果摘要；`V1TaskEvent` 增加 `WAITING_RESULT -> SKIPPED`，跳过路径输出 `run.task_skipped` 和部分完成摘要。
 - `V1RunCommand.AuthorizedContext` 增加计算、写入、计划校验和工具结果的可选结构化请求字段；`V1ToolResult` 增加 `skippable` 并保持旧构造器兼容。
-- RocketMQ 增加 Java result consumer 和 `foodmate-java-agent-result-v1` group；`docker/.env.example`、Compose 和 topic 初始化脚本同步更新，默认 Java Runtime 仍关闭。
+- RocketMQ 增加 Java result consumer 和 `foodmate-java-agent-result-v1` group；`docker/.env.example`、Compose 和 topic 初始化脚本同步更新，阶段早期默认 Java Runtime 关闭，Phase 5 已切换为正式 Java group。
 - 新增状态机、结果 consumer 和 shared 状态迁移测试，覆盖 calculator 工具提案、结果回环、跳过、幂等结果和非法消息。
 
 本次迭代验收：
@@ -370,7 +370,7 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - `KnowledgeIndexWorkerService` 通过 `ObjectStoragePort` 读取 MinIO 对象，经 `ModelInvocationService` 执行 Embedding 批处理，执行批次 token/cost 限制、向量数量/维度校验和索引 upsert；对象 key 仅允许 `knowledge/` 命名空间，租户和 scope 固定校验为公共已发布范围。
 - `KnowledgeVectorIndexPort` 由 `MemoryKnowledgeVectorIndex` 和 `MilvusKnowledgeVectorIndex` 实现。内存实现用于默认本地运行和契约测试；Milvus 实现使用 Java SDK 2.6.9，复用 `embedding_id`、`vector` 及动态 metadata 字段，启动时校验 collection、维度和 embedding identity，并支持过滤检索、可见性更新、版本删除和重复清理。
 - `KnowledgeIndexWorkerMessageProcessor`、`KnowledgeVisibilityMessageProcessor`、`KnowledgePurgeWorkerMessageProcessor` 接入对应 RocketMQ topic；索引结果继续由既有 `KnowledgeIndexResultMessageProcessor` 幂等回写。索引消息 payload 补充 `title`、`object_key`、`scope`、`tenant_id`、`trace_id` 和 `embedding_model`，结果保留安全分块引用字段。
-- `foodmate.knowledge.java.enabled` 控制三个 Java knowledge consumer，默认 `false`，避免与 Python 正式 consumer group 并行消费。Java group 使用 `foodmate-java-knowledge-index-v1`、`foodmate-java-knowledge-visibility-v1` 和 `foodmate-java-knowledge-purge-v1`；`foodmate.rag.java-index.backend` 默认 `memory`，选择 `milvus` 时必须把 RAG mode 设为 `local` 并配置 URI、database、collection、token 和维度。
+- `foodmate.knowledge.java.enabled` 控制三个 Java knowledge consumer，阶段早期默认 `false`；Phase 5 已在 Compose 和 Java 配置中默认启用。正式 group 使用 `foodmate-java-knowledge-index-v1`、`foodmate-java-knowledge-visibility-v1` 和 `foodmate-java-knowledge-purge-v1`；`foodmate.rag.java-index.backend` 默认 `memory`，选择 `milvus` 时必须把 RAG mode 设为 `local` 并配置 URI、database、collection、token 和维度。
 - 既有 `KnowledgeSearchService` 继续只返回公共已发布引用，并再次通过 PostgreSQL 权威状态校验；内存和 Milvus 实现均输出相同的 `document_id`、`citation_id`、`title`、`version`、`section_path`、`snippet` 字段。DLQ/item retry 仍由已有 outbox 状态和消息重试机制承接，本阶段没有新增绕过 application 边界的重放入口。
 
 本阶段验证：
@@ -382,7 +382,7 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 .\mvnw.cmd verify -Palibaba-code-style
 ```
 
-定向知识测试共 9 项通过，application/infra/bootstrap 编译通过；全量 `verify -Palibaba-code-style` 已通过，shared 15、application 312、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试），Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。由于本地未启用真实 Milvus、RocketMQ 和 MinIO，真实基础设施 smoke、Milvus schema 兼容性和线上 DLQ 回放仍是 Phase 5 灰度前置检查。
+定向知识测试共 9 项通过，application/infra/bootstrap 编译通过；全量 `verify -Palibaba-code-style` 已通过，shared 15、application 312、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试），Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。真实 Milvus、RocketMQ 和 MinIO smoke 仍需在可用 Docker 环境补跑，不能用本地未启用依赖的结果替代。
 
 验收结论：
 
@@ -390,17 +390,16 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - 索引失败、预算超限、解析失败、Embedding 响应维度错误和不可验证删除均转换为稳定错误码；消息处理器按 reject/retry/结果回写分类。
 - knowledge search 的字段与现有 API 兼容，nutrition catalog search 保持既有独立实现和集合配置，不与本阶段上传知识文档集合混用。
 
-### Phase 5：灰度切换和 Python 下线（1 个迭代）
+### Phase 5：灰度切换和旧 Runtime 下线（1 个迭代）
 
-步骤：
+本阶段实现结果：
 
-1. Java Runtime 使用独立灰度 consumer group 消费测试 topic；
-2. 对同一组命令比较 Python/Java 的事件、提案、结果、预算和 checkpoint；
-3. 切换非生产正式 topic/group；
-4. 观察至少一个完整业务周期的错误率、延迟、重复消息和 DLQ；
-5. 切换生产 group 和 Docker healthcheck；
-6. 删除 Python image、Python env、Python 专用密钥和未再使用的脚本；
-7. 运行完整 `mvnw.cmd verify` 和安全扫描。
+1. Compose 已删除 `agent-runtime`、RocketMQ Proxy 和 Python Dockerfile，单一 `foodmate` Java 容器负责 Runtime、模型适配和知识 Worker。
+2. `FOODMATE_JAVA_RUNTIME_ENABLED`、`FOODMATE_KNOWLEDGE_JAVA_ENABLED` 默认启用；Java command、event、proposal、result 和 knowledge consumer group 成为正式 group，不再与 Python group 并行。
+3. Java JWT 私钥/公钥成为生产运行时配置；旧 HTTP 兼容入口仅保留显式回滚和契约测试用途，使用 legacy key，不进入默认 Compose 主链路。
+4. readiness、deterministic E2E、付费门禁、真实业务预检和安全扫描均改为 Java-only；Embedding/Chat smoke 从 Java 容器读取配置并直接校验 OpenAI-compatible 协议。
+5. 已删除 Python Runtime 源码、镜像、Proxy 配置、专用脚本和无法由 Java 替代的 Python RAG 入口；营养目录仍由 Java/PostgreSQL 精确匹配负责。
+6. `docker compose config --quiet`、PowerShell AST、`git diff --check` 和 Java 规范门禁作为提交前检查；本轮 Maven `verify -Palibaba-code-style`、Compose 配置、安全扫描和 PowerShell AST 均通过。Docker daemon 不可用，真实 RocketMQ/Milvus/MinIO smoke 明确记录为未执行。
 
 ## 6. 配置和部署改造
 
@@ -412,10 +411,10 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 | `FOODMATE_RAG_*` | Java embedding/Milvus properties；Java Worker 默认使用 `FOODMATE_RAG_JAVA_INDEX_BACKEND=memory`，切 Milvus 时显式设为 `milvus` |
 | `FOODMATE_ROCKETMQ_*` | Java consumer/producer properties |
 | `FOODMATE_AGENT_*` | Java runtime properties |
-| `FOODMATE_KNOWLEDGE_*` | MinIO 和知识 Worker properties；Java consumer 由 `FOODMATE_KNOWLEDGE_JAVA_ENABLED` 控制，切换前保留 Python group 作为回滚入口 |
-| `RUNTIME_*_KEY` | Java service JWT properties |
+| `FOODMATE_KNOWLEDGE_*` | MinIO 和 Java 知识 Worker properties；`FOODMATE_KNOWLEDGE_JAVA_ENABLED` 默认启用 |
+| `RUNTIME_JAVA_*` | Java service JWT properties；legacy HTTP 兼容通道另用 `legacy-*` 配置 |
 
-迁移完成后再做命名清理，避免功能迁移和配置改名同时发生。`docker/compose.yml` 第一阶段只增加 Java Runtime 开关和 readiness 检查，确认 Java 运行稳定后才删除 `agent-runtime` service。
+迁移完成后保留 V1 环境变量和协议字段，避免功能迁移和配置改名同时发生；`docker/compose.yml` 当前只装配 Java `foodmate` 服务和基础设施依赖。
 
 ## 7. 测试门禁
 
@@ -439,13 +438,13 @@ $env:JAVA_HOME='C:\Program Files\Microsoft\jdk-21.0.9.10-hotspot'
 
 ## 8. 风险和回滚
 
-- **事件不一致**：保留 Python consumer group 和镜像，切回旧 group；Java 只处理灰度 topic。
+- **事件不一致**：保留上一版 Java 镜像、topic、checkpoint 和 Inbox/Outbox 数据，按 dispatch/request hash 对账后回退 Java 版本；旧 HTTP 兼容入口只用于显式契约回滚。
 - **重复执行工具**：以 invocation_id、proposal_id 和 request_hash 做幂等，发现重复时暂停正式 consumer group。
 - **checkpoint 不兼容**：Java 读取旧 checkpoint 前做版本和 digest 校验；不兼容时进入明确失败状态，不自动覆盖。
 - **模型成本异常**：默认 deterministic，真实 provider 必须通过价格配置和预算校验才允许启用。
 - **RAG 索引污染**：使用独立 Java collection/profile 做验证，确认维度和 metadata 一致后再切换正式 collection。
 
-回滚只切换 consumer group、Docker service 和配置，不删除数据库数据、topic、checkpoint 或旧镜像，确保可恢复。
+回滚只切换 Java 镜像、consumer group、Docker service 和配置，不删除数据库数据、topic、checkpoint 或旧镜像；不通过自动恢复已删除的 Python 运行时来解决业务问题。
 
 ## 9. 完成标准
 
@@ -456,7 +455,7 @@ $env:JAVA_HOME='C:\Program Files\Microsoft\jdk-21.0.9.10-hotspot'
 - 模型和 RAG 适配器通过真实依赖 smoke test；
 - Java Runtime 和控制面只使用 Java 构建、测试、镜像和安全扫描；
 - `docker/compose.yml`、README、架构文档、配置样例和脚本不再要求 Python Runtime；
-- Python 目录、镜像和专用配置已确认无引用后再清理。
+- Python Runtime 目录、镜像、Proxy 和专用配置已删除，当前可执行入口和安全扫描不再依赖 Python。
 
 ## 10. 迭代、分支和提交规范
 

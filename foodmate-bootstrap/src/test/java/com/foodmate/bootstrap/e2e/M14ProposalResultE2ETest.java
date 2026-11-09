@@ -88,9 +88,9 @@ class M14ProposalResultE2ETest {
         Map<String, String> resultBody = new ConcurrentHashMap<>();
         RocketMqConsumerContainer resultConsumer =
                 RocketMqConsumerContainer.concurrent(
-                        // 使用 Compose 已预创建的 Python Result group；本测试不启动 Python consumer，避免竞争消费。
+                        // 使用 Compose 已预创建的 Java Result group；本测试不启动正式 consumer，避免竞争消费。
                         settings.nameServer(),
-                        "foodmate-python-agent-result-v1",
+                        "foodmate-java-agent-result-v1",
                         settings.resultTopic(),
                         1,
                         (result, context) -> {

@@ -156,7 +156,7 @@ class M15FoodLogWriterProposalResultE2ETest extends M15FoodLogWriterE2ETestSuppo
         RocketMqConsumerContainer resultConsumer =
                 RocketMqConsumerContainer.concurrent(
                         settings.nameServer(),
-                        "foodmate-python-agent-result-v1",
+                        "foodmate-java-agent-result-v1",
                         settings.resultTopic(),
                         1,
                         (result, context) -> {

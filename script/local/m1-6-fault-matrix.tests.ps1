@@ -18,7 +18,6 @@ if ($scriptText -notmatch 'Execute requires explicit confirmation') {
 
 foreach ($scenario in @(
         'java-restart',
-        'python-restart',
         'postgres-restart',
         'redis-restart',
         'rocketmq-restart',
@@ -36,12 +35,10 @@ foreach ($scenario in @(
 
 foreach ($container in @(
         'foodmate',
-        'foodmate-agent-runtime',
         'foodmate-postgres',
         'foodmate-redis',
         'foodmate-rocketmq-namesrv',
-        'foodmate-rocketmq-broker',
-        'foodmate-rocketmq-proxy'
+        'foodmate-rocketmq-broker'
     )) {
     if ($scriptText -notmatch [regex]::Escape($container)) {
         throw "Fault matrix is missing local container allow-list entry: $container"

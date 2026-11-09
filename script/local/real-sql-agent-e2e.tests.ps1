@@ -3,7 +3,10 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $scriptPath = Join-Path $repoRoot "script/local/real-sql-agent-e2e.ps1"
 $scriptText = Get-Content -Raw -LiteralPath $scriptPath
 foreach ($required in @(
-        "FOODMATE_SQL_PLANNER_MODE",
+        "FOODMATE_MODEL_GOVERNANCE_DEFAULT_PROVIDER",
+        "FOODMATE_MODEL_GOVERNANCE_DEFAULT_MODEL",
+        "Get-JavaContainerEnvironment",
+        'mode = "java"',
         "sql-agent",
         "time_parser",
         "database_query",

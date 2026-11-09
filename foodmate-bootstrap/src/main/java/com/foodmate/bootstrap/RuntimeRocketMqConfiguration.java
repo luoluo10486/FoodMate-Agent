@@ -105,7 +105,7 @@ public class RuntimeRocketMqConfiguration {
         return producer;
     }
 
-    /** 消费 Python 回传的 RunEvent；顺序消费保证同一 Run 的 event_seq 按序进入 Inbox。 */
+    /** 消费 Runtime 回传的 RunEvent；顺序消费保证同一 Run 的 event_seq 按序进入 Inbox。 */
     @Bean(initMethod = "start", destroyMethod = "close")
     RocketMqConsumerContainer runtimeEventConsumer(
             RocketMqSettings settings, RuntimeEventMessageProcessor processor) {
@@ -141,7 +141,7 @@ public class RuntimeRocketMqConfiguration {
                 processor);
     }
 
-    /** 消费 Java Runtime 自身的 V1 命令；启用后替代 Python command consumer。 */
+    /** 消费 Java Runtime 的 V1 命令。 */
     @Bean(initMethod = "start", destroyMethod = "close")
     @ConditionalOnProperty(name = "foodmate.runtime.java.enabled", havingValue = "true")
     RocketMqConsumerContainer javaRuntimeCommandConsumer(
@@ -188,7 +188,7 @@ public class RuntimeRocketMqConfiguration {
                 settings.nameServer(), group, topic, settings.consumerMaxRetries(), processor);
     }
 
-    /** Java 知识索引 Worker；灰度期间与 Python consumer 使用独立开关和消费组。 */
+    /** Java 知识索引 Worker。 */
     @Bean(initMethod = "start", destroyMethod = "close")
     @ConditionalOnProperty(name = "foodmate.knowledge.java.enabled", havingValue = "true")
     RocketMqConsumerContainer knowledgeIndexConsumer(

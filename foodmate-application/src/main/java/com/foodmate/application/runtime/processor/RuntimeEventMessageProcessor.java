@@ -15,7 +15,7 @@ import java.security.NoSuchAlgorithmException;
 import org.springframework.stereotype.Service;
 
 /**
- * 消费 Python -> Java 的 RunEvent 消息（ADR-0005 §Outbox 与 Inbox）。
+ * 消费 Runtime -> Java 的 RunEvent 消息（ADR-0005 §Outbox 与 Inbox）。
  *
  * <p>处理顺序固定为：解析 -> {@link V1RuntimeEventService#accept} 的 PostgreSQL 事务 （Inbox + 状态机 + 审计 + SSE
  * Outbox）-> 提交 -> 返回 ACK。事务提交后、ACK 前进程崩溃时 Broker 会重投，由 Inbox 的 {@code

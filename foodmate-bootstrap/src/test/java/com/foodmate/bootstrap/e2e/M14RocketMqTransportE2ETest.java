@@ -74,7 +74,7 @@ class M14RocketMqTransportE2ETest {
 
         // 消费组必须先于发布启动：新组从最新位点消费，晚启动会漏掉这条消息。
         // Broker 关闭了 autoCreateSubscriptionGroup，只能用 init-topics.sh 预建的自测组；
-        // 用独立组才不会挪动 Python 正式消费组的位点。
+        // 用独立组才不会挪动 Java 正式消费组的位点。
         CountDownLatch received = new CountDownLatch(1);
         Map<String, String> captured = new ConcurrentHashMap<>();
         RocketMqConsumerContainer consumer =

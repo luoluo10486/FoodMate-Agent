@@ -16,7 +16,7 @@ foodmate-bootstrap
 
 ## 2. Runtime 边界
 
-### 2.1 Python 当前入口
+### 2.1 迁移前 Python 入口
 
 代码位置：
 
@@ -27,7 +27,7 @@ foodmate-bootstrap
 - `agent-runtime/knowledge_worker.py`：知识索引、可见性和清理；
 - `agent-runtime/knowledge_rag.py`、`nutrition_catalog_rag.py`：检索和向量处理。
 
-`agent-runtime/langgraph_adapter.py` 仅在测试中调用 `build_graph()`，Runtime 主入口没有调用它；Java 迁移不实现 LangGraph 兼容层。
+`agent-runtime/langgraph_adapter.py` 仅在测试中调用 `build_graph()`，迁移前 Runtime 主入口没有调用它；Java 迁移不实现 LangGraph 兼容层，当前 Java 状态机也不依赖 LangGraph。
 
 ### 2.2 Java 当前入口
 
@@ -201,9 +201,9 @@ foodmate-java-knowledge-visibility-v1
 foodmate-java-knowledge-purge-v1
 ```
 
-Java knowledge group 只有在 `FOODMATE_KNOWLEDGE_JAVA_ENABLED=true` 时启用；默认关闭，避免与 Python knowledge group 并行消费同一正式消息。
+Java knowledge group 在 Phase 4 灰度时由 `FOODMATE_KNOWLEDGE_JAVA_ENABLED` 控制，Phase 5 起默认启用，作为正式消息消费者。
 
-当前 Python command/result/knowledge group：
+迁移前 Python command/result/knowledge group（已从当前部署删除，仅作历史对账）：
 
 ```text
 foodmate-python-agent-command-v1
@@ -213,11 +213,11 @@ foodmate-python-knowledge-visibility-v1
 foodmate-python-knowledge-purge-v1
 ```
 
-Java Runtime 灰度阶段使用独立 group，确认消息序列和幂等行为后再替换 Python command/knowledge group，避免同一正式命令被两个消费者同时执行。
+Phase 5 已完成 Java group 切换；当前正式 command/event/proposal/result/knowledge 消费均由 Java 负责，不再与 Python group 并行消费。
 
 ## 6. HTTP 和健康检查基线
 
-Python Runtime 当前容器端口为 `9000`，宿主映射默认 `9002`。现有内部路径包括：
+迁移前 Python Runtime 容器端口为 `9000`，宿主映射默认 `9002`。V1 内部路径历史上包括：
 
 ```text
 POST /foodmate/internal/v1/runs
@@ -241,24 +241,24 @@ Java Phase 1 保持路径和响应状态码兼容，先在 `foodmate-api` 增加
 | 配置组 | 当前用途 | Java 迁移策略 |
 | --- | --- | --- |
 | `FOODMATE_AGENT_*` | Runtime 预算、stream、恢复和容器参数 | 第一阶段保留名称，映射到 Java properties |
-| `FOODMATE_JAVA_RUNTIME_ENABLED` | Java Runtime Phase 1 开关 | 默认 `false`；切换前必须停止 Python 正式 command consumer 或使用独立灰度 topic |
+| `FOODMATE_JAVA_RUNTIME_ENABLED` | Java Runtime 正式开关 | Compose 默认 `true`；关闭只用于显式回滚或契约排查 |
 | `FOODMATE_MODEL_PROVIDER_*` | Chat provider 和价格 | 迁移到 infra provider adapter |
 | `FOODMATE_RAG_*` | Embedding、Milvus、collection 和限额 | Java RAG adapter；`FOODMATE_RAG_JAVA_INDEX_BACKEND` 默认 `memory`，显式 `milvus` 才创建 Milvus 客户端 |
 | `FOODMATE_ROCKETMQ_*` | NameServer、topic、group | 保留 topic，增加 Java Runtime group |
-| `RUNTIME_*_KEY` | Java/Python service JWT | Java Runtime 完成后清理 Python key |
-| `FOODMATE_KNOWLEDGE_*` | MinIO、知识 Worker | Java Worker properties；`FOODMATE_KNOWLEDGE_JAVA_ENABLED` 默认 `false` |
+| `RUNTIME_JAVA_*` | Java service JWT | Java 私钥、公钥和 kid 是默认运行时配置；旧 HTTP 兼容通道单独使用 legacy key |
+| `FOODMATE_KNOWLEDGE_*` | MinIO、Java 知识 Worker | `FOODMATE_KNOWLEDGE_JAVA_ENABLED` 默认 `true` |
 
-根目录 `.env`、`agent-runtime/.env` 和任何真实 API key 不进入基线文档或 Git。
+根目录 `.env`、任何历史 Runtime `.env` 和真实 API key 不进入基线文档或 Git。
 
 ## 8. Phase 0 结论
 
 Phase 0 已冻结以下事实：
 
-1. Python 主流程是自定义固定工作流，不需要迁移 LangGraph；
+1. 迁移前 Python 主流程是自定义固定工作流，不需要迁移 LangGraph；当前 Java 使用固定状态机；
 2. Java 已有完整控制面和大部分事件/工具接收端；
 3. Phase 1 的最小新增范围是 Java Runtime 命令入口、状态执行器、事件生产器、取消处理、幂等和健康检查；
 4. 迁移期间必须保持 V1 字段、topic、事件序列和稳定错误码；
-5. Java Runtime 灰度时不能与 Python 使用同一正式消费组并行执行同一命令。
+5. Phase 5 切换后 Java 使用正式消费组；旧 Python 消费组不再属于当前部署，回滚只能切换 Java 版本和配置。
 
 Phase 1 实现已经落在以下 Java 入口：
 
@@ -271,7 +271,7 @@ Phase 1 验收补充：
 
 - 健康接口返回 `JavaRuntimeHealthResponse`，不再使用控制器 `Map`，满足 API typed payload 和 ArchUnit 边界规则。
 - `JavaRuntimeAcceptedResponse` 使用 `SnakeCaseStrategy`，保证 HTTP 接受响应继续输出 `run_id`、`dispatch_id` 等 V1 字段。
-- 默认配置 `FOODMATE_JAVA_RUNTIME_ENABLED=false`；灰度启用前必须使用独立 Java command consumer group，并确认 Python 正式 group 不会同时消费同一批命令。
+- Phase 5 默认配置 `FOODMATE_JAVA_RUNTIME_ENABLED=true`；Java command group 为 `foodmate-java-agent-command-v1`，不再与 Python group 并行。
 
 ## 9. Phase 2 首个迭代基线增量
 
@@ -306,7 +306,7 @@ Phase 4 配置事实：
 
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
-| `FOODMATE_KNOWLEDGE_JAVA_ENABLED` | `false` | Java knowledge consumers 总开关 |
+| `FOODMATE_KNOWLEDGE_JAVA_ENABLED` | `true` | Java knowledge consumers 总开关；关闭只用于显式回滚或契约排查 |
 | `FOODMATE_RAG_JAVA_INDEX_BACKEND` | `memory` | 本地默认内存索引；`milvus` 才创建 Milvus 客户端 |
 | `FOODMATE_RAG_MODE` | `stub` | Milvus adapter 要求显式 `local` |
 | `FOODMATE_RAG_EMBEDDING_MODEL` | `deterministic-local-v1` | Embedding identity 的一部分 |
@@ -319,4 +319,20 @@ Phase 4 验证结果：
 - `foodmate-application`、`foodmate-infra`、`foodmate-bootstrap` 的受影响编译通过；application 测试只依赖 `KnowledgeVectorIndexPort` mock，不反向依赖 infra。
 - 全量 `verify -Palibaba-code-style` 已通过：shared 15、application 312、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试），Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。
 - 本地未启动真实 Milvus、RocketMQ 和 MinIO，因此真实 schema/消息/对象存储 smoke 需要在 Phase 5 灰度环境执行。
+
+## 12. Phase 5 Java 正式切换基线增量
+
+Phase 5 以 `main` 分支当前实现为准，后端正式运行边界已经收敛为 Java：
+
+- `docker/compose.yml` 只保留 Java `foodmate` 应用容器及 PostgreSQL、Redis、RocketMQ、MinIO、Milvus 依赖；`agent-runtime`、RocketMQ Proxy、Python Dockerfile 和 Python 专用启动资源已删除。
+- `FOODMATE_JAVA_RUNTIME_ENABLED=true`、`FOODMATE_KNOWLEDGE_JAVA_ENABLED=true` 为 Compose 和 Java application 默认值。正式 Java group 为 `foodmate-java-agent-command-v1`、`foodmate-java-agent-event-v1`、`foodmate-java-agent-proposal-v1`、`foodmate-java-agent-result-v1` 及三组 Java knowledge worker group。
+- `RUNTIME_JAVA_PRIVATE_KEY`、`RUNTIME_JAVA_PUBLIC_KEY`、`RUNTIME_JAVA_PUBLIC_KEYS` 和 `RUNTIME_JAVA_KID` 是 Java service JWT 的默认配置。legacy HTTP 兼容入口只在显式开启并提供 legacy key 时工作，供回滚和契约测试使用，不属于 Compose 默认主通道。
+- Runtime readiness、deterministic E2E、付费门禁、真实业务预检和安全扫描均指向 Java 容器；Embedding/Chat smoke 通过 Java 容器读取配置，不再调用 Python SDK 或 Python Runtime。
+- 营养目录的 PostgreSQL 精确匹配、营养快照和单位换算继续由 Java 负责。原 Python 语义索引入口已删除；恢复营养向量索引前必须先实现 Java application/infra 独立端口、collection 契约和重建测试。
+- 当前工作区的可执行入口不再依赖 Python。历史 ADR、执行记录和迁移前验证中的 Python 事实只作为历史证据，不代表当前部署或回滚目标。
+
+Phase 5 验证边界：
+
+- 已执行 Java 格式化、全量 `mvnw.cmd verify -Palibaba-code-style`、PowerShell AST、Compose 配置校验和安全扫描；shared 15、application 312、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试），Spotless、Alibaba Checkstyle、ArchUnit 和安全扫描均通过。
+- 本机 Docker daemon 不可用时，不把 RocketMQ、Milvus、MinIO 真实 smoke 或容器内云模型请求标记为通过；这些命令必须在可用 Docker 环境补跑并登记。
 

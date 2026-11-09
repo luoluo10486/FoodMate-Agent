@@ -105,7 +105,7 @@ public final class V1HttpRuntimeClient implements RuntimeClientPort {
                                 + ServiceJwt.sign(
                                         privateKey,
                                         "foodmate-control-plane",
-                                        "foodmate-agent-runtime",
+                                        "foodmate-java-runtime",
                                         scope,
                                         kid,
                                         60));

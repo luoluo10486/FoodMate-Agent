@@ -3,7 +3,7 @@ package com.foodmate.application.runtime.port.out;
 import java.time.Instant;
 import java.util.List;
 
-/** Java 侧从 Python checkpoint 恢复 AgentRun 的对账端口。 */
+/** Java Runtime 从 checkpoint 恢复 AgentRun 的对账端口。 */
 public interface RuntimeRecoveryRepository {
     RecoveryRun lockRun(long runId, long userId);
 

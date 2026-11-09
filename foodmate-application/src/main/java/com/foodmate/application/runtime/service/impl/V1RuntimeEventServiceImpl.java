@@ -414,7 +414,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
 
     @Override
     public synchronized String status(String runId) {
-        // agent_runs.status 是唯一权威；superseded 等 Java 侧终态不产生 Python 事件，只能从投影读取。
+        // agent_runs.status 是唯一权威；superseded 等 Java 侧终态不产生 Runtime 事件，只能从投影读取。
         if (store != null) {
             String stored = store.status(parseRunId(runId));
             if (stored != null) return stored;
@@ -581,7 +581,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
         return result.toString();
     }
 
-    /** Java 重新校验 Python 的任务图；分类结果只能选择流程，不能直接获得执行权限。 */
+    /** Java 重新校验 Runtime 的任务图；分类结果只能选择流程，不能直接获得执行权限。 */
     private void validateRoutedTasks(V1RunEvent event) {
         if (!("run.routed".equals(event.eventType())
                         || "run.tasks_planned".equals(event.eventType()))

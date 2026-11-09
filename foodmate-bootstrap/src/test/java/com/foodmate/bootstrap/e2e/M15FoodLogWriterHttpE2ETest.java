@@ -54,7 +54,7 @@ class M15FoodLogWriterHttpE2ETest extends M15FoodLogWriterE2ETestSupport {
                 "foodmate.runtime.service-jwt.java-public-key",
                 M15FoodLogWriterHttpE2ETest::publicKey);
         registry.add(
-                "foodmate.runtime.service-jwt.python-public-key",
+                "foodmate.runtime.service-jwt.legacy-public-key",
                 M15FoodLogWriterHttpE2ETest::publicKey);
         registry.add("foodmate.runtime.service-jwt.java-kid", () -> "java-test");
     }
@@ -167,10 +167,10 @@ class M15FoodLogWriterHttpE2ETest extends M15FoodLogWriterE2ETestSupport {
         headers.setBearerAuth(
                 ServiceJwt.sign(
                         privateKey(),
-                        "foodmate-agent-runtime",
+                        "foodmate-legacy-runtime",
                         "foodmate-control-plane",
                         "runtime:proposal",
-                        "python-test",
+                        "legacy-test",
                         600));
         headers.set("X-Contract-Version", "v1");
 

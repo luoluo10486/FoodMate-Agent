@@ -61,10 +61,6 @@ public final class M03ConfigurationValidator {
                 "foodmate.runtime.service-jwt.java-public-keys",
                 "foodmate.runtime.service-jwt.java-kid",
                 "foodmate.runtime.service-jwt.java-public-key");
-        parseKeyRing(
-                "foodmate.runtime.service-jwt.python-public-keys",
-                "foodmate.runtime.service-jwt.python-kid",
-                "foodmate.runtime.service-jwt.python-public-key");
     }
 
     private void requireBoolean(String property, boolean expected, String label) {

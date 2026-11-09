@@ -2,7 +2,6 @@
 param(
     [switch]$Strict,
     [switch]$RunNpmAudit,
-    [switch]$RunPythonAudit,
     [switch]$RunMavenDependencyCheck
 )
 
@@ -82,7 +81,7 @@ function Get-ScannableWorktreeFiles([string]$Root, [string[]]$TrackedFiles) {
 
     # Ignored environment files are deliberately added explicitly. They are the most
     # important local files for this check, but must never be added to Git.
-    foreach ($relativePath in @('.env', '.env.local', 'docker/.env', 'agent-runtime/.env')) {
+    foreach ($relativePath in @('.env', '.env.local', 'docker/.env')) {
         if (Test-Path -LiteralPath (Join-Path $Root $relativePath)) {
             [void]$candidatePaths.Add($relativePath)
         }
@@ -193,23 +192,6 @@ try {
                 }
             } finally {
                 Pop-Location
-            }
-        }
-    }
-
-    if ($RunPythonAudit) {
-        $python = Join-Path $repoRoot "agent-runtime/.venv/Scripts/python.exe"
-        if (-not (Test-Path -LiteralPath $python)) {
-            $skipped.Add("Python audit: agent-runtime/.venv interpreter not found")
-        } else {
-            & $python -c "import importlib.util; raise SystemExit(0 if importlib.util.find_spec('pip_audit') else 2)"
-            if ($LASTEXITCODE -ne 0) {
-                $skipped.Add("Python audit: pip-audit is not installed in agent-runtime/.venv")
-            } else {
-                $auditResult = Invoke-ProcessText $python @("-m", "pip_audit", "--local", "--format", "json")
-                if ($auditResult.ExitCode -ne 0) {
-                    $failures.Add("pip-audit reported findings or could not complete")
-                }
             }
         }
     }

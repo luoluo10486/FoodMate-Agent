@@ -44,7 +44,7 @@ class M14ContinuationE2ETest {
                         runA),
                 "新 Run 必须固化初始预算快照");
 
-        // 模拟 Python 路由后进入澄清等待。
+        // 模拟 Java 路由后进入澄清等待。
         jdbc.update("UPDATE agent_runs SET status='waiting_user' WHERE agent_run_id=?", runA);
 
         Long runB =

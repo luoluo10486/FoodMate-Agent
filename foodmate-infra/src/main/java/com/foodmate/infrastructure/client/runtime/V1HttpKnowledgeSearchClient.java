@@ -74,7 +74,7 @@ public final class V1HttpKnowledgeSearchClient implements KnowledgeSearchPort {
                                 + ServiceJwt.sign(
                                         privateKey,
                                         "foodmate-control-plane",
-                                        "foodmate-agent-runtime",
+                                        "foodmate-java-runtime",
                                         "runtime:knowledge-search",
                                         kid,
                                         60));

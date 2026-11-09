@@ -12,8 +12,8 @@ if ($scriptText -notmatch 'Last-Event-ID') { throw "deterministic Agent E2E must
 if ($scriptText -notmatch 'run.completed') { throw "deterministic Agent E2E must assert the successful terminal event" }
 if ($scriptText -notmatch 'api/sessions/.+DELETE|api/sessions/\$\(') { throw "deterministic Agent E2E must retain session cleanup" }
 if ($scriptText -notmatch 'Wait-RocketMqInit') { throw "deterministic Agent E2E must wait for RocketMQ initialization" }
-if ($scriptText -notmatch 'Ensure-AgentRuntimeStarted') { throw "deterministic Agent E2E must verify Agent Runtime startup" }
-if ($scriptText -notmatch 'docker start foodmate-agent-runtime') { throw "deterministic Agent E2E must start a created Agent Runtime container" }
+if ($scriptText -notmatch 'Ensure-JavaRuntimeStarted') { throw "deterministic Agent E2E must verify Java Runtime startup" }
+if ($scriptText -notmatch 'docker start foodmate') { throw "deterministic Agent E2E must start a created Java Runtime container" }
 if ($scriptText -match '(?i)ExecutePaid|API_KEY|password\s*=\s*Read-Host|Start-Job|ForEach-Object.*parallel|WarmupSeconds|SteadySeconds|reboot|acknowledge[-_ ]?loss') {
     throw "deterministic Agent E2E must stay local, bounded and free of credential/pressure-test behavior"
 }

@@ -10,7 +10,7 @@ public interface RuntimeRecoveryService {
 
     RecoveryResult recoverFromPersistedCheckpoint(long userId, long runId);
 
-    /** 在审批状态全部落库后恢复同一个 Run，并把确认裁决传给 Python。 */
+    /** 在审批状态全部落库后恢复同一个 Run，并把确认裁决传给 Java Runtime。 */
     default RecoveryResult recoverFromPersistedCheckpoint(
             long userId,
             long runId,

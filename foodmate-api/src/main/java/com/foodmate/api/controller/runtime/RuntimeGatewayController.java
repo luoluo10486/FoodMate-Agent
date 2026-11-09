@@ -19,14 +19,14 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Python Runtime 回调 Java 的内部网关接口。 */
+/** legacy HTTP Runtime 回调 Java 的兼容网关接口。 */
 @RestController
 public class RuntimeGatewayController {
     private final RuntimeGatewayService service;
     private final String contractVersion;
     private final boolean jwtEnabled;
     private final PublicKeyRing javaPublicKeys;
-    private final PublicKeyRing pythonPublicKeys;
+    private final PublicKeyRing legacyPublicKeys;
     private final V1RuntimeEventService v1Events;
     private final RuntimeCheckpointRecoveryReconciler recoveryReconciler;
 
@@ -35,12 +35,12 @@ public class RuntimeGatewayController {
             @Value("${foodmate.runtime.contract-version:v1}") String contractVersion,
             @Value("${foodmate.runtime.service-jwt.enabled:false}") boolean jwtEnabled,
             @Value("${foodmate.runtime.service-jwt.java-public-key:}") String javaPublicKey,
-            @Value("${foodmate.runtime.service-jwt.python-public-key:}") String pythonPublicKey,
+            @Value("${foodmate.runtime.service-jwt.legacy-public-key:}") String legacyPublicKey,
             @Value("${foodmate.runtime.service-jwt.java-public-keys:}") String javaPublicKeyRing,
-            @Value("${foodmate.runtime.service-jwt.python-public-keys:}")
-                    String pythonPublicKeyRing,
+            @Value("${foodmate.runtime.service-jwt.legacy-public-keys:}")
+                    String legacyPublicKeyRing,
             @Value("${foodmate.runtime.service-jwt.java-kid:}") String javaKid,
-            @Value("${foodmate.runtime.service-jwt.python-kid:}") String pythonKid,
+            @Value("${foodmate.runtime.service-jwt.legacy-kid:}") String legacyKid,
             ObjectProvider<V1RuntimeEventService> eventProvider,
             ObjectProvider<RuntimeCheckpointRecoveryReconciler> recoveryProvider) {
         this.service = service;
@@ -48,8 +48,8 @@ public class RuntimeGatewayController {
         this.jwtEnabled = jwtEnabled;
         this.javaPublicKeys =
                 ServiceJwt.parsePublicKeyRing(javaPublicKeyRing, javaKid, javaPublicKey);
-        this.pythonPublicKeys =
-                ServiceJwt.parsePublicKeyRing(pythonPublicKeyRing, pythonKid, pythonPublicKey);
+        this.legacyPublicKeys =
+                ServiceJwt.parsePublicKeyRing(legacyPublicKeyRing, legacyKid, legacyPublicKey);
         this.v1Events = eventProvider.getIfAvailable();
         this.recoveryReconciler = recoveryProvider.getIfAvailable();
     }
@@ -63,7 +63,7 @@ public class RuntimeGatewayController {
             throw new com.foodmate.shared.runtime.RuntimeException(
                     "RUNTIME_CONTRACT_INVALID", "V1 contract header is required");
         authenticate(
-                authorization, version, "foodmate-agent-runtime", pythonPublicKeys, "agent:event");
+                authorization, version, "foodmate-legacy-runtime", legacyPublicKeys, "agent:event");
         if (v1Events == null)
             throw new com.foodmate.shared.runtime.RuntimeException(
                     "RUNTIME_UNAVAILABLE", "V1 event service is not configured");
@@ -102,8 +102,8 @@ public class RuntimeGatewayController {
         authenticate(
                 authorization,
                 version,
-                "foodmate-agent-runtime",
-                pythonPublicKeys,
+                "foodmate-legacy-runtime",
+                legacyPublicKeys,
                 "runtime:event");
         return ApiResponse.success(service.event(event), TraceContextHolder.currentOrNew());
     }
@@ -116,8 +116,8 @@ public class RuntimeGatewayController {
         authenticate(
                 authorization,
                 version,
-                "foodmate-agent-runtime",
-                pythonPublicKeys,
+                "foodmate-legacy-runtime",
+                legacyPublicKeys,
                 "runtime:recovery");
         if (recoveryReconciler == null)
             throw new com.foodmate.shared.runtime.RuntimeException(

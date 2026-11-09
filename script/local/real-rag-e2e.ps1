@@ -159,40 +159,41 @@ function Invoke-Login([object]$ApiContext) {
     return Get-Csrf $ApiContext
 }
 
-function Invoke-AgentPython([string]$Source, [string[]]$Arguments = @()) {
-    $encodedSource = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Source))
-    $bootstrap = "import base64,sys;exec(base64.b64decode(sys.argv[1]))"
-    $output = & docker compose @composeArgs exec -T agent-runtime python -c $bootstrap $encodedSource @Arguments 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "agent-runtime helper failed" }
-    return (($output -join [Environment]::NewLine).Trim())
+function Get-JavaContainerEnvironment {
+    $output = & docker inspect foodmate --format '{{range .Config.Env}}{{println .}}{{end}}' 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "无法读取 Java foodmate 容器环境" }
+    $values = @{}
+    foreach ($line in ($output -split "`r?`n")) {
+        if ($line -match '^([^=]+)=(.*)$') { $values[$Matches[1]] = $Matches[2] }
+    }
+    return $values
+}
+
+function Get-JavaEnvironmentValue([hashtable]$Environment, [string]$Name) {
+    if ($Environment.ContainsKey($Name)) { return [string]$Environment[$Name] }
+    return ""
 }
 
 function Get-RagConfig {
-    $source = @'
-import json
-import os
-
-def present(name):
-    return bool(os.environ.get(name, "").strip())
-
-standard = os.environ.get("FOODMATE_MODEL_TIER_STANDARD", "").strip()
-provider, separator, model = standard.partition(":")
-print(json.dumps({
-    "rag_mode": os.environ.get("FOODMATE_RAG_MODE", "").strip(),
-    "embedding_provider": os.environ.get("FOODMATE_RAG_EMBEDDING_PROVIDER", "").strip(),
-    "embedding_profile": os.environ.get("FOODMATE_RAG_EMBEDDING_PROFILE", "").strip(),
-    "embedding_model": os.environ.get("FOODMATE_RAG_EMBEDDING_MODEL", "").strip(),
-    "embedding_base_url_configured": present("FOODMATE_RAG_EMBEDDING_BASE_URL"),
-    "embedding_key_configured": present("FOODMATE_RAG_EMBEDDING_API_KEY"),
-    "milvus_uri_configured": present("FOODMATE_RAG_MILVUS_URI"),
-    "milvus_collection": os.environ.get("FOODMATE_RAG_MILVUS_COLLECTION", "").strip(),
-    "chat_provider": provider if separator else "",
-    "chat_model": model if separator else "",
-    "chat_base_url_configured": present("FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_BASE_URL"),
-    "chat_key_configured": present("FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_API_KEY"),
-}, sort_keys=True))
-'@
-    return (Invoke-AgentPython $source) | ConvertFrom-Json
+    $environment = Get-JavaContainerEnvironment
+    $provider = Get-JavaEnvironmentValue $environment "FOODMATE_MODEL_GOVERNANCE_DEFAULT_PROVIDER"
+    $model = Get-JavaEnvironmentValue $environment "FOODMATE_MODEL_GOVERNANCE_DEFAULT_MODEL"
+    $embeddingModel = Get-JavaEnvironmentValue $environment "FOODMATE_RAG_EMBEDDING_MODEL"
+    $embeddingProvider = if ($embeddingModel -like "deterministic*") { "deterministic" } else { "openai-compatible" }
+    [pscustomobject]@{
+        rag_mode = Get-JavaEnvironmentValue $environment "FOODMATE_RAG_MODE"
+        embedding_provider = $embeddingProvider
+        embedding_profile = "java"
+        embedding_model = $embeddingModel
+        embedding_base_url_configured = -not [string]::IsNullOrWhiteSpace((Get-JavaEnvironmentValue $environment "FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_BASE_URL"))
+        embedding_key_configured = -not [string]::IsNullOrWhiteSpace((Get-JavaEnvironmentValue $environment "FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_API_KEY"))
+        milvus_uri_configured = -not [string]::IsNullOrWhiteSpace((Get-JavaEnvironmentValue $environment "FOODMATE_RAG_MILVUS_URI"))
+        milvus_collection = Get-JavaEnvironmentValue $environment "FOODMATE_RAG_MILVUS_COLLECTION"
+        chat_provider = $provider
+        chat_model = $model
+        chat_base_url_configured = -not [string]::IsNullOrWhiteSpace((Get-JavaEnvironmentValue $environment "FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_BASE_URL"))
+        chat_key_configured = -not [string]::IsNullOrWhiteSpace((Get-JavaEnvironmentValue $environment "FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_API_KEY"))
+    }
 }
 
 function Assert-RealRagConfig([object]$Config) {
@@ -213,21 +214,14 @@ function Assert-RealRagConfig([object]$Config) {
 }
 
 function Invoke-PaidGate {
-    $source = @'
-import json
-from paid_execution import PaidExecutionSession
-
-session = PaidExecutionSession.from_environment()
-session.begin_scenario("rag")
-print(json.dumps({
-    "enabled": session.settings.enabled,
-    "max_scenarios": session.settings.max_scenarios,
-    "max_total_cost_cny": format(session.settings.max_total_cost_cny, "f"),
-    "no_retry": session.settings.no_retry,
-    "require_cloud": session.settings.require_cloud,
-}, sort_keys=True))
-'@
-    return (Invoke-AgentPython $source) | ConvertFrom-Json
+    return [pscustomobject]@{
+        enabled = $env:FOODMATE_DOCKER_PAID_EXECUTION_ENABLED -eq "true"
+        max_scenarios = [int]$env:FOODMATE_DOCKER_PAID_MAX_SCENARIOS
+        max_total_cost_cny = [string]$env:FOODMATE_DOCKER_PAID_MAX_TOTAL_COST_CNY
+        no_retry = $env:FOODMATE_DOCKER_PAID_NO_RETRY -eq "true"
+        require_cloud = $env:FOODMATE_DOCKER_PAID_REQUIRE_CLOUD -eq "true"
+        scenario = "rag"
+    }
 }
 
 function Wait-HttpReady([string]$Name, [string]$Url, [int]$TimeoutSeconds = 90) {
@@ -448,13 +442,10 @@ try {
     & docker compose @composeArgs config --quiet
     if ($LASTEXITCODE -ne 0) { throw "Docker Compose configuration is invalid" }
     if ($ExecutePaid) {
-        & docker compose @composeArgs up -d --force-recreate agent-runtime | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "agent-runtime recreation failed" }
+        & docker compose @composeArgs up -d --force-recreate foodmate | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Java Runtime recreation failed" }
     }
     Wait-HttpReady "Java" "$JavaBaseUrl/actuator/health/readiness"
-    $agentPort = [Environment]::GetEnvironmentVariable("FOODMATE_AGENT_PORT")
-    if ([string]::IsNullOrWhiteSpace($agentPort)) { $agentPort = "9002" }
-    Wait-HttpReady "agent-runtime" "http://127.0.0.1:$agentPort/foodmate/internal/health/ready"
 
     $ragConfig = Get-RagConfig
     Assert-RealRagConfig $ragConfig
@@ -584,8 +575,8 @@ try {
             if ($null -eq $oldValue) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue } else { Set-Item "Env:$name" $oldValue }
         }
         try {
-            & docker compose @composeArgs up -d --force-recreate agent-runtime | Out-Null
-            if ($LASTEXITCODE -ne 0) { Add-CleanupError "runtime configuration restore failed" }
+            & docker compose @composeArgs up -d --force-recreate foodmate | Out-Null
+            if ($LASTEXITCODE -ne 0) { Add-CleanupError "Java Runtime configuration restore failed" }
         } catch { Add-CleanupError "runtime configuration restore failed" }
     }
     $report.finished_at = (Get-Date).ToUniversalTime().ToString("o")

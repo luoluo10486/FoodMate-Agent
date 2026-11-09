@@ -84,9 +84,9 @@ if ($Recreate) {
     if ($LASTEXITCODE -ne 0) {
         throw "Docker Compose configuration validation failed"
     }
-    & docker compose --env-file $EnvFile -f $composeFile up -d --force-recreate agent-runtime
+    & docker compose --env-file $EnvFile -f $composeFile up -d --force-recreate foodmate
     if ($LASTEXITCODE -ne 0) {
-        throw "agent-runtime recreation failed"
+        throw "Java foodmate recreation failed"
     }
-    Write-Output "agent_runtime_recreated=true"
+    Write-Output "java_runtime_recreated=true"
 }

@@ -83,7 +83,7 @@ public interface AdminOperationalQueryMapper {
             "<script>SELECT r.trace_id, r.agent_run_id AS run_id, CONCAT_WS(' -> ', 'java.control-plane',"
                     + " CASE WHEN EXISTS (SELECT 1 FROM runtime_event_inbox_v2 e WHERE e.agent_run_id=r.agent_run_id"
                     + " AND e.event_type IN ('run.accepted','run.context_assembled','run.model_usage','run.completed'))"
-                    + " THEN 'python.agent-runtime' END, CASE WHEN EXISTS (SELECT 1 FROM tool_calls t WHERE"
+                    + " THEN 'java.agent-runtime' END, CASE WHEN EXISTS (SELECT 1 FROM tool_calls t WHERE"
                     + " t.agent_run_id=r.agent_run_id AND t.is_deleted=FALSE) THEN 'tool' END, CASE WHEN EXISTS"
                     + " (SELECT 1 FROM model_usage_logs m WHERE m.trace_id=r.trace_id AND m.is_deleted=FALSE) THEN"
                     + " 'model' END, CASE WHEN EXISTS (SELECT 1 FROM agent_run_sse_outbox s WHERE"
@@ -116,7 +116,7 @@ public interface AdminOperationalQueryMapper {
     @Select(
             "SELECT r.trace_id, r.agent_run_id AS run_id, CONCAT_WS(' -> ', 'java.control-plane',"
                     + " CASE WHEN EXISTS (SELECT 1 FROM runtime_event_inbox_v2 e WHERE e.agent_run_id=r.agent_run_id)"
-                    + " THEN 'python.agent-runtime' END, CASE WHEN EXISTS (SELECT 1 FROM tool_calls t WHERE"
+                    + " THEN 'java.agent-runtime' END, CASE WHEN EXISTS (SELECT 1 FROM tool_calls t WHERE"
                     + " t.agent_run_id=r.agent_run_id AND t.is_deleted=FALSE) THEN 'tool' END, CASE WHEN EXISTS"
                     + " (SELECT 1 FROM model_usage_logs m WHERE m.trace_id=r.trace_id AND m.is_deleted=FALSE) THEN"
                     + " 'model' END, CASE WHEN EXISTS (SELECT 1 FROM agent_run_sse_outbox s WHERE"
@@ -134,7 +134,7 @@ public interface AdminOperationalQueryMapper {
 
     @Select(
             "SELECT e.event_id AS span_id, 'runtime_event' AS span_type, e.event_type AS name,"
-                    + " 'python.agent-runtime' AS service, CASE WHEN e.processing_status='applied' THEN 'success'"
+                    + " 'java.agent-runtime' AS service, CASE WHEN e.processing_status='applied' THEN 'success'"
                     + " ELSE e.processing_status END AS status, e.occurred_at AS started_at,"
                     + " COALESCE(e.applied_at,e.received_at) AS finished_at,"
                     + " EXTRACT(EPOCH FROM (COALESCE(e.applied_at,e.received_at)-e.occurred_at))*1000 AS duration_ms,"

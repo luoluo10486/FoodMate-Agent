@@ -9,7 +9,7 @@ Run the local high-confidence secret and repository hygiene check with:
 ```
 
 Optional dependency checks are explicit because they may need network access and vulnerability
-databases: add `-RunNpmAudit`, `-RunPythonAudit`, or `-RunMavenDependencyCheck`. Use `-Strict` in a
+databases: add `-RunNpmAudit` or `-RunMavenDependencyCheck`. Use `-Strict` in a
 CI/security gate so missing scanners are failures. Never put real provider keys in the repository;
 use an ignored `.env` file or the runtime secret store.
 
@@ -23,7 +23,7 @@ FoodMate 是面向饮食记录、营养分析与备餐规划的任务型 Agent �
 
 - `foodmate-ui` 负责用户界面、认证交互、SSE 展示以及追问/写确认状态。
 - Java 控制面是用户、授权、饮食业务数据、工具执行、写确认和审计的唯一权威。
-- Agent Runtime 负责受控 Agent 编排、模型适配与结果组装，不能直连 FoodMate 业务数据库；当前运行时迁移的边界和阶段见 [Java Agent Runtime 改造实施方案](./docxs/架构/Java-Agent-Runtime改造实施方案.md)。
+- Java Agent Runtime 负责受控 Agent 编排、模型适配、RAG Worker 与结果组装，不能直连 FoodMate 业务数据库；当前运行时迁移的边界和阶段见 [Java Agent Runtime 改造实施方案](./docxs/架构/Java-Agent-Runtime改造实施方案.md)。LangGraph 只属于未落地的历史预研状态，当前状态机使用 Java 固定节点实现。
 - PostgreSQL 是业务真值；Redis 保存协调、租约和 checkpoint 等技术状态；RocketMQ 提供至少一次异步传输。
 
 ![FoodMate Agent 运行闭环](./docxs/架构/图/FoodMateAgent运行闭环.svg)
@@ -38,8 +38,8 @@ FoodMate 是面向饮食记录、营养分析与备餐规划的任务型 Agent �
 
 | 范围 | 已验证事实 |
 |---|---|
-| 本地基础设施 | Docker 中 PostgreSQL、Redis、MinIO、Milvus、RocketMQ NameServer/Broker/Proxy 均可 healthy；M2-1 `local-stub` 不依赖 Milvus。 |
-| M1-2/M1-3 基础链路 | PostgreSQL E2E 已验证注册、登录、Cookie/CSRF、会话创建、消息持久化和读取；Java -> Python deterministic stub -> Java -> SSE 最小闭环已验证。 |
+| 本地基础设施 | Docker 中 PostgreSQL、Redis、MinIO、Milvus、RocketMQ NameServer/Broker 均可 healthy；M2-1 `local-stub` 不依赖 Milvus。 |
+| M1-2/M1-3 基础链路 | PostgreSQL E2E 已验证注册、登录、Cookie/CSRF、会话创建、消息持久化和读取；Java 控制面 -> Java deterministic Runtime -> SSE 最小闭环已验证。 |
 | 异步传输 | Java PostgreSQL Outbox -> RocketMQ -> Consumer 的真实 E2E 已验证 envelope、`request_hash`、`dispatch_id` 与 `run_id`。 |
 | Tool/SQL 闭环 | Proposal -> Java Tool Gateway -> 只读 SQL / 审计 -> Result 的真实 E2E 已验证；SQL 失败会记录 `SQL_EXECUTION_FAILED`，重复 Proposal 不重复执行。 |
 | SQL Agent 饮食分析 | 已补齐今日热量、近 7 天蛋白质、指定食材出现次数、按实际餐次执行统计的计划完成度和按未勾选明细统计的购物缺项；缺少时间/食材、字段不支持和空结果均有明确澄清或安全空态，Java 继续执行 SQL Schema、用户范围、AST、LIMIT 和审计校验。 |
@@ -48,7 +48,7 @@ FoodMate 是面向饮食记录、营养分析与备餐规划的任务型 Agent �
 | 营养语义索引 | 1,000 条 approved/official 目录已通过真实 Qwen Embedding 建立独立 Milvus 集合 `foodmate_nutrition_foods`；Runtime 营养检索只返回候选 ID，饮食写入和营养数值仍回源 PostgreSQL 精确匹配。 |
 | M1-5 写确认 | `meal_plan.save_plan` 和 `food_log_writer` 的 create/update/delete/restore 已完成 Proposal -> Confirm -> Execute；reject、failed、superseded、revision 冲突、失败回滚/审计和幂等重放已通过真实 PostgreSQL HTTP/RocketMQ 回归。 |
 | Agent、Eval 与 RAG | `run.eval_decided`、预算、checkpoint、continuation、追问和安全降级已进入运行路径；公共知识库的批量上传、异步索引、发布可见性和 `public_published` 安全引用代码已完成。D174 已完成 9 份 WHO 正式资料的真实 `Qwen/Qwen3-Embedding-0.6B -> Milvus -> Java 回写 -> 发布投影 -> 公共检索`，并完成一次真实 Chat AgentRun 的 `run.completed` 引用输出；长稳、正式价格审计和生产 RAG 治理仍未完成。 |
-| 结构化记忆与上下文 | 已支持稳定偏好、忌口、预算、烹饪能力、用餐时间和回答偏好候选；自然表达覆盖“更倾向于”“不太喜欢”“每天不超过”“每餐以内”“之后用中文”等形式。Java 对来源、类型、敏感内容和同 key 冲突负责，Context 按意图白名单注入最近 8 条有效消息、摘要和最多 8 条长期记忆。修改、确认和删除会使摘要失效；Java 与 Python 共同过滤未确认、已删除、过期、来源被抑制的记忆，非法过期时间 fail-closed。今天/这周等一次性要求、完整计划、营养目标和医疗事实不会进入普通长期记忆。 |
+| 结构化记忆与上下文 | 已支持稳定偏好、忌口、预算、烹饪能力、用餐时间和回答偏好候选；自然表达覆盖“更倾向于”“不太喜欢”“每天不超过”“每餐以内”“之后用中文”等形式。Java 对来源、类型、敏感内容、同 key 冲突和上下文过滤负责，按意图白名单注入最近 8 条有效消息、摘要和最多 8 条长期记忆。修改、确认和删除会使摘要失效，非法过期时间 fail-closed。今天/这周等一次性要求、完整计划、营养目标和医疗事实不会进入普通长期记忆。 |
 | R6 记忆真实回读 | `real-memory-e2e.ps1` 已通过真实 Java `/api/memories` + PostgreSQL 业务验收：修改后的新值可见，过期和删除后的记录均从 API 与 Java 上下文过滤中排除，`memory.update`/`memory.delete` 审计事实闭合；不调用 Chat/Embedding。 |
 | 恢复与 M1-6 本地门禁 | 已验证 Runtime readiness、Redis AOF 探针恢复、RocketMQ 重启/Topic 初始化、双 JVM 有界读取和 Java 重启回读；完整 PostgreSQL/Outbox/Inbox/SSE 故障矩阵仍未完成。 |
 | 前端 | G1-G6 页面代码边界、追问/确认/失败/取消/SSE 状态、真实管理查询和知识库批次/RAG 引用接入已完成；真实聊天历史会话现在会恢复最近 Run 并回放终态引用，管理端 R7 已补齐服务端分页和筛选。2026-09-08 已实际浏览复核饮食记录、摄入分析、餐食规划、知识库、记忆管理和管理概览，桌面关键控件可见，移动视口未发现页面级横向溢出。D182 前端全量业务门禁为 `46` 个测试文件、`306/306` 通过，typecheck 和 build 通过。 |
@@ -83,7 +83,7 @@ docker compose --env-file .env -f docker/compose.yml up -d
 docker compose --env-file .env -f docker/compose.yml ps
 ```
 
-`rocketmq-namesrv` 与 `rocketmq-broker` 分别是名称服务和消息存储/投递节点；`rocketmq-proxy` 是 Python RocketMQ 5.x gRPC 客户端使用的协议代理，不是额外的 Broker。
+`rocketmq-namesrv` 与 `rocketmq-broker` 分别是名称服务和消息存储/投递节点；Java Runtime 使用 RocketMQ remoting 客户端，不再部署 Proxy。
 
 ### 2. 启动 Java 控制面
 
@@ -138,7 +138,7 @@ docker run --rm --network foodmate `
 
 ## 文档
 
-[文档索引](./docxs/文档索引.md) 是唯一导航入口。发生冲突时，以实际代码、迁移和测试事实优先；内部 Java/Python 消息以[双运行时内部契约 V1](./docxs/契约/双运行时内部契约V1.md)为准。
+[文档索引](./docxs/文档索引.md) 是唯一导航入口。发生冲突时，以实际代码、迁移和测试事实优先；当前内部消息以 V1 契约和 Java Runtime 实现为准，双运行时文档只保留迁移历史。
 
 ## 2026-09-02 历史进度补充
 
@@ -173,7 +173,7 @@ docker run --rm --network foodmate `
 - 工具注册表已复核为 7 个正式工具，`e2e_tool_*` 测试残留和无引用注册均为 0；工具用途、注册表查看入口和具体执行事实入口见 [`工具注册与执行链路说明`](./docxs/实现/工具注册与执行链路说明.md)。
 - 本地公共知识 RAG 的历史测试向量和 stub 索引已按保护脚本处理，当前公共 Milvus 可检索记录为 0；D167 的 6 个物理实体保留在集合中并统一标记为 `deleted=true`，对应 PostgreSQL 历史 chunk 保留但因文档软删除不可检索，Redis `foodmate:rag:stub:chunks` 为 0。Milvus 集合定义保留，便于后续重新导入正式知识；物理删除需走保留清理任务。
 - 营养目录 Milvus `foodmate_nutrition_foods` 保持 1,000 条真实向量，PostgreSQL 营养食材和单位换算参考数据保持可用；本轮未清理营养数据。
-- 后续可使用 `script/sql/FoodMate/maintenance/cleanup-local-rag-indexes.ps1` 的 dry-run/确认执行模式维护外部索引，不使用 `docker compose down -v`。
+- 外部索引生命周期由 Java 知识 Worker 和 M3 保留治理链路负责；本地清理使用管理员保留任务的 dry-run/确认流程，不使用 `docker compose down -v`。
 
 ## M1-5 / M1-6 收尾边界
 

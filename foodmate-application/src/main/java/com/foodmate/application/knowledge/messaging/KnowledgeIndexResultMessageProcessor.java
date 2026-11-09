@@ -16,7 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-/** 消费 Python 索引结果，并以幂等方式更新 Java 所拥有的知识库状态。 */
+/** 消费索引结果，并以幂等方式更新 Java 所拥有的知识库状态。 */
 @Service
 public class KnowledgeIndexResultMessageProcessor implements MqMessageHandler {
     private static final Logger log =
@@ -28,7 +28,7 @@ public class KnowledgeIndexResultMessageProcessor implements MqMessageHandler {
         this.service = service;
     }
 
-    /** 校验并幂等应用一条 Python 索引结果消息。 */
+    /** 校验并幂等应用一条索引结果消息。 */
     @Override
     public MqConsumeDecision handle(String body, MqMessageContext context) {
         try {

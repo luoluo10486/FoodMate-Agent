@@ -19,7 +19,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
-/** M1-4：Java Inbox 持久化 Python checkpoint 后，由生产恢复入口创建新的 dispatch attempt。 */
+/** M1-4：Java Inbox 持久化 checkpoint 后，由生产恢复入口创建新的 dispatch attempt。 */
 @SpringBootTest(
         properties = {
             "foodmate.runtime.dispatch-poll-ms=3600000",

@@ -38,7 +38,6 @@ class M03ConfigurationValidatorTest {
                 .withProperty("foodmate.security.cookie-secure", "true")
                 .withProperty("foodmate.runtime.service-jwt.java-private-key", privateKey)
                 .withProperty("foodmate.runtime.service-jwt.java-public-key", publicKey)
-                .withProperty("foodmate.runtime.service-jwt.python-public-key", publicKey)
                 .withProperty("foodmate.runtime.service-jwt.java-kid", "java-test");
         assertDoesNotThrow(() -> new M03ConfigurationValidator(environment).validate());
     }

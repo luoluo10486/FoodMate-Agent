@@ -79,7 +79,7 @@ public final class HttpGatewayClient implements RuntimeGatewayPort {
                             + ServiceJwt.sign(
                                     privateKey,
                                     "foodmate-control-plane",
-                                    "foodmate-agent-runtime",
+                                    "foodmate-legacy-runtime",
                                     scope,
                                     kid,
                                     60));

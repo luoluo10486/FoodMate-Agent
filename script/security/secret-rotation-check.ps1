@@ -12,9 +12,9 @@ $skipped = [System.Collections.Generic.List[string]]::new()
 $environmentNames = @(
     "RUNTIME_SERVICE_JWT_ENABLED",
     "RUNTIME_JAVA_PUBLIC_KEYS",
-    "RUNTIME_PYTHON_PUBLIC_KEYS",
+    "RUNTIME_LEGACY_PUBLIC_KEYS",
     "RUNTIME_JAVA_KID",
-    "RUNTIME_PYTHON_KID",
+    "RUNTIME_LEGACY_KID",
     "FOODMATE_RAG_MODE",
     "FOODMATE_RAG_EMBEDDING_PROVIDER",
     "FOODMATE_RAG_EMBEDDING_BASE_URL",
@@ -193,18 +193,17 @@ try {
     $loadedEnvironmentNames = Import-EnvironmentFile $EnvFile
     $enabled = $env:RUNTIME_SERVICE_JWT_ENABLED -eq "true"
     $javaRing = Get-KeyRing $env:RUNTIME_JAVA_PUBLIC_KEYS
-    $pythonRing = Get-KeyRing $env:RUNTIME_PYTHON_PUBLIC_KEYS
+    $legacyRing = Get-KeyRing $env:RUNTIME_LEGACY_PUBLIC_KEYS
 
     if ($enabled) {
-        if ($null -eq $javaRing -or $null -eq $pythonRing) {
-            $failures.Add("service JWT public key ring has invalid kid=key entries")
-        } elseif ($javaRing.Count -eq 0 -or $pythonRing.Count -eq 0) {
-            $failures.Add("service JWT is enabled but one or more public key rings are empty")
+        if ($null -eq $javaRing) {
+            $failures.Add("Java service JWT public key ring has invalid kid=key entries")
+        } elseif ($javaRing.Count -eq 0) {
+            $failures.Add("Java service JWT is enabled but its public key ring is empty")
         }
 
         foreach ($pair in @(
-                @{ Name = "RUNTIME_JAVA_KID"; Ring = $javaRing },
-                @{ Name = "RUNTIME_PYTHON_KID"; Ring = $pythonRing }
+                @{ Name = "RUNTIME_JAVA_KID"; Ring = $javaRing }
             )) {
             $currentKid = [Environment]::GetEnvironmentVariable($pair.Name)
             if ($pair.Ring -and $pair.Ring -notcontains $currentKid) {
@@ -218,8 +217,8 @@ try {
     if ($RequireJwtOverlap) {
         if (-not $enabled) {
             $failures.Add("JWT overlap was required while service JWT is disabled")
-        } elseif ($null -eq $javaRing -or $null -eq $pythonRing -or $javaRing.Count -lt 2 -or $pythonRing.Count -lt 2) {
-            $failures.Add("JWT overlap requires at least two public keys for both runtimes")
+        } elseif ($null -eq $javaRing -or $javaRing.Count -lt 2) {
+            $failures.Add("JWT overlap requires at least two Java public keys")
         }
     }
 
@@ -240,7 +239,7 @@ try {
 
     Write-Output "service_jwt_enabled=$($enabled.ToString().ToLowerInvariant())"
     Write-Output "java_public_key_count=$($javaRing.Count)"
-    Write-Output "python_public_key_count=$($pythonRing.Count)"
+    Write-Output "legacy_public_key_count=$($legacyRing.Count)"
     $ragMode = Get-EnvironmentValue "FOODMATE_RAG_MODE"
     if (-not (Test-NonEmpty $ragMode)) { $ragMode = "stub" }
     Write-Output "rag_mode=$($ragMode.Trim().ToLowerInvariant())"

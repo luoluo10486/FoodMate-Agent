@@ -17,30 +17,30 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Python Proposal 的 Java 入口；生产环境由 RocketMQ consumer 调用同一应用服务。 */
+/** legacy HTTP Proposal 的 Java 兼容入口；生产环境由 RocketMQ consumer 调用同一应用服务。 */
 @RestController
 public class RuntimeProposalController {
     private final RuntimeProposalService proposals;
     private final ObjectMapper mapper;
     private final String contractVersion;
     private final boolean jwtEnabled;
-    private final PublicKeyRing pythonPublicKeys;
+    private final PublicKeyRing legacyPublicKeys;
 
     public RuntimeProposalController(
             RuntimeProposalService proposals,
             ObjectMapper mapper,
             @Value("${foodmate.runtime.contract-version:v1}") String contractVersion,
             @Value("${foodmate.runtime.service-jwt.enabled:false}") boolean jwtEnabled,
-            @Value("${foodmate.runtime.service-jwt.python-public-key:}") String pythonPublicKey,
-            @Value("${foodmate.runtime.service-jwt.python-public-keys:}")
-                    String pythonPublicKeyRing,
-            @Value("${foodmate.runtime.service-jwt.python-kid:}") String pythonKid) {
+            @Value("${foodmate.runtime.service-jwt.legacy-public-key:}") String legacyPublicKey,
+            @Value("${foodmate.runtime.service-jwt.legacy-public-keys:}")
+                    String legacyPublicKeyRing,
+            @Value("${foodmate.runtime.service-jwt.legacy-kid:}") String legacyKid) {
         this.proposals = proposals;
         this.mapper = mapper.copy().findAndRegisterModules();
         this.contractVersion = contractVersion;
         this.jwtEnabled = jwtEnabled;
-        this.pythonPublicKeys =
-                ServiceJwt.parsePublicKeyRing(pythonPublicKeyRing, pythonKid, pythonPublicKey);
+        this.legacyPublicKeys =
+                ServiceJwt.parsePublicKeyRing(legacyPublicKeyRing, legacyKid, legacyPublicKey);
     }
 
     @PostMapping("/foodmate/internal/v1/proposals")
@@ -88,15 +88,15 @@ public class RuntimeProposalController {
         if (!jwtEnabled
                 || authorization == null
                 || !authorization.startsWith("Bearer ")
-                || pythonPublicKeys.isEmpty()) {
+                || legacyPublicKeys.isEmpty()) {
             throw new com.foodmate.shared.runtime.RuntimeException(
                     "RUNTIME_AUTH_INVALID", "service JWT is required");
         }
         try {
             ServiceJwt.verify(
                     authorization.substring(7),
-                    pythonPublicKeys,
-                    "foodmate-agent-runtime",
+                    legacyPublicKeys,
+                    "foodmate-legacy-runtime",
                     "foodmate-control-plane",
                     "runtime:proposal");
         } catch (IllegalStateException exception) {

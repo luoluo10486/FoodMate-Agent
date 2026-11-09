@@ -229,7 +229,7 @@ class AdminOperationalQueryServiceImplTest {
                                 new AdminOperationalQueryRepository.TraceRow(
                                         "trace-1",
                                         42L,
-                                        "java.control-plane -> python.agent-runtime -> model ->"
+                                        "java.control-plane -> java.agent-runtime -> model ->"
                                                 + " sse",
                                         "completed",
                                         Instant.parse("2026-08-28T00:00:00Z"),
@@ -260,7 +260,7 @@ class AdminOperationalQueryServiceImplTest {
                         new AdminOperationalQueryRepository.TraceRow(
                                 "trace-detail",
                                 42L,
-                                "java.control-plane -> python.agent-runtime",
+                                "java.control-plane -> java.agent-runtime",
                                 "completed",
                                 Instant.parse("2026-08-28T00:00:00Z"),
                                 new BigDecimal("18.5"),
@@ -274,7 +274,7 @@ class AdminOperationalQueryServiceImplTest {
                                         "event-1",
                                         "runtime_event",
                                         "run.completed",
-                                        "python.agent-runtime",
+                                        "java.agent-runtime",
                                         "success",
                                         Instant.parse("2026-08-28T00:00:00Z"),
                                         Instant.parse("2026-08-28T00:00:00.010Z"),

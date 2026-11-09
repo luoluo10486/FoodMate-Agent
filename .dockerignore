@@ -9,8 +9,6 @@ foodmate-ui/.tsbuild/
 **/__pycache__/
 **/*.py[cod]
 **/.pytest_cache/
-agent-runtime/.venv/
-agent-runtime/*.egg-info/
 
 *.log
 *.tmp

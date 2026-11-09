@@ -62,12 +62,12 @@ foodmate:
   runtime:
     stub-enabled: false
     java:
-      # Phase 1 Java Runtime consumer is opt-in while Python remains the default fallback.
-      enabled: ${FOODMATE_JAVA_RUNTIME_ENABLED:false}
+      # Java Runtime 是正式运行时；仅在回滚演练时显式关闭。
+      enabled: ${FOODMATE_JAVA_RUNTIME_ENABLED:true}
     contract-version: ${RUNTIME_CONTRACT_VERSION:v1}
-    # 业务派发通道：http 是 M1-3 兼容/契约测试通道，rocketmq 是 ADR-0005 正式主通道。
+    # RocketMQ 是正式业务派发通道；http 仅作为显式兼容/契约测试通道。
     # 两者互斥，同一进程只能启用一个。
-    transport: ${FOODMATE_AGENT_TRANSPORT:http}
+    transport: ${FOODMATE_AGENT_TRANSPORT:rocketmq}
     admission:
       # 开启后必须连接 Redis；Redis 不可用时新 Run 直接返回 503，不退回进程内计数。
       enabled: ${FOODMATE_AGENT_ADMISSION_ENABLED:false}
@@ -93,9 +93,10 @@ foodmate:
       # Keep the old single-key properties during the overlap window.
       java-public-keys: ${RUNTIME_JAVA_PUBLIC_KEYS:}
       java-kid: ${RUNTIME_JAVA_KID:}
-      python-public-key: ${RUNTIME_PYTHON_PUBLIC_KEY:}
-      python-public-keys: ${RUNTIME_PYTHON_PUBLIC_KEYS:}
-      python-kid: ${RUNTIME_PYTHON_KID:}
+      # 仅供显式 legacy HTTP 回滚通道使用，正式 RocketMQ Java Runtime 不读取这些配置。
+      legacy-public-key: ${RUNTIME_LEGACY_PUBLIC_KEY:}
+      legacy-public-keys: ${RUNTIME_LEGACY_PUBLIC_KEYS:}
+      legacy-kid: ${RUNTIME_LEGACY_KID:}
     model:
       enabled: ${FOODMATE_RUNTIME_MODEL_ENABLED:false}
   model:
@@ -147,7 +148,7 @@ foodmate:
     chunk-overlap-characters: ${FOODMATE_RAG_CHUNK_OVERLAP_CHARACTERS:80}
   knowledge:
     java:
-      enabled: ${FOODMATE_KNOWLEDGE_JAVA_ENABLED:false}
+      enabled: ${FOODMATE_KNOWLEDGE_JAVA_ENABLED:true}
     rocketmq:
       index-topic: ${FOODMATE_ROCKETMQ_TOPIC_KNOWLEDGE_INDEX:foodmate-knowledge-index-v1}
       visibility-topic: ${FOODMATE_ROCKETMQ_TOPIC_KNOWLEDGE_VISIBILITY:foodmate-knowledge-visibility-v1}

@@ -385,7 +385,7 @@ public class KnowledgeServiceImpl implements KnowledgeService {
                 Map.of());
     }
 
-    /** 返回当前 Java/Python 知识索引必须一致的运行模式。 */
+    /** 返回当前 Java 知识索引必须一致的运行模式。 */
     private String currentRagMode() {
         String mode =
                 System.getenv().getOrDefault("FOODMATE_RAG_MODE", "stub").toLowerCase(Locale.ROOT);
@@ -395,7 +395,7 @@ public class KnowledgeServiceImpl implements KnowledgeService {
         return mode;
     }
 
-    /** 返回 Java/Python Worker 共享的 Embedding 模型名，防止同一 collection 混写。 */
+    /** 返回 Java Worker 使用的 Embedding 模型名，防止同一 collection 混写。 */
     private String currentEmbeddingModel() {
         String model =
                 System.getenv()

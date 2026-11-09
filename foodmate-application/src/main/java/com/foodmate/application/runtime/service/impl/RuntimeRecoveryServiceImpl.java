@@ -528,7 +528,7 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
                         && "tool_wait".equals(checkpoint.currentNode())) {
                     task.put("status", "waiting_result");
                 } else if ("waiting_confirmation".equals(task.path("status").asText())) {
-                    // 审批恢复必须保留原预览和确认引用，Python 才能区分已确认与仍待确认任务。
+                    // 审批恢复必须保留原预览和确认引用，Runtime 才能区分已确认与仍待确认任务。
                     task.put("status", "waiting_confirmation");
                 } else {
                     task.put("status", "pending");
@@ -545,7 +545,7 @@ public class RuntimeRecoveryServiceImpl implements RuntimeRecoveryService {
         }
     }
 
-    /** 将已完成的 Java Result 绑定回任务，供 Python 汇总时保留任务归属。 */
+    /** 将已完成的 Java Result 绑定回任务，供 Runtime 汇总时保留任务归属。 */
     private void attachRecoveredResults(ObjectNode plan, List<String> completedToolResults)
             throws JsonProcessingException {
         if (completedToolResults == null) return;

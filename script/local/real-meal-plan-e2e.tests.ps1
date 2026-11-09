@@ -8,7 +8,7 @@ if ($scriptText -notmatch 'FOODMATE_E2E_ADMIN_USERNAME') { throw "R3 script must
 if ($scriptText -notmatch 'FOODMATE_E2E_ADMIN_PASSWORD') { throw "R3 script must read admin password from the process environment" }
 if ($scriptText -match '(?i)--api-key|\$ApiKey|Write-Output.*(API_KEY|PASSWORD)') { throw "R3 script must not pass or print credentials" }
 if ($scriptText -notmatch 'FOODMATE_DOCKER_PAID_MAX_TOTAL_COST_CNY') { throw "R3 script must bound the paid budget" }
-if ($scriptText -notmatch 'session.begin_scenario\("meal-plan"\)') { throw "R3 script must use the meal-plan paid scenario" }
+if ($scriptText -notmatch 'scenario\s*=\s*"meal-plan"') { throw "R3 script must use the meal-plan paid scenario" }
 if ($scriptText -notmatch 'FOODMATE_MODEL_TIER_HIGH|cloud_primary') { throw "R3 script must fail closed unless high Chat is cloud-backed" }
 if ($scriptText -notmatch 'api/chat/runs|api/agent-runs/.*/stream') { throw "R3 script must use the real Chat creation and persisted AgentRun SSE APIs" }
 if ($scriptText -match 'api/chat/runs/.*/stream') { throw "R3 script must not use the retired Chat SSE path" }

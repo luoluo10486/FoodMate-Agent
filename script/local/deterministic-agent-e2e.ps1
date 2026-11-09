@@ -249,30 +249,30 @@ function Wait-RocketMqInit([int]$TimeoutSeconds = 240) {
     throw "RocketMQ topic initialization did not finish within $TimeoutSeconds seconds"
 }
 
-function Ensure-AgentRuntimeStarted([int]$TimeoutSeconds = 30) {
-    $state = Get-ContainerState "foodmate-agent-runtime"
-    if ($null -eq $state) { throw "Agent Runtime container is missing" }
+function Ensure-JavaRuntimeStarted([int]$TimeoutSeconds = 30) {
+    $state = Get-ContainerState "foodmate"
+    if ($null -eq $state) { throw "Java Runtime container is missing" }
     if ($state -eq "created" -or $state -eq "exited") {
-        & docker start foodmate-agent-runtime | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Agent Runtime container failed to start" }
+        & docker start foodmate | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Java Runtime container failed to start" }
     }
 
     $deadline = (Get-Date).ToUniversalTime().AddSeconds($TimeoutSeconds)
     do {
-        $state = Get-ContainerState "foodmate-agent-runtime"
+        $state = Get-ContainerState "foodmate"
         if ($state -eq "running" -or $state -eq "restarting") { return }
         Start-Sleep -Milliseconds 500
     } while ((Get-Date).ToUniversalTime() -lt $deadline)
     throw "Agent Runtime container did not enter running state within $TimeoutSeconds seconds"
 }
 
-function Start-AgentRuntime {
-    & docker compose @composeArgs up -d --force-recreate agent-runtime | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Agent Runtime recreation failed" }
+function Start-JavaRuntime {
+    & docker compose @composeArgs up -d --force-recreate foodmate | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Java Runtime recreation failed" }
     # Compose 可能先创建目标容器，再异步等待一次性 RocketMQ 初始化容器；
     # 这里显式等待依赖终态，再启动并确认目标容器，避免把 created 当成可用服务。
     Wait-RocketMqInit
-    Ensure-AgentRuntimeStarted
+    Ensure-JavaRuntimeStarted
 }
 
 function Set-DeterministicRuntime {
@@ -291,7 +291,7 @@ function Set-DeterministicRuntime {
     foreach ($entry in $values.GetEnumerator()) {
         [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, "Process")
     }
-    Start-AgentRuntime
+    Start-JavaRuntime
     $script:runtimeEnvironmentChanged = $true
 }
 
@@ -301,7 +301,7 @@ function Restore-RuntimeEnvironment {
         [Environment]::SetEnvironmentVariable($name, $previousRuntimeEnvironment[$name], "Process")
     }
     try {
-        Start-AgentRuntime
+        Start-JavaRuntime
     } catch { Add-CleanupError "runtime configuration restore failed" }
 }
 
@@ -317,7 +317,6 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Docker Compose configuration is invalid" }
     Set-DeterministicRuntime
     Wait-HttpReady "Java" "$JavaBaseUrl/actuator/health/readiness"
-    Wait-HttpReady "agent-runtime" "http://127.0.0.1:9002/foodmate/internal/health/ready"
 
     $context = New-ApiContext
     $suffix = [Guid]::NewGuid().ToString("N").Substring(0, 12)

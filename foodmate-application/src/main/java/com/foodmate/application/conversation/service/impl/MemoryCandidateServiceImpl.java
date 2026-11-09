@@ -21,7 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Java 权威校验并写入长期记忆候选；Python 只能提出候选，不能直接写业务库。 */
+/** Java 权威校验并写入长期记忆候选；Runtime 只能提出候选，不能直接写业务库。 */
 @Service
 public class MemoryCandidateServiceImpl implements MemoryCandidateService {
     private static final Set<String> ALLOWED_MEMORY_TYPES =

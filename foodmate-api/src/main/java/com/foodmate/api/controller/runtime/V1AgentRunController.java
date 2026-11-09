@@ -92,7 +92,7 @@ public class V1AgentRunController extends AuthenticatedControllerSupport {
      * 用户补参、预算确认或工具审批后，从已校验 checkpoint 恢复原 Run。
      *
      * <p>恢复不会复用旧 dispatch，而是由应用服务创建新的 dispatch attempt，并把恢复命令写入 PostgreSQL Outbox，后续仍由 Outbox Relay
-     * 投递到 Python Runtime。
+     * 投递到 Java Runtime。
      */
     @PostMapping("/{runId}/recover")
     public ApiResponse<RuntimeRecoveryService.RecoveryResult> recover(

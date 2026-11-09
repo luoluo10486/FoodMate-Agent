@@ -199,7 +199,7 @@ public class AgentRunCommandServiceImpl implements AgentRunCommandService {
                                                     row.content(),
                                                     row.sequenceNo()))
                             .toList();
-            // Context 只装配授权后的摘要和长期记忆；Python 不直接查询 FoodMate 数据库。
+            // Context 只装配授权后的摘要和长期记忆；Runtime 不直接查询 FoodMate 数据库。
             AgentRunCommandRepository.SummarySnapshot summary = store.summary(sessionId);
             V1RunCommand.SessionSummary sessionSummary =
                     summary == null
@@ -230,7 +230,7 @@ public class AgentRunCommandServiceImpl implements AgentRunCommandService {
                                                     memory.isDeleted()))
                             .toList();
             // 最近消息已经作为授权上下文随命令发送。不要再为同一份上下文创建 SQL
-            // Proposal：messages 不属于 database_query 的业务 Catalog，且 Python 不应为上下文读取
+            // Proposal：messages 不属于 database_query 的业务 Catalog，且 Runtime 不应为上下文读取
             // 触发额外的 Java Tool Gateway 调用。
             V1RunCommand.AuthorizedContext authorizedContext =
                     new V1RunCommand.AuthorizedContext(
@@ -301,7 +301,7 @@ public class AgentRunCommandServiceImpl implements AgentRunCommandService {
                             true,
                             budgetSnapshot,
                             modelSnapshot);
-            // 将接受 Run 时的不可变预算快照随命令发送，Python 恢复时不得读取新环境变量覆盖它。
+            // 将接受 Run 时的不可变预算快照随命令发送，Runtime 恢复时不得读取新环境变量覆盖它。
             V1RunCommand.V1Message commandMessage =
                     new V1RunCommand.V1Message(
                             Long.toString(message.messageId()), content, List.of());

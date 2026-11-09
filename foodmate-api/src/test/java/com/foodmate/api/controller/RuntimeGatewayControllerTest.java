@@ -28,7 +28,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class RuntimeGatewayControllerTest {
     private static final KeyPair JAVA_KEYS = keys();
-    private static final KeyPair PYTHON_KEYS = keys();
+    private static final KeyPair LEGACY_KEYS = keys();
     @Autowired private MockMvc mockMvc;
 
     private static final String DISPATCH =
@@ -43,8 +43,8 @@ class RuntimeGatewayControllerTest {
                 "foodmate.runtime.service-jwt.java-public-key",
                 () -> encoded(JAVA_KEYS.getPublic()));
         registry.add(
-                "foodmate.runtime.service-jwt.python-public-key",
-                () -> encoded(PYTHON_KEYS.getPublic()));
+                "foodmate.runtime.service-jwt.legacy-public-key",
+                () -> encoded(LEGACY_KEYS.getPublic()));
     }
 
     @Test
@@ -100,7 +100,7 @@ class RuntimeGatewayControllerTest {
         var result =
                 mockMvc.perform(
                         post("/internal/runtime/runs:events")
-                                .header("Authorization", "Bearer " + pythonToken("runtime:event"))
+                                .header("Authorization", "Bearer " + legacyToken("runtime:event"))
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(json));
         if (conflict)
@@ -119,13 +119,13 @@ class RuntimeGatewayControllerTest {
                 60);
     }
 
-    private static String pythonToken(String scope) {
+    private static String legacyToken(String scope) {
         return ServiceJwt.sign(
-                encoded(PYTHON_KEYS.getPrivate()),
-                "foodmate-agent-runtime",
+                encoded(LEGACY_KEYS.getPrivate()),
+                "foodmate-legacy-runtime",
                 "foodmate-control-plane",
                 scope,
-                "python-test",
+                "legacy-test",
                 60);
     }
 

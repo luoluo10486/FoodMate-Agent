@@ -46,12 +46,18 @@ ensure_topic() {
     wait_for_topic "$topic"
 }
 
-# RocketMQ 5.x gRPC PushConsumer uses group-only retry topics. The older
-# remoting client may create a topic containing the source topic as well, but
-# the Python runtime queries these group-only topics during consumption.
+# Java Runtime 使用 RocketMQ remoting PushConsumer。预创建正式消费组对应的
+# retry topic，避免 Broker 关闭自动建 Topic 时首次重试失败。
 for group in \
-    "${GROUP_PYTHON_AGENT_COMMAND:-foodmate-python-agent-command-v1}" \
-    "${GROUP_PYTHON_AGENT_RESULT:-foodmate-python-agent-result-v1}"; do
+    "${GROUP_JAVA_AGENT_EVENT:-foodmate-java-agent-event-v1}" \
+    "${GROUP_JAVA_AGENT_PROPOSAL:-foodmate-java-agent-proposal-v1}" \
+    "${GROUP_JAVA_AGENT_COMMAND:-foodmate-java-agent-command-v1}" \
+    "${GROUP_JAVA_AGENT_RESULT:-foodmate-java-agent-result-v1}" \
+    "${GROUP_JAVA_KNOWLEDGE_INDEX:-foodmate-java-knowledge-index-v1}" \
+    "${GROUP_JAVA_KNOWLEDGE_VISIBILITY:-foodmate-java-knowledge-visibility-v1}" \
+    "${GROUP_JAVA_KNOWLEDGE_PURGE:-foodmate-java-knowledge-purge-v1}" \
+    "${GROUP_JAVA_KNOWLEDGE_INDEX_RESULT:-foodmate-java-knowledge-index-result-v1}" \
+    "${GROUP_JAVA_KNOWLEDGE_PURGE_RESULT:-foodmate-java-knowledge-purge-result-v1}"; do
     retry_topic="%RETRY%${group}"
     echo "[foodmate] creating gRPC retry topic ${retry_topic}"
     if ! ensure_topic "$retry_topic" 1 1; then
@@ -81,12 +87,6 @@ fi
 #
 # 注意：mqadmin 在子命令抛异常时仍然返回退出码 0，因此不能只靠 set -e。
 # 每个对象创建后都要回读校验，否则「初始化成功」会掩盖 Topic 根本不存在。
-echo "[foodmate] 创建 RocketMQ Proxy 系统 Topic DefaultHeartBeatSyncerTopic"
-if ! ensure_topic "DefaultHeartBeatSyncerTopic" 1 1; then
-    echo "[foodmate] Proxy 系统 Topic 初始化失败" >&2
-    exit 1
-fi
-
 for topic in \
     "${TOPIC_AGENT_COMMAND:-foodmate-agent-command-v1}" \
     "${TOPIC_AGENT_EVENT:-foodmate-agent-event-v1}" \
@@ -98,8 +98,8 @@ for topic in \
     "${TOPIC_KNOWLEDGE_PURGE:-foodmate-knowledge-purge-v1}" \
     "${TOPIC_KNOWLEDGE_PURGE_RESULT:-foodmate-knowledge-purge-result-v1}"; do
     echo "[foodmate] 创建 Topic ${topic}"
-    # 本地只有一个 Python Runtime 实例；固定单队列，避免 Python 5.x PushConsumer
-    # 单实例只领取一个分配队列时，Producer 把消息随机写到未领取队列。
+    # 本地只有一个 Java Runtime 实例；固定单队列，避免单实例只领取一个分配队列时，
+    # Producer 把消息随机写到未领取队列。
     if ! ensure_topic "$topic" "${TOPIC_QUEUE_COUNT:-1}" "${TOPIC_QUEUE_COUNT:-1}"; then
         echo "[foodmate] Topic ${topic} 创建后不可见，初始化失败" >&2
         exit 1
@@ -112,21 +112,16 @@ done
 
 # consumer group 订阅关系。稳定命名，禁止每次启动随机生成（配置指南 §5.9）。
 # 最后一个是自动化测试专用组：Broker 关闭了 autoCreateSubscriptionGroup，
-# 测试无法临时创建消费组；用独立组消费才不会挪动 Java/Python 正式组的位点。
+# 测试无法临时创建消费组；用独立组消费才不会挪动 Java 正式组的位点。
 for group in \
-    "CID_DefaultHeartBeatSyncerTopic" \
     "${GROUP_JAVA_AGENT_EVENT:-foodmate-java-agent-event-v1}" \
     "${GROUP_JAVA_AGENT_PROPOSAL:-foodmate-java-agent-proposal-v1}" \
+    "${GROUP_JAVA_AGENT_COMMAND:-foodmate-java-agent-command-v1}" \
     "${GROUP_JAVA_AGENT_RESULT:-foodmate-java-agent-result-v1}" \
-    "${GROUP_PYTHON_AGENT_COMMAND:-foodmate-python-agent-command-v1}" \
-    "${GROUP_PYTHON_AGENT_RESULT:-foodmate-python-agent-result-v1}" \
-    "${GROUP_PYTHON_KNOWLEDGE_INDEX:-foodmate-python-knowledge-index-v1}" \
     "${GROUP_JAVA_KNOWLEDGE_INDEX:-foodmate-java-knowledge-index-v1}" \
     "${GROUP_JAVA_KNOWLEDGE_VISIBILITY:-foodmate-java-knowledge-visibility-v1}" \
     "${GROUP_JAVA_KNOWLEDGE_PURGE:-foodmate-java-knowledge-purge-v1}" \
     "${GROUP_JAVA_KNOWLEDGE_INDEX_RESULT:-foodmate-java-knowledge-index-result-v1}" \
-    "${GROUP_PYTHON_KNOWLEDGE_VISIBILITY:-foodmate-python-knowledge-visibility-v1}" \
-    "${GROUP_PYTHON_KNOWLEDGE_PURGE:-foodmate-python-knowledge-purge-v1}" \
     "${GROUP_JAVA_KNOWLEDGE_PURGE_RESULT:-foodmate-java-knowledge-purge-result-v1}" \
     "${GROUP_SELFTEST:-foodmate-selftest-v1}"; do
     echo "[foodmate] 创建 consumer group ${group}"
@@ -145,10 +140,6 @@ for group in \
     # RocketMQ 5.x 只有在消费者真正订阅后才建 %RETRY% Topic，因此不能用 topicList 回读；
     # updateSubGroup 成功时会打印 "success"，把它作为校验信号。
     broadcast="false"
-    if [ "$group" = "CID_DefaultHeartBeatSyncerTopic" ]; then
-        # Proxy 的系统心跳主题必须广播给每个 Proxy 实例；-d 才是广播开关，-m 仅表示消费起点。
-        broadcast="true"
-    fi
     group_output=$(mktemp)
     if ! timeout 30 "$MQADMIN" updateSubGroup -n "$NAMESRV" -b "$BROKER" -g "$group" \
         -s true -m false -d "$broadcast" -q 1 -w 1 >"$group_output" 2>&1; then
