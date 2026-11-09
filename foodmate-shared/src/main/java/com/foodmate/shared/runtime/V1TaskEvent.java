@@ -67,7 +67,8 @@ public final class V1TaskEvent {
             case WAITING_RESULT ->
                     target == State.WAITING_CONFIRMATION
                             || target == State.COMPLETED
-                            || target == State.FAILED;
+                            || target == State.FAILED
+                            || target == State.SKIPPED;
             case WAITING_CONFIRMATION -> false;
             case COMPLETED, FAILED, SKIPPED -> false;
         };

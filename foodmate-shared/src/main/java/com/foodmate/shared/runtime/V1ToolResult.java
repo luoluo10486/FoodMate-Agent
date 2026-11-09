@@ -17,7 +17,12 @@ public record V1ToolResult(
         @JsonProperty("sql_audit_id") String sqlAuditId,
         @JsonProperty("tool_name") String toolName,
         @JsonProperty("confirmation_ref") String confirmationRef,
-        @JsonProperty("task_id") String taskId) {
+        @JsonProperty("task_id") String taskId,
+        @JsonProperty("skippable") boolean skippable) {
+    public V1ToolResult {
+        rows = rows == null ? List.of() : List.copyOf(rows);
+    }
+
     /** 保持旧版完整构造方式兼容；新结果可回传对应的多意图任务。 */
     public V1ToolResult(
             String schemaVersion,
@@ -43,7 +48,8 @@ public record V1ToolResult(
                 sqlAuditId,
                 toolName,
                 confirmationRef,
-                null);
+                null,
+                false);
     }
 
     public V1ToolResult(
@@ -67,7 +73,8 @@ public record V1ToolResult(
                 null,
                 null,
                 null,
-                null);
+                null,
+                false);
     }
 
     public V1ToolResult(
@@ -92,7 +99,8 @@ public record V1ToolResult(
                 sqlAuditId,
                 null,
                 null,
-                null);
+                null,
+                false);
     }
 
     public V1ToolResult(
@@ -118,6 +126,36 @@ public record V1ToolResult(
                 sqlAuditId,
                 toolName,
                 null,
-                null);
+                null,
+                false);
+    }
+
+    public V1ToolResult(
+            String schemaVersion,
+            String proposalId,
+            String requestHash,
+            String runId,
+            String invocationId,
+            String status,
+            String errorCode,
+            List<JsonNode> rows,
+            String sqlAuditId,
+            String toolName,
+            String confirmationRef,
+            String taskId) {
+        this(
+                schemaVersion,
+                proposalId,
+                requestHash,
+                runId,
+                invocationId,
+                status,
+                errorCode,
+                rows,
+                sqlAuditId,
+                toolName,
+                confirmationRef,
+                taskId,
+                false);
     }
 }

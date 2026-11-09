@@ -1,0 +1,532 @@
+package com.foodmate.application.runtime.engine;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.foodmate.application.runtime.messaging.MessageProperties;
+import com.foodmate.application.runtime.port.out.MessagePublisherPort;
+import com.foodmate.application.runtime.service.JavaRuntimeCommandService;
+import com.foodmate.application.runtime.service.V1RuntimeEventService;
+import com.foodmate.shared.runtime.RuntimeException;
+import com.foodmate.shared.runtime.V1CancelCommand;
+import com.foodmate.shared.runtime.V1IntentTask;
+import com.foodmate.shared.runtime.V1RunCommand;
+import com.foodmate.shared.runtime.V1RunEvent;
+import com.foodmate.shared.runtime.V1SkipCommand;
+import com.foodmate.shared.runtime.V1ToolProposal;
+import com.foodmate.shared.runtime.V1ToolResult;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import org.springframework.beans.factory.ObjectProvider;
+
+/**
+ * Java Runtime 的固定状态机。
+ *
+ * <p>路由和任务计划只来自确定性节点；工具结果通过 {@link #applyToolResult(V1ToolResult)} 回到同一个 dispatch，上下文不把业务写入和权限判断下沉到
+ * Runtime。
+ */
+public final class RuntimeStateMachine {
+    private static final String SCHEMA_VERSION = "v1";
+    private static final String SIMPLE_ANSWER = "已收到请求，Java Runtime 已完成基础处理。";
+
+    private final MessagePublisherPort publisher;
+    private final V1RuntimeEventService eventService;
+    private final String eventTopic;
+    private final String proposalTopic;
+    private final ObjectMapper mapper;
+    private final RouterNode router = new RouterNode();
+    private final PlannerNode planner = new PlannerNode();
+    private final ContextAssemblerNode contextAssembler = new ContextAssemblerNode();
+    private final ExecutionNode execution = new ExecutionNode();
+    private final ComposerNode composer = new ComposerNode();
+    private final ConcurrentMap<String, RuntimeExecutionContext> contexts =
+            new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, V1ToolResult> processedResults = new ConcurrentHashMap<>();
+
+    public RuntimeStateMachine(
+            ObjectProvider<MessagePublisherPort> publisherProvider,
+            ObjectProvider<V1RuntimeEventService> eventProvider,
+            String eventTopic,
+            String proposalTopic) {
+        this.publisher = publisherProvider == null ? null : publisherProvider.getIfAvailable();
+        this.eventService = eventProvider == null ? null : eventProvider.getIfAvailable();
+        this.eventTopic = eventTopic;
+        this.proposalTopic = proposalTopic;
+        this.mapper = new ObjectMapper().findAndRegisterModules();
+    }
+
+    /** 接收一条 RunCommand，执行到工具等待点或终态。 */
+    public synchronized JavaRuntimeCommandService.Result dispatch(V1RunCommand command) {
+        RuntimeExecutionContext context = new RuntimeExecutionContext(command);
+        contexts.put(key(command.runId(), command.dispatchId()), context);
+        emit(context, "run.accepted", object().put("status", "queued"));
+        if (!Instant.now().isBefore(command.deadlineAt())) {
+            emit(
+                    context,
+                    "run.failed",
+                    object().put("code", "RUNTIME_DEADLINE_EXCEEDED").put("retryable", false));
+            return finish(context, "failed");
+        }
+
+        router.execute(context);
+        planner.execute(context);
+        if (!context.route().requiresTool()) return finishSimple(context);
+
+        emit(context, "run.routed", routedPayload(context));
+        emit(context, "run.tasks_planned", plannedPayload(context));
+        emit(context, "run.context_assembled", contextAssembler.execute(context).value());
+        String taskId = context.tasks().getFirst().taskId();
+        context.taskState(taskId, "started");
+        emit(context, "run.task_started", taskPayload(context, taskId));
+        V1ToolProposal proposal = execution.execute(context).value();
+        emit(context, "run.checkpoint_saved", checkpointPayload(context, taskId));
+        context.taskState(taskId, "waiting_result");
+        emit(
+                context,
+                "run.task_waiting_result",
+                taskPayload(context, taskId)
+                        .put("proposal_id", proposal.proposalId())
+                        .put("invocation_id", proposal.payload().invocationId()));
+        emit(
+                context,
+                "run.tool_started",
+                taskPayload(context, taskId)
+                        .put("proposal_id", proposal.proposalId())
+                        .put("invocation_id", proposal.payload().invocationId())
+                        .put("tool_name", proposal.toolName()));
+        publishProposal(proposal);
+        return result(context, "waiting_result");
+    }
+
+    /** 将工具网关结果应用到等待中的 dispatch，并继续到终态。 */
+    public synchronized JavaRuntimeCommandService.Result applyToolResult(V1ToolResult result) {
+        validateResult(result);
+        V1ToolResult old = processedResults.get(result.proposalId());
+        if (old != null)
+            return new JavaRuntimeCommandService.Result(result.runId(), "", 1, old.status());
+        RuntimeExecutionContext context = findContext(result);
+        if (context == null)
+            throw new RuntimeException(
+                    "RUNTIME_STATE_CONFLICT", "tool result has no active dispatch");
+        V1ToolProposal proposal = context.pendingProposal();
+        if (proposal == null || !proposal.proposalId().equals(result.proposalId()))
+            throw new RuntimeException(
+                    "RUNTIME_STATE_CONFLICT", "tool result proposal is not pending");
+        if (!context.command().requestHash().equals(result.requestHash()))
+            throw new RuntimeException(
+                    "RUNTIME_EVENT_IDEMPOTENCY_CONFLICT", "tool result hash conflicts");
+
+        context.addResult(result);
+        context.pendingProposal(null);
+        String taskId = proposal.taskId();
+        emit(
+                context,
+                "run.tool_finished",
+                taskPayload(context, taskId)
+                        .put("proposal_id", result.proposalId())
+                        .put("invocation_id", result.invocationId())
+                        .put("tool_name", result.toolName())
+                        .put("status", result.status())
+                        .put("error_code", result.errorCode() == null ? "" : result.errorCode()));
+        if ("confirmation_required".equals(result.status())) {
+            context.taskState(taskId, "waiting_confirmation");
+            emit(
+                    context,
+                    "run.task_waiting_confirmation",
+                    taskPayload(context, taskId)
+                            .put(
+                                    "confirmation_ref",
+                                    text(result.confirmationRef(), "confirmation_ref")));
+            emit(context, "run.checkpoint_saved", checkpointPayload(context, taskId));
+            emit(
+                    context,
+                    "run.clarification_requested",
+                    object().put("reason", "TOOL_CONFIRMATION_REQUIRED")
+                            .put("tool_name", result.toolName())
+                            .put(
+                                    "approval_request_id",
+                                    result.confirmationRef() == null
+                                            ? ""
+                                            : result.confirmationRef())
+                            .put("task_id", taskId));
+            return result(context, "waiting_confirmation");
+        }
+        if ("succeeded".equals(result.status())) {
+            context.taskState(taskId, "completed");
+            emit(context, "run.task_completed", taskPayload(context, taskId));
+        } else if ("skipped".equals(result.status())) {
+            context.taskState(taskId, "skipped");
+            emit(
+                    context,
+                    "run.task_skipped",
+                    taskPayload(context, taskId)
+                            .put(
+                                    "error_code",
+                                    result.errorCode() == null
+                                            ? "TOOL_STEP_SKIPPED"
+                                            : result.errorCode()));
+        } else {
+            context.taskState(taskId, "failed");
+            emit(
+                    context,
+                    "run.task_failed",
+                    taskPayload(context, taskId)
+                            .put(
+                                    "error_code",
+                                    result.errorCode() == null
+                                            ? "TOOL_EXECUTION_FAILED"
+                                            : result.errorCode()));
+        }
+        emit(context, "run.eval_decided", evalPayload(result));
+        ObjectNode completed = completedPayload(context, result);
+        emit(context, "run.completed", completed);
+        context.terminal(true);
+        processedResults.put(result.proposalId(), result);
+        contexts.remove(key(context.command().runId(), context.command().dispatchId()));
+        return result(context, "completed");
+    }
+
+    /** 在工具等待或确认阶段跳过当前步骤。 */
+    public synchronized JavaRuntimeCommandService.Result skip(V1SkipCommand command) {
+        RuntimeExecutionContext context = contexts.get(key(command.runId(), command.dispatchId()));
+        if (context == null || context.pendingProposal() == null)
+            throw new RuntimeException("RUNTIME_STATE_CONFLICT", "no skippable tool is pending");
+        V1ToolProposal proposal = context.pendingProposal();
+        if (!proposal.proposalId().equals(command.proposalId())
+                || !proposal.payload().invocationId().equals(command.invocationId())
+                || !proposal.requestHash().equals(command.proposalRequestHash()))
+            throw new RuntimeException(
+                    "RUNTIME_STATE_CONFLICT", "skip command does not match proposal");
+        context.pendingProposal(null);
+        String taskId = proposal.taskId();
+        context.taskState(taskId, "skipped");
+        emit(
+                context,
+                "run.task_skipped",
+                taskPayload(context, taskId)
+                        .put("error_code", "TOOL_STEP_SKIPPED")
+                        .put("reason", command.reason()));
+        emit(
+                context,
+                "run.eval_decided",
+                object().put("eval_result", "degrade").put("eval_reason", "TOOL_STEP_SKIPPED"));
+        emit(context, "run.completed", completedPayload(context, null));
+        context.terminal(true);
+        contexts.remove(key(command.runId(), command.dispatchId()));
+        return new JavaRuntimeCommandService.Result(
+                command.runId(), command.dispatchId(), command.attempt(), "completed");
+    }
+
+    /** 取消当前 dispatch；事件序号从已有 Runtime 轨迹继续。 */
+    public synchronized JavaRuntimeCommandService.Result cancel(V1CancelCommand command) {
+        RuntimeExecutionContext context = contexts.get(key(command.runId(), command.dispatchId()));
+        if (context == null) {
+            V1RunCommand synthetic = syntheticCommand(command);
+            context = new RuntimeExecutionContext(synthetic);
+            if (eventService != null) {
+                long lastSequence =
+                        eventService.events(command.runId()).stream()
+                                .filter(event -> command.dispatchId().equals(event.dispatchId()))
+                                .mapToLong(V1RunEvent::eventSeq)
+                                .max()
+                                .orElse(0);
+                for (long index = 0; index < lastSequence; index++) context.nextEventSequence();
+            }
+        }
+        emit(context, "run.cancel_acknowledged", object().put("reason", command.reason()));
+        emit(context, "run.cancelled", object().put("reason", command.reason()));
+        contexts.remove(key(command.runId(), command.dispatchId()));
+        return new JavaRuntimeCommandService.Result(
+                command.runId(), command.dispatchId(), command.attempt(), "cancelled");
+    }
+
+    private JavaRuntimeCommandService.Result finishSimple(RuntimeExecutionContext context) {
+        emit(context, "run.routed", object().put("route", "deterministic-java-runtime"));
+        emit(context, "run.context_assembled", contextAssembler.execute(context).value());
+        emit(
+                context,
+                "run.completed",
+                object().put("answer", SIMPLE_ANSWER)
+                        .put("status", "completed")
+                        .put("result_type", "normal"));
+        return finish(context, "completed");
+    }
+
+    private JavaRuntimeCommandService.Result finish(
+            RuntimeExecutionContext context, String status) {
+        context.terminal(true);
+        contexts.remove(key(context.command().runId(), context.command().dispatchId()));
+        return result(context, status);
+    }
+
+    private JavaRuntimeCommandService.Result result(
+            RuntimeExecutionContext context, String status) {
+        return new JavaRuntimeCommandService.Result(
+                context.command().runId(),
+                context.command().dispatchId(),
+                context.command().attempt(),
+                status);
+    }
+
+    private RuntimeExecutionContext findContext(V1ToolResult result) {
+        if (result.runId() == null) return null;
+        return contexts.values().stream()
+                .filter(item -> item.command().runId().equals(result.runId()))
+                .filter(item -> item.pendingProposal() != null)
+                .filter(item -> item.pendingProposal().proposalId().equals(result.proposalId()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private void validateResult(V1ToolResult result) {
+        if (result == null
+                || blank(result.proposalId())
+                || blank(result.requestHash())
+                || blank(result.runId())
+                || blank(result.invocationId())
+                || blank(result.status()))
+            throw new RuntimeException("RUNTIME_CONTRACT_INVALID", "tool result is invalid");
+    }
+
+    private void publishProposal(V1ToolProposal proposal) {
+        try {
+            String body = mapper.writeValueAsString(proposal);
+            if (publisher == null)
+                throw new RuntimeException(
+                        "RUNTIME_UNAVAILABLE", "proposal publisher is not configured");
+            publisher.publish(
+                    new MessagePublisherPort.PublishRequest(
+                            proposalTopic,
+                            proposal.runId(),
+                            body,
+                            MessageProperties.of(
+                                    new MessageProperties.Property(
+                                            "foodmate_message_type", "ToolProposal"),
+                                    new MessageProperties.Property(
+                                            "foodmate_proposal_id", proposal.proposalId()))));
+        } catch (JsonProcessingException exception) {
+            throw new RuntimeException("RUNTIME_CONTRACT_INVALID", "tool proposal is not JSON");
+        }
+    }
+
+    private void emit(RuntimeExecutionContext context, String type, JsonNode payload) {
+        V1RunCommand command = context.command();
+        V1RunEvent event =
+                new V1RunEvent(
+                        SCHEMA_VERSION,
+                        command.runId(),
+                        command.dispatchId(),
+                        command.attempt(),
+                        "java-"
+                                + command.dispatchId()
+                                + "-"
+                                + context.lastEventSequence()
+                                + "-"
+                                + type.replace('.', '_'),
+                        context.nextEventSequence(),
+                        command.requestId(),
+                        command.traceId(),
+                        command.requestHash(),
+                        Instant.now(),
+                        type,
+                        payload);
+        publishEvent(event);
+    }
+
+    private void publishEvent(V1RunEvent event) {
+        try {
+            String body = mapper.writeValueAsString(event);
+            if (publisher == null) {
+                if (eventService == null)
+                    throw new RuntimeException(
+                            "RUNTIME_UNAVAILABLE", "runtime event sink is not configured");
+                eventService.accept(event);
+                return;
+            }
+            publisher.publish(
+                    new MessagePublisherPort.PublishRequest(
+                            eventTopic,
+                            event.runId(),
+                            body,
+                            MessageProperties.of(
+                                    new MessageProperties.Property(
+                                            "foodmate_event_type", event.eventType()),
+                                    new MessageProperties.Property(
+                                            "foodmate_request_hash", event.requestHash()))));
+        } catch (JsonProcessingException exception) {
+            throw new RuntimeException("RUNTIME_CONTRACT_INVALID", "runtime event is not JSON");
+        }
+    }
+
+    private ObjectNode routedPayload(RuntimeExecutionContext context) {
+        ObjectNode payload = object();
+        RouterNode.Route route = context.route();
+        payload.put("intent", route.intent());
+        payload.put("risk_level", route.riskLevel());
+        payload.put("classifier_version", "java-deterministic-v1");
+        ArrayNode tasks = payload.putArray("intent_tasks");
+        for (V1IntentTask task : context.tasks()) tasks.add(mapper.valueToTree(task));
+        return payload;
+    }
+
+    private ObjectNode plannedPayload(RuntimeExecutionContext context) {
+        ObjectNode payload = object().put("task_plan_version", "task-plan-v1");
+        ArrayNode tasks = payload.putArray("tasks");
+        for (V1IntentTask task : context.tasks()) tasks.add(mapper.valueToTree(task));
+        return payload;
+    }
+
+    private ObjectNode taskPayload(RuntimeExecutionContext context, String taskId) {
+        ObjectNode payload = object().put("task_id", taskId == null ? "task-1" : taskId);
+        for (V1IntentTask task : context.tasks()) {
+            if (task.taskId().equals(taskId)) {
+                payload.put("source_order", task.sourceOrder()).put("intent", task.intent());
+                break;
+            }
+        }
+        return payload;
+    }
+
+    private ObjectNode checkpointPayload(RuntimeExecutionContext context, String currentTaskId) {
+        ObjectNode payload =
+                object().put("checkpoint_version", 1)
+                        .put("budget_revision", budgetRevision(context));
+        payload.put(
+                "checkpoint_digest",
+                digest(context.command().requestHash() + ":" + context.lastEventSequence()));
+        payload.put("current_node", "tool_wait").put("current_task_id", currentTaskId);
+        payload.put("task_plan_version", "task-plan-v1");
+        ArrayNode completed = payload.putArray("completed_invocation_ids");
+        context.completedInvocations().forEach(completed::add);
+        ArrayNode completedTasks = payload.putArray("completed_task_ids");
+        ArrayNode failedTasks = payload.putArray("failed_task_ids");
+        ArrayNode skippedTasks = payload.putArray("skipped_task_ids");
+        ArrayNode pendingTasks = payload.putArray("pending_task_ids");
+        context.taskStates()
+                .forEach(
+                        (taskId, state) -> {
+                            if ("completed".equals(state)) completedTasks.add(taskId);
+                            else if ("failed".equals(state)) failedTasks.add(taskId);
+                            else if ("skipped".equals(state)) skippedTasks.add(taskId);
+                            else pendingTasks.add(taskId);
+                        });
+        payload.put("task_results_digest", digest(context.results().toString()));
+        return payload;
+    }
+
+    private ObjectNode completedPayload(RuntimeExecutionContext context, V1ToolResult latest) {
+        ObjectNode payload = object();
+        payload.put("answer", answer(context, latest));
+        payload.put("status", "completed");
+        long completed = context.taskStates().values().stream().filter("completed"::equals).count();
+        long failed = context.taskStates().values().stream().filter("failed"::equals).count();
+        long skipped = context.taskStates().values().stream().filter("skipped"::equals).count();
+        payload.put("result_type", failed > 0 ? "failed" : skipped > 0 ? "partial" : "normal");
+        ObjectNode summary = payload.putObject("task_summary");
+        summary.put("total", context.tasks().size());
+        summary.put("completed", completed);
+        summary.put("failed", failed);
+        summary.put("skipped", skipped);
+        summary.put("waiting_confirmation", 0);
+        ArrayNode failureReasons = payload.putArray("failure_reasons");
+        ArrayNode skippedReasons = payload.putArray("skipped_reasons");
+        ArrayNode confirmations = payload.putArray("confirmation_results");
+        for (Map.Entry<String, String> entry : context.taskStates().entrySet()) {
+            if ("failed".equals(entry.getValue()))
+                failureReasons
+                        .addObject()
+                        .put("task_id", entry.getKey())
+                        .put("reason", "TOOL_EXECUTION_FAILED");
+            if ("skipped".equals(entry.getValue()))
+                skippedReasons
+                        .addObject()
+                        .put("task_id", entry.getKey())
+                        .put("reason", "TOOL_STEP_SKIPPED");
+            confirmations.addObject().put("task_id", entry.getKey()).put("status", "confirmed");
+        }
+        ArrayNode results = payload.putArray("task_results");
+        context.results().values().forEach(result -> results.add(mapper.valueToTree(result)));
+        return payload;
+    }
+
+    private String answer(RuntimeExecutionContext context, V1ToolResult latest) {
+        if (latest == null) return SIMPLE_ANSWER;
+        return composer.execute(context).value().path("answer").asText();
+    }
+
+    private ObjectNode evalPayload(V1ToolResult result) {
+        return object().put("eval_result", "succeeded".equals(result.status()) ? "pass" : "degrade")
+                .put(
+                        "eval_reason",
+                        "succeeded".equals(result.status())
+                                ? "TOOL_RESULT_VALID"
+                                : "TOOL_RESULT_FAILED");
+    }
+
+    private V1RunCommand syntheticCommand(V1CancelCommand command) {
+        return new V1RunCommand(
+                "v1",
+                command.runId(),
+                command.dispatchId(),
+                command.attempt(),
+                blank(command.requestId()) ? "cancel-request" : command.requestId(),
+                blank(command.traceId()) ? "cancel-trace" : command.traceId(),
+                blank(command.requestHash()) ? "sha256:cancel" : command.requestHash(),
+                command.deadlineAt() == null ? Instant.now().plusSeconds(60) : command.deadlineAt(),
+                new V1RunCommand.V1Message("cancel", "cancel", List.of()),
+                new V1RunCommand.AuthorizedContext(
+                        "session",
+                        "Asia/Shanghai",
+                        "zh-CN",
+                        "v1",
+                        List.of(),
+                        null,
+                        List.of(),
+                        null,
+                        "private"),
+                new V1RunCommand.RuntimeOptions("java-runtime-v1", 1, false, null),
+                null);
+    }
+
+    private int budgetRevision(RuntimeExecutionContext context) {
+        return context.command().runtimeOptions().budgetSnapshot() == null
+                ? 1
+                : context.command().runtimeOptions().budgetSnapshot().revision();
+    }
+
+    private static String key(String runId, String dispatchId) {
+        return runId + ":" + dispatchId;
+    }
+
+    private ObjectNode object() {
+        return mapper.createObjectNode();
+    }
+
+    private static String text(String value, String field) {
+        return value == null || value.isBlank() ? "" : value;
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static String digest(String value) {
+        try {
+            return "sha256:"
+                    + java.util.HexFormat.of()
+                            .formatHex(
+                                    MessageDigest.getInstance("SHA-256")
+                                            .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 不可用", exception);
+        }
+    }
+}

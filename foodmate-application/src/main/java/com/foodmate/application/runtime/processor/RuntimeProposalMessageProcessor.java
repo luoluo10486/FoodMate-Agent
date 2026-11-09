@@ -84,7 +84,8 @@ public class RuntimeProposalMessageProcessor implements MqMessageHandler {
                                     result.sqlAuditId(),
                                     result.toolName(),
                                     result.confirmationRef(),
-                                    result.taskId() == null ? proposal.taskId() : result.taskId()));
+                                    result.taskId() == null ? proposal.taskId() : result.taskId(),
+                                    result.skippable()));
             try {
                 MessagePublisherPort.PublishResult published =
                         publisher.publish(

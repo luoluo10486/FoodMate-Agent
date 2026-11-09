@@ -51,7 +51,7 @@ Java 已经具备以下控制面能力：
 | `V1SkipCommand` | Java → Runtime | `run_id`、`dispatch_id`、`proposal_id`、`invocation_id`、`proposal_request_hash`、`reason` |
 | `V1RunEvent` | Runtime → Java | `run_id`、`dispatch_id`、`attempt`、`event_id`、`event_seq`、`request_id`、`trace_id`、`request_hash`、`event_type`、`payload` |
 | `V1ToolProposal` | Runtime → Java | `proposal_id`、`request_hash`、`run_id`、`proposal_type`、`requires_confirmation`、`tool_name`、`input`、`payload` |
-| `V1ToolResult` | Java → Runtime | `proposal_id`、`request_hash`、`run_id`、`invocation_id`、`status`、`error_code`、`rows` |
+| `V1ToolResult` | Java → Runtime | `proposal_id`、`request_hash`、`run_id`、`invocation_id`、`status`、`error_code`、`rows`；Phase 2 增加可选 `task_id`、`skippable` |
 
 Java 构造器当前强制 `schema_version=v1`，run/dispatch/request/hash/event_id 等标识不能为空，`attempt` 和 `event_seq` 必须为正数。
 
@@ -182,11 +182,12 @@ Topic 和 consumer group 只允许 `[a-zA-Z0-9_-]+`；禁止点号。该约束�
 
 ### 5.2 当前 consumer group
 
-当前 Java event/proposal group：
+当前 Java event/proposal/result group：
 
 ```text
 foodmate-java-agent-event-v1
 foodmate-java-agent-proposal-v1
+foodmate-java-agent-result-v1
 ```
 
 当前 Python command/result/knowledge group：
@@ -258,4 +259,14 @@ Phase 1 验收补充：
 - 健康接口返回 `JavaRuntimeHealthResponse`，不再使用控制器 `Map`，满足 API typed payload 和 ArchUnit 边界规则。
 - `JavaRuntimeAcceptedResponse` 使用 `SnakeCaseStrategy`，保证 HTTP 接受响应继续输出 `run_id`、`dispatch_id` 等 V1 字段。
 - 默认配置 `FOODMATE_JAVA_RUNTIME_ENABLED=false`；灰度启用前必须使用独立 Java command consumer group，并确认 Python 正式 group 不会同时消费同一批命令。
+
+## 9. Phase 2 首个迭代基线增量
+
+本次实际代码已把 Java Runtime 从协议壳推进到固定状态机和工具结果回环：
+
+- `foodmate-application/src/main/java/com/foodmate/application/runtime/engine/` 提供 Runtime 节点、执行上下文和状态机；工具执行仍由既有 `ToolGatewayService` 仲裁。
+- `JavaRuntimeResultMessageProcessor` 消费 `foodmate-agent-result-v1`，与 `RuntimeProposalMessageProcessor` 形成 proposal/result 回环；结果按 `proposal_id` 幂等处理。
+- `V1RunCommand.AuthorizedContext` 支持 calculator、food log、meal plan、plan validator 请求的可选结构化字段；缺失字段仍序列化为兼容的旧协议形态。
+- checkpoint 事件使用 `tool_wait` 节点和任务 ID 集合，跳过事件允许 `WAITING_RESULT -> SKIPPED`；完整多任务恢复和确认后的跨 dispatch 接回留在下一迭代。
+- `docker/.env.example`、`docker/compose.yml` 和 `docker/rocketmq/init-topics.sh` 已登记 Java result consumer group，避免 RocketMQ 禁止自动建组时启动失败。
 

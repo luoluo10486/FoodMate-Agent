@@ -6,6 +6,7 @@ import com.foodmate.application.retention.messaging.DataRetentionResultMessagePr
 import com.foodmate.application.runtime.port.out.MessagePublisherPort;
 import com.foodmate.application.runtime.port.out.RuntimeClientPort;
 import com.foodmate.application.runtime.processor.JavaRuntimeCommandMessageProcessor;
+import com.foodmate.application.runtime.processor.JavaRuntimeResultMessageProcessor;
 import com.foodmate.application.runtime.processor.RuntimeEventMessageProcessor;
 import com.foodmate.application.runtime.processor.RuntimeProposalMessageProcessor;
 import com.foodmate.application.runtime.service.RuntimeDlqService;
@@ -150,6 +151,23 @@ public class RuntimeRocketMqConfiguration {
                 settings.nameServer(),
                 group,
                 settings.commandTopic(),
+                settings.consumerMaxRetries(),
+                processor);
+    }
+
+    /** 消费 Java Tool Gateway 回传结果；与命令 consumer 使用独立 group，避免相互抢消息。 */
+    @Bean(initMethod = "start", destroyMethod = "close")
+    @ConditionalOnProperty(name = "foodmate.runtime.java.enabled", havingValue = "true")
+    RocketMqConsumerContainer javaRuntimeResultConsumer(
+            RocketMqSettings settings,
+            JavaRuntimeResultMessageProcessor processor,
+            @Value(
+                            "${foodmate.runtime.rocketmq.java-result-consumer-group:foodmate-java-agent-result-v1}")
+                    String group) {
+        return RocketMqConsumerContainer.concurrent(
+                settings.nameServer(),
+                group,
+                settings.resultTopic(),
                 settings.consumerMaxRetries(),
                 processor);
     }

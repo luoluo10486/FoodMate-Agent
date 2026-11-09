@@ -68,7 +68,17 @@ public record V1RunCommand(
             @JsonProperty("sql_read_request") SqlReadRequest sqlReadRequest,
             @JsonProperty("knowledge_scope") String knowledgeScope,
             @JsonProperty("food_log_writer_authorized") boolean foodLogWriterAuthorized,
-            @JsonProperty("meal_plan_writer_authorized") boolean mealPlanWriterAuthorized) {
+            @JsonProperty("meal_plan_writer_authorized") boolean mealPlanWriterAuthorized,
+            @JsonProperty("calculator_request") @JsonInclude(JsonInclude.Include.NON_EMPTY)
+                    JsonNode calculatorRequest,
+            @JsonProperty("food_log_writer_request") @JsonInclude(JsonInclude.Include.NON_EMPTY)
+                    JsonNode foodLogWriterRequest,
+            @JsonProperty("meal_plan_writer_request") @JsonInclude(JsonInclude.Include.NON_EMPTY)
+                    JsonNode mealPlanWriterRequest,
+            @JsonProperty("plan_validator_request") @JsonInclude(JsonInclude.Include.NON_EMPTY)
+                    JsonNode planValidatorRequest,
+            @JsonProperty("tool_results") @JsonInclude(JsonInclude.Include.NON_EMPTY)
+                    List<JsonNode> toolResults) {
         public AuthorizedContext(
                 String sessionId,
                 String timezone,
@@ -91,7 +101,44 @@ public record V1RunCommand(
                     sqlReadRequest,
                     knowledgeScope,
                     foodLogWriterAuthorized,
-                    false);
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
+                    List.of());
+        }
+
+        /** 保持已有控制面构造方式兼容。 */
+        public AuthorizedContext(
+                String sessionId,
+                String timezone,
+                String locale,
+                String toolContractVersion,
+                List<RecentMessage> recentMessages,
+                SessionSummary sessionSummary,
+                List<MemoryContext> longTermMemories,
+                SqlReadRequest sqlReadRequest,
+                String knowledgeScope,
+                boolean foodLogWriterAuthorized,
+                boolean mealPlanWriterAuthorized) {
+            this(
+                    sessionId,
+                    timezone,
+                    locale,
+                    toolContractVersion,
+                    recentMessages,
+                    sessionSummary,
+                    longTermMemories,
+                    sqlReadRequest,
+                    knowledgeScope,
+                    foodLogWriterAuthorized,
+                    mealPlanWriterAuthorized,
+                    null,
+                    null,
+                    null,
+                    null,
+                    List.of());
         }
 
         public AuthorizedContext(
@@ -115,12 +162,18 @@ public record V1RunCommand(
                     sqlReadRequest,
                     knowledgeScope,
                     false,
-                    false);
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
+                    List.of());
         }
 
         public AuthorizedContext {
             recentMessages = recentMessages == null ? List.of() : List.copyOf(recentMessages);
             longTermMemories = longTermMemories == null ? List.of() : List.copyOf(longTermMemories);
+            toolResults = toolResults == null ? List.of() : List.copyOf(toolResults);
         }
     }
 

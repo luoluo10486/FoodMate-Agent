@@ -39,6 +39,13 @@ class V1IntentTaskTest {
                 () -> V1IntentTask.validatePlan(List.of(first, second)));
     }
 
+    @Test
+    void allowsWaitingResultToBeSkipped() {
+        assertEquals(
+                true,
+                V1TaskEvent.canTransition(V1TaskEvent.State.WAITING_RESULT, "run.task_skipped"));
+    }
+
     private String taskJson(String taskId, int order, List<String> dependencies) throws Exception {
         ObjectNode task = mapper.createObjectNode();
         task.put("task_id", taskId);

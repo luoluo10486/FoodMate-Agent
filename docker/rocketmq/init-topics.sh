@@ -117,6 +117,7 @@ for group in \
     "CID_DefaultHeartBeatSyncerTopic" \
     "${GROUP_JAVA_AGENT_EVENT:-foodmate-java-agent-event-v1}" \
     "${GROUP_JAVA_AGENT_PROPOSAL:-foodmate-java-agent-proposal-v1}" \
+    "${GROUP_JAVA_AGENT_RESULT:-foodmate-java-agent-result-v1}" \
     "${GROUP_PYTHON_AGENT_COMMAND:-foodmate-python-agent-command-v1}" \
     "${GROUP_PYTHON_AGENT_RESULT:-foodmate-python-agent-result-v1}" \
     "${GROUP_PYTHON_KNOWLEDGE_INDEX:-foodmate-python-knowledge-index-v1}" \

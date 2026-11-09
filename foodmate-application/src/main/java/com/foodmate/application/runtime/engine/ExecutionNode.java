@@ -1,0 +1,101 @@
+package com.foodmate.application.runtime.engine;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.foodmate.shared.runtime.V1IntentTask;
+import com.foodmate.shared.runtime.V1RunCommand;
+import com.foodmate.shared.runtime.V1ToolProposal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+
+/** 把固定路由转换为 Java Tool Gateway 可接受的 V1 提案。 */
+public final class ExecutionNode implements RuntimeNode<V1ToolProposal> {
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    @Override
+    public NodeResult<V1ToolProposal> execute(RuntimeExecutionContext context) {
+        V1ToolProposal proposal = proposal(context);
+        context.pendingProposal(proposal);
+        return new NodeResult<>("tool_wait", proposal, false);
+    }
+
+    public V1ToolProposal proposal(RuntimeExecutionContext context) {
+        RouterNode.Route route = context.route();
+        V1RunCommand command = context.command();
+        V1IntentTask task = context.tasks().isEmpty() ? null : context.tasks().getFirst();
+        JsonNode authorized = mapper.valueToTree(command.authorizedContext());
+        JsonNode request = authorized.get(requestField(route.toolName()));
+        String invocationId = text(request, "invocation_id");
+        if (invocationId == null)
+            invocationId = route.toolName() + "_" + digest(command.message().content());
+        String statement = text(request, "statement");
+        if (statement == null) statement = "";
+        JsonNode input = input(route, command, request, statement);
+        String idempotencyKey = text(request, "idempotency_key");
+        if (idempotencyKey == null) idempotencyKey = route.toolName() + "_" + digest(invocationId);
+        String confirmationRef = text(request, "confirmation_ref");
+        return new V1ToolProposal(
+                "v1",
+                "prop_" + invocationId,
+                command.requestHash(),
+                command.runId(),
+                route.proposalType(),
+                route.requiresConfirmation(),
+                route.toolName(),
+                confirmationRef,
+                input,
+                new V1ToolProposal.Payload(statement, invocationId, idempotencyKey),
+                command.dispatchId(),
+                command.attempt(),
+                task == null ? null : task.taskId());
+    }
+
+    private JsonNode input(
+            RouterNode.Route route, V1RunCommand command, JsonNode request, String statement) {
+        if (request != null && request.has("input")) return request.get("input");
+        if ("calculator".equals(route.toolName())) {
+            String expression = text(request, "expression");
+            if (expression == null) expression = command.message().content();
+            return mapper.createObjectNode().put("expression", expression);
+        }
+        if ("database_query".equals(route.toolName()))
+            return mapper.createObjectNode().put("candidate_sql", statement);
+        if ("plan_validator".equals(route.toolName()) && request != null && request.has("plan"))
+            return mapper.createObjectNode().set("plan", request.get("plan"));
+        return request == null ? mapper.createObjectNode() : request;
+    }
+
+    private String requestField(String toolName) {
+        return switch (toolName) {
+            case "calculator" -> "calculator_request";
+            case "database_query" -> "sql_read_request";
+            case "food_log_writer" -> "food_log_writer_request";
+            case "meal_plan.save_plan" -> "meal_plan_writer_request";
+            case "plan_validator" -> "plan_validator_request";
+            default -> "tool_request";
+        };
+    }
+
+    private static String text(JsonNode node, String field) {
+        if (node == null || !node.isObject()) return null;
+        String value = node.path(field).asText(null);
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    private static String digest(String value) {
+        try {
+            return HexFormatHolder.HEX
+                    .formatHex(
+                            MessageDigest.getInstance("SHA-256")
+                                    .digest(value.getBytes(StandardCharsets.UTF_8)))
+                    .substring(0, 24);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 不可用", exception);
+        }
+    }
+
+    private static final class HexFormatHolder {
+        private static final java.util.HexFormat HEX = java.util.HexFormat.of();
+    }
+}

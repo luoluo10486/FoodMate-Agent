@@ -4,7 +4,7 @@
 
 - Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
-- Phase 2 状态机和工具链：待实施。
+- Phase 2 状态机和工具链：首个可运行迭代已完成，提交说明为 `feat(runtime): 建立Agent状态机与工具回环`；已通过 shared/application 受影响测试、全量 verify 和阿里代码规范门禁。完整多任务恢复、真实模型驱动的 planner/composer 和确认后的跨 dispatch 恢复仍列为 Phase 2 后续迭代，不提前标记完成。
 - Phase 3 模型和成本治理：待实施。
 - Phase 4 RAG 和知识 Worker：待实施。
 - Phase 5 灰度切换和 Python 下线：待实施。
@@ -242,11 +242,37 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - SQL planner 与 AST guard 接入；
 - 多任务串行调度和恢复。
 
-验收：
+本次迭代实际产物：
 
-- calculation、nutrition、record、planning、knowledge_qna 五类 deterministic 场景通过；
-- 工具确认、拒绝、跳过、超时和重试行为与 Python 快照一致；
-- 失败恢复不会重复执行已完成 invocation。
+- `foodmate-application/.../runtime/engine/RuntimeStateMachine` 固化 `router -> planner -> context_assembler -> execution -> tool_wait -> composer -> eval` 顺序；节点只能沿固定边推进，简单请求继续保持 Phase 1 的兼容事件链。
+- `RouterNode`、`PlannerNode`、`ContextAssemblerNode`、`ExecutionNode`、`ComposerNode`、`EvalNode` 和 `RuntimeExecutionContext` 已加入 application 层。路由使用授权上下文和确定性规则，Runtime 不直接访问业务表或绕过 Tool Gateway。
+- `V1ToolProposal` 通过既有 `RuntimeProposalMessageProcessor` 进入 `ToolGatewayService`；新增 `JavaRuntimeResultMessageProcessor` 消费 result topic，把 `V1ToolResult` 回送状态机，支持成功、失败、确认等待、幂等重投和终态摘要。
+- checkpoint 事件包含 `checkpoint_version`、`checkpoint_digest`、`current_node`、任务状态集合和结果摘要；`V1TaskEvent` 增加 `WAITING_RESULT -> SKIPPED`，跳过路径输出 `run.task_skipped` 和部分完成摘要。
+- `V1RunCommand.AuthorizedContext` 增加计算、写入、计划校验和工具结果的可选结构化请求字段；`V1ToolResult` 增加 `skippable` 并保持旧构造器兼容。
+- RocketMQ 增加 Java result consumer 和 `foodmate-java-agent-result-v1` group；`docker/.env.example`、Compose 和 topic 初始化脚本同步更新，默认 Java Runtime 仍关闭。
+- 新增状态机、结果 consumer 和 shared 状态迁移测试，覆盖 calculator 工具提案、结果回环、跳过、幂等结果和非法消息。
+
+本次迭代验收：
+
+- calculation、analysis/nutrition、record、planning 的确定性工具入口可以产生 V1 提案并等待 Java 结果；无工具的 knowledge_qna 走兼容完成链。
+- 工具结果成功、失败、确认等待和用户跳过均有稳定事件序列；重复结果按 `proposal_id` 吸收，不重复产出终态。
+- SQL 只读、AST guard、授权、幂等和审计继续由既有 `ToolGatewayService` 负责，本迭代没有复制业务规则。
+
+后续 Phase 2 迭代前置项：
+
+- 从 `recovery_context` 重建多任务计划并按依赖串行推进；当前状态机只生成单个确定性任务，恢复服务的 checkpoint 对账能力保持不变。
+- 将确认后的 proposal 通过新 dispatch 完整接回 Runtime，并补充拒绝、超时、预算扩展和 approval replay 的契约测试。
+- 接入 Phase 3 的 ChatModel port 后，再把 planner/composer/eval 从确定性规则升级为受预算约束的模型节点。
+
+验证命令：
+
+```powershell
+.\mvnw.cmd spotless:apply
+.\mvnw.cmd -pl foodmate-application -am test
+.\mvnw.cmd verify -Palibaba-code-style
+```
+
+结果：shared 15 项、application 293 项测试通过；全量 reactor verify 通过，Spotless、Alibaba Checkstyle、ArchUnit 均通过。RocketMQ/Docker 配置改动通过 bootstrap 编译验证；外部 Broker 集成测试按仓库环境规则未在本次本地门禁中启用。
 
 ### Phase 3：模型和成本治理（1 至 2 个迭代）
 
