@@ -559,19 +559,17 @@ public final class RuntimeStateMachine {
 
     private void emit(RuntimeExecutionContext context, String type, JsonNode payload) {
         V1RunCommand command = context.command();
+        long eventSequence = context.nextEventSequence();
+        String eventId =
+                digest(command.dispatchId() + ":" + eventSequence).substring("sha256:".length());
         V1RunEvent event =
                 new V1RunEvent(
                         SCHEMA_VERSION,
                         command.runId(),
                         command.dispatchId(),
                         command.attempt(),
-                        "java-"
-                                + command.dispatchId()
-                                + "-"
-                                + context.lastEventSequence()
-                                + "-"
-                                + type.replace('.', '_'),
-                        context.nextEventSequence(),
+                        eventId,
+                        eventSequence,
                         command.requestId(),
                         command.traceId(),
                         command.requestHash(),

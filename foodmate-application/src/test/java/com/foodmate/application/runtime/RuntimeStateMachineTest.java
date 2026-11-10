@@ -94,6 +94,21 @@ class RuntimeStateMachineTest {
     }
 
     @Test
+    void generatedEventIdsFitDatabaseColumnAndRemainStableOnRedelivery() throws Exception {
+        var command = command("20 * 1.1", calculatorRequest("20 * 1.1"));
+
+        assertEquals("waiting_result", service.dispatch(command).status());
+        List<String> originalIds = eventIds();
+
+        assertTrue(originalIds.stream().allMatch(eventId -> eventId.length() <= 64));
+        assertEquals(originalIds.size(), originalIds.stream().distinct().count());
+
+        assertEquals("waiting_result", service.dispatch(command).status());
+        List<String> allIds = eventIds();
+        assertEquals(originalIds, allIds.subList(originalIds.size(), allIds.size()));
+    }
+
+    @Test
     void pendingProposalCanBeSkippedAndProducesPartialCompletion() throws Exception {
         var command = command("20 * 1.1", calculatorRequest("20 * 1.1"));
         service.dispatch(command);
@@ -373,7 +388,7 @@ class RuntimeStateMachineTest {
         return new V1RunCommand(
                 "v1",
                 "1001",
-                "dispatch-1",
+                "dsp_0123456789abcdef0123456789abcdef",
                 1,
                 "request-1",
                 "trace-1",
@@ -492,6 +507,20 @@ class RuntimeStateMachineTest {
                             try {
                                 return mapper.readValue(request.body(), V1RunEvent.class)
                                         .eventType();
+                            } catch (Exception exception) {
+                                throw new AssertionError(exception);
+                            }
+                        })
+                .toList();
+    }
+
+    private List<String> eventIds() throws Exception {
+        return published.stream()
+                .filter(request -> "event-topic".equals(request.topic()))
+                .map(
+                        request -> {
+                            try {
+                                return mapper.readValue(request.body(), V1RunEvent.class).eventId();
                             } catch (Exception exception) {
                                 throw new AssertionError(exception);
                             }

@@ -435,7 +435,8 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - [x] `Java控制面工程设计.md`、`Agent运行架构.md`、`系统设计与技术方案.md`、`Python智能体运行时设计.md` 明确迁移前双运行时内容仅用于历史对账，当前实现统一指向 Java Runtime。
 - [x] `路线图.md`、`测试策略.md` 和 `ADR-0005-RocketMQ异步主通道.md` 将当前 RocketMQ 方向、契约、测试和执行入口统一为 Java 控制面、Java Runtime 与 Java Knowledge Worker；LangGraph 不再作为新增实现依据。
 - [x] 保留迁移基线、历史测试和执行记录，不删除用于回滚审计的旧事实；当前架构入口统一指向本方案和 `架构总览.md`。
-- [ ] Docker Engine 恢复后补跑 Java-only Compose、RocketMQ、Milvus/MinIO 和真实模型 smoke；本次尝试启动 Docker Desktop，但 `com.docker.service` 无法由当前会话打开，未伪造通过结果。
+- [x] Docker Desktop 通过保留旧 socket 父目录并重建运行目录恢复，Engine 状态为 `running`。Java-only Compose 启动、RocketMQ 消费组就绪及 deterministic E2E 均通过；E2E 产生 12 个持久化事件，`run.completed` 成功且 `Last-Event-ID` 回放返回终态事件。
+- [ ] Milvus 集成、知识文档 MinIO 对象链路和真实模型 provider smoke 仍待验证；本轮未调用真实模型 provider。
 
 本次文档口径收口验证：
 
@@ -444,7 +445,23 @@ git diff --check
 rg -n "当前.*Python Runtime|Python Agent Runtime 是唯一|Java/Python 目标正式" docxs/架构 docxs/项目/路线图.md docxs/测试/测试策略.md
 ```
 
-结果：文档变更无空白错误；旧 Python/LangGraph 内容均明确标记为历史或迁移基线，当前入口指向 Java 改造方案。Java 全量门禁沿用 2026-11-10 `verify -Palibaba-code-style` 结果；真实依赖 smoke 继续受 Docker Engine 状态限制。
+结果：文档变更无空白错误；旧 Python/LangGraph 内容均明确标记为历史或迁移基线，当前入口指向 Java 改造方案。2026-11-10 全量 `verify -Palibaba-code-style` 和 deterministic E2E 均通过；Milvus、知识文档 MinIO 和真实模型 provider smoke 仍待验证。
+
+本次补充：Runtime 事件标识长度修复与确定性端到端验证
+
+- `V4__m1_3_runtime_v2.sql` 中 `runtime_event_inbox_v2.event_id` 的存储长度为 `VARCHAR(64)`；原事件标识拼接 dispatch、序号和事件类型后可能超过列长度，导致事件投影失败。
+- `RuntimeStateMachine` 现在以 `dispatch_id:event_seq` 计算 SHA-256，并使用 64 位十六进制摘要作为 `event_id`；事件序号仍独立递增，同一 dispatch 重投会得到相同标识。
+- `RuntimeStateMachineTest` 增加回归断言，覆盖标识长度、同一 dispatch 内唯一性和重投稳定性。
+- 新镜像上的 deterministic E2E 验证了注册、AgentRun 执行、12 个事件持久化、SSE 终态和 `Last-Event-ID` 回放；测试 Session 已软删除，原 Runtime 环境配置已恢复。
+
+本次验证：
+
+```powershell
+.\mvnw.cmd verify -Palibaba-code-style
+.\script\local\deterministic-agent-e2e.ps1
+```
+
+结果：全量 Maven reactor、Spotless、Alibaba Checkstyle 和 ArchUnit 通过；`RuntimeStateMachineTest` 7 项通过。deterministic E2E 状态为 `passed`，12 个持久化事件均通过 API 查询，回放返回 1 个终态事件。真实模型 provider、Milvus 和知识文档对象存储 smoke 未运行。
 
 ## 6. 配置和部署改造
 
