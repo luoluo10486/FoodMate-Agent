@@ -65,11 +65,12 @@ public interface KnowledgeMapper {
             @Param("size") long size);
 
     @Insert(
-            "WITH source AS (SELECT CAST(#{payload} AS jsonb) AS requested_payload), base AS (SELECT requested_payload,COALESCE((SELECT payload_json FROM knowledge_index_outbox WHERE item_id=#{itemId} AND topic='foodmate-knowledge-index-v1' ORDER BY outbox_id DESC LIMIT 1),'{}'::jsonb) AS previous_payload FROM source), merged AS (SELECT requested_payload,CASE WHEN requested_payload='{}'::jsonb THEN previous_payload ELSE previous_payload || requested_payload END AS payload FROM base) INSERT INTO knowledge_index_outbox(outbox_id,item_id,topic,payload_json) SELECT #{outboxId},#{itemId},'foodmate-knowledge-index-v1',jsonb_set(payload,'{attempt}',CASE WHEN requested_payload='{}'::jsonb THEN '1'::jsonb WHEN jsonb_exists(payload,'attempt') THEN payload->'attempt' ELSE '1'::jsonb END,true) FROM merged")
+            "WITH source AS (SELECT CAST(#{payload} AS jsonb) AS requested_payload), base AS (SELECT requested_payload,COALESCE((SELECT payload_json FROM knowledge_index_outbox WHERE item_id=#{itemId} AND topic=#{topic} ORDER BY outbox_id DESC LIMIT 1),'{}'::jsonb) AS previous_payload FROM source), merged AS (SELECT requested_payload,CASE WHEN requested_payload='{}'::jsonb THEN previous_payload ELSE previous_payload || requested_payload END AS payload FROM base) INSERT INTO knowledge_index_outbox(outbox_id,item_id,topic,payload_json) SELECT #{outboxId},#{itemId},#{topic},jsonb_set(payload,'{attempt}',CASE WHEN requested_payload='{}'::jsonb THEN '1'::jsonb WHEN jsonb_exists(payload,'attempt') THEN payload->'attempt' ELSE '1'::jsonb END,true) FROM merged")
     void insertIndexOutbox(
             @Param("outboxId") long outboxId,
             @Param("itemId") long itemId,
-            @Param("payload") String payload);
+            @Param("payload") String payload,
+            @Param("topic") String topic);
 
     @Update(
             "UPDATE knowledge_documents SET visibility=#{visibility},is_deleted=(#{visibility}='deleted'),deleted_at=CASE WHEN #{visibility}='deleted' THEN CURRENT_TIMESTAMP ELSE NULL END,deleted_by=CASE WHEN #{visibility}='deleted' THEN #{operatorId} ELSE NULL END,updated_by=#{operatorId},updated_at=CURRENT_TIMESTAMP WHERE document_id=#{documentId} AND (#{visibility}<>'published' OR (status='indexed' AND is_deleted=FALSE AND current_version=TRUE))")
@@ -87,11 +88,12 @@ public interface KnowledgeMapper {
     int isPublicPublished(@Param("documentId") long documentId, @Param("version") String version);
 
     @Insert(
-            "INSERT INTO knowledge_visibility_outbox(outbox_id,document_id,topic,payload_json) VALUES(#{outboxId},#{documentId},'foodmate-knowledge-visibility-v1',CAST(#{payload} AS jsonb))")
+            "INSERT INTO knowledge_visibility_outbox(outbox_id,document_id,topic,payload_json) VALUES(#{outboxId},#{documentId},#{topic},CAST(#{payload} AS jsonb))")
     void insertVisibilityOutbox(
             @Param("outboxId") long outboxId,
             @Param("documentId") long documentId,
-            @Param("payload") String payload);
+            @Param("payload") String payload,
+            @Param("topic") String topic);
 
     @Select(
             "SELECT outbox_id AS outboxId,item_id AS itemOrDocumentId,topic,payload_json::text AS payload FROM knowledge_index_outbox WHERE status='pending' AND available_at<=CURRENT_TIMESTAMP AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP) ORDER BY outbox_id LIMIT #{limit}")
@@ -207,12 +209,13 @@ public interface KnowledgeMapper {
             @Param("version") String version);
 
     @Update(
-            "WITH candidate AS (SELECT outbox_id FROM knowledge_index_outbox WHERE item_id=#{itemId} AND topic='foodmate-knowledge-index-v1' AND status='published' AND CASE WHEN payload_json->>'attempt' ~ '^[1-3]$' THEN (payload_json->>'attempt')::int ELSE 1 END=(#{attempt} - 1) ORDER BY outbox_id DESC LIMIT 1) UPDATE knowledge_index_outbox AS outbox SET status='pending',attempt_count=0,available_at=CURRENT_TIMESTAMP + (#{delaySeconds} * INTERVAL '1 second'),owner_token=NULL,lease_until=NULL,last_error=#{errorCode},payload_json=jsonb_set(outbox.payload_json,'{attempt}',to_jsonb(#{attempt}::int),true),updated_at=CURRENT_TIMESTAMP FROM candidate WHERE outbox.outbox_id=candidate.outbox_id")
+            "WITH candidate AS (SELECT outbox_id FROM knowledge_index_outbox WHERE item_id=#{itemId} AND topic=#{topic} AND status='published' AND CASE WHEN payload_json->>'attempt' ~ '^[1-3]$' THEN (payload_json->>'attempt')::int ELSE 1 END=(#{attempt} - 1) ORDER BY outbox_id DESC LIMIT 1) UPDATE knowledge_index_outbox AS outbox SET status='pending',attempt_count=0,available_at=CURRENT_TIMESTAMP + (#{delaySeconds} * INTERVAL '1 second'),owner_token=NULL,lease_until=NULL,last_error=#{errorCode},payload_json=jsonb_set(outbox.payload_json,'{attempt}',to_jsonb(#{attempt}::int),true),updated_at=CURRENT_TIMESTAMP FROM candidate WHERE outbox.outbox_id=candidate.outbox_id")
     int requeueIndexOutbox(
             @Param("itemId") long itemId,
             @Param("attempt") int attempt,
             @Param("delaySeconds") int delaySeconds,
-            @Param("errorCode") String errorCode);
+            @Param("errorCode") String errorCode,
+            @Param("topic") String topic);
 
     @Update(
             "UPDATE knowledge_import_jobs j SET status=CASE WHEN EXISTS(SELECT 1 FROM knowledge_import_items i WHERE i.job_id=j.job_id AND i.index_status IN ('pending','parsing','parsed','indexing')) THEN 'indexing' WHEN NOT EXISTS(SELECT 1 FROM knowledge_import_items i WHERE i.job_id=j.job_id AND i.index_status='indexed') THEN 'failed' WHEN EXISTS(SELECT 1 FROM knowledge_import_items i WHERE i.job_id=j.job_id AND i.index_status='index_failed') THEN 'partial_failed' ELSE 'completed' END,token_count=(SELECT COALESCE(SUM(i.token_count),0) FROM knowledge_import_items i WHERE i.job_id=j.job_id),cost_amount=(SELECT COALESCE(SUM(i.cost_amount),0) FROM knowledge_import_items i WHERE i.job_id=j.job_id),updated_at=CURRENT_TIMESTAMP,completed_at=CASE WHEN NOT EXISTS(SELECT 1 FROM knowledge_import_items i WHERE i.job_id=j.job_id AND i.index_status IN ('pending','parsing','parsed','indexing')) THEN COALESCE(j.completed_at,CURRENT_TIMESTAMP) ELSE NULL END WHERE j.job_id=(SELECT job_id FROM knowledge_import_items WHERE item_id=#{itemId})")

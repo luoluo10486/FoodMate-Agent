@@ -399,6 +399,7 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - `KnowledgeIndexWorkerService` 通过 `ObjectStoragePort` 读取 MinIO 对象，经 `ModelInvocationService` 执行 Embedding 批处理，执行批次 token/cost 限制、向量数量/维度校验和索引 upsert；对象 key 仅允许 `knowledge/` 命名空间，租户和 scope 固定校验为公共已发布范围。
 - `KnowledgeVectorIndexPort` 由 `MemoryKnowledgeVectorIndex` 和 `MilvusKnowledgeVectorIndex` 实现。内存实现用于默认本地运行和契约测试；Milvus 实现使用 Java SDK 2.6.9，复用 `embedding_id`、`vector` 及动态 metadata 字段，启动时校验 collection、维度和 embedding identity，并支持过滤检索、可见性更新、版本删除和重复清理。
 - `KnowledgeIndexWorkerMessageProcessor`、`KnowledgeVisibilityMessageProcessor`、`KnowledgePurgeWorkerMessageProcessor` 接入对应 RocketMQ topic；索引结果继续由既有 `KnowledgeIndexResultMessageProcessor` 幂等回写。索引消息 payload 补充 `title`、`object_key`、`scope`、`tenant_id`、`trace_id` 和 `embedding_model`，结果保留安全分块引用字段。
+- Knowledge Index/Visibility Outbox 持久化的 topic 与对应消费者共用同一配置项；索引失败重投也按该 topic 定位原始已发布消息，避免 Compose 覆盖 topic 后生产和消费订阅不一致。
 - `foodmate.knowledge.java.enabled` 控制三个 Java knowledge consumer，阶段早期默认 `false`；Phase 5 已在 Compose 和 Java 配置中默认启用。正式 group 使用 `foodmate-java-knowledge-index-v1`、`foodmate-java-knowledge-visibility-v1` 和 `foodmate-java-knowledge-purge-v1`；`foodmate.rag.java-index.backend` 默认 `memory`，选择 `milvus` 时必须把 RAG mode 设为 `local` 并配置 URI、database、collection、token 和维度。
 - 既有 `KnowledgeSearchService` 继续只返回公共已发布引用，并再次通过 PostgreSQL 权威状态校验；内存和 Milvus 实现均输出相同的 `document_id`、`citation_id`、`title`、`version`、`section_path`、`snippet` 字段。DLQ/item retry 仍由已有 outbox 状态和消息重试机制承接，本阶段没有新增绕过 application 边界的重放入口。
 
@@ -438,6 +439,7 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - [x] Docker Desktop 通过保留旧 socket 父目录并重建运行目录恢复，Engine 状态为 `running`。Java-only Compose 启动、RocketMQ 消费组就绪及 deterministic E2E 均通过；E2E 产生 12 个持久化事件，`run.completed` 成功且 `Last-Event-ID` 回放返回终态事件。
 - [x] 营养目录 Milvus collection 创建、1000 条 deterministic upsert、单次 flush、向量索引行数和真实语义查询均已通过；集成测试使用独立 collection 并在结束时清理。
 - [x] 真实 MinIO 对象读写、Java `KnowledgeIndexWorkerService` deterministic 索引、可见性、搜索、重复索引、purge 和对象清理已通过 opt-in smoke。
+- [x] Knowledge Index/Visibility Outbox 写入和索引失败重投使用与 RocketMQ consumer 相同的 topic 配置；SQL 契约与 Repository 配置覆盖测试通过。
 - [ ] 管理端 HTTP 上传、PostgreSQL Outbox、RocketMQ Knowledge Worker 与索引结果回写的完整业务闭环，以及真实模型 provider smoke 仍待验证；本轮未调用云模型。
 
 本次文档口径收口验证：
@@ -515,6 +517,18 @@ $env:MINIO_IT_ENABLED = "true"
 ```
 
 结果：`MinioKnowledgeIndexIntegrationTest` 1 项通过；全量 Maven reactor `verify -Palibaba-code-style` 成功，Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。全量门禁中真实 MinIO smoke 已运行；Milvus 集成测试及数据库依赖测试因对应 opt-in 环境变量未启用而跳过。
+
+本次继续迭代：Knowledge Outbox topic 配置一致性
+
+- 修复 `KnowledgeMapper` 在 Index/Visibility Outbox 写入时写死默认 topic、索引失败重试时也只查询默认 topic 的问题。`KnowledgeRepositoryAdapter` 现在使用与 Java consumer 一致的 `foodmate.knowledge.rocketmq.index-topic` 和 `visibility-topic` 配置，初次上传、手工重试、重索引、自动失败重投和可见性 Outbox 均保持 topic 一致。
+- 增加 Mapper SQL 契约断言，确保 Outbox 写入和自动重试绑定配置 topic；增加 Repository 覆盖配置测试。生产默认 topic 和既有消息格式不变。
+- 本次定向验证：
+
+```powershell
+.\mvnw.cmd -pl foodmate-infra -am '-Dtest=KnowledgeRepositoryAdapterTest,KnowledgeMapperContractTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+```
+
+结果：定向测试 13 项通过；全量 `verify -Palibaba-code-style` 通过，shared 15、application 338、infra 136（22 项 opt-in 测试跳过）、api 100、bootstrap 64（42 项 opt-in 测试跳过），Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。无付费参数的 `real-rag-e2e.ps1` 预检未登录、上传或调用模型，因当前运行配置不满足云路由要求而以 `RAG_E2E_FAILED` 结束。该修复消除 topic 覆盖时 producer/outbox 与 consumer 失配的配置缺陷，但不替代管理端 HTTP 上传、PostgreSQL Outbox、RocketMQ Worker 和结果回写的完整真实依赖闭环验证；本轮没有调用云模型。
 
 ## 6. 配置和部署改造
 

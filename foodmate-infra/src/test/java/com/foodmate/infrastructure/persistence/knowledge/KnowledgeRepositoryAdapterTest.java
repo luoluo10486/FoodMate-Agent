@@ -22,6 +22,19 @@ class KnowledgeRepositoryAdapterTest {
     private final KnowledgeRepositoryAdapter adapter = new KnowledgeRepositoryAdapter(mapper, ids);
 
     @Test
+    void outboxRowsUseConfiguredRocketMqTopics() {
+        KnowledgeRepositoryAdapter configuredAdapter =
+                new KnowledgeRepositoryAdapter(
+                        mapper, ids, "knowledge-index-test-v1", "knowledge-visibility-test-v1");
+
+        configuredAdapter.insertIndexOutbox(903L, 11L, "{}");
+        configuredAdapter.insertVisibilityOutbox(904L, 12L, "{}");
+
+        verify(mapper).insertIndexOutbox(903L, 11L, "{}", "knowledge-index-test-v1");
+        verify(mapper).insertVisibilityOutbox(904L, 12L, "{}", "knowledge-visibility-test-v1");
+    }
+
+    @Test
     void indexedResultUpdatesAuthorityAndCreatesOneProgressEvent() {
         when(mapper.resultMatchesItem(11L, 12L, "v1")).thenReturn(1);
         when(mapper.resultPayloadHash(11L, "v1", 2)).thenReturn(null);
@@ -143,7 +156,7 @@ class KnowledgeRepositoryAdapterTest {
                 1, adapter.retryItem(11L, 77L, 7L, 903L, "{}"));
 
         verify(mapper).deleteResultInbox(11L);
-        verify(mapper).insertIndexOutbox(903L, 11L, "{}");
+        verify(mapper).insertIndexOutbox(903L, 11L, "{}", "foodmate-knowledge-index-v1");
         verify(mapper).refreshJob(11L);
         verify(mapper)
                 .insertJobEvent(eq(901L), eq(77L), eq(11L), eq("knowledge.index.retry"), any());
@@ -161,7 +174,7 @@ class KnowledgeRepositoryAdapterTest {
                 1, adapter.reindexItem(11L, 77L, 7L, 903L, "{}"));
 
         verify(mapper).deleteResultInbox(11L);
-        verify(mapper).insertIndexOutbox(903L, 11L, "{}");
+        verify(mapper).insertIndexOutbox(903L, 11L, "{}", "foodmate-knowledge-index-v1");
         verify(mapper).refreshJob(11L);
         verify(mapper)
                 .insertJobEvent(eq(901L), eq(77L), eq(11L), eq("knowledge.index.reindex"), any());
@@ -186,8 +199,12 @@ class KnowledgeRepositoryAdapterTest {
         when(mapper.markItemFailed(
                         11L, 12L, "RAG_PARSE_FAILED", "parser rejected the document", 3, "v1"))
                 .thenReturn(1);
-        when(mapper.requeueIndexOutbox(11L, 2, 1, "RAG_PARSE_FAILED")).thenReturn(1);
-        when(mapper.requeueIndexOutbox(11L, 3, 2, "RAG_PARSE_FAILED")).thenReturn(1);
+        when(mapper.requeueIndexOutbox(
+                        11L, 2, 1, "RAG_PARSE_FAILED", "foodmate-knowledge-index-v1"))
+                .thenReturn(1);
+        when(mapper.requeueIndexOutbox(
+                        11L, 3, 2, "RAG_PARSE_FAILED", "foodmate-knowledge-index-v1"))
+                .thenReturn(1);
 
         for (int attempt = 1; attempt <= 3; attempt++) {
             adapter.applyIndexResult(
@@ -207,8 +224,11 @@ class KnowledgeRepositoryAdapterTest {
                     "sha256:attempt-" + attempt);
         }
 
-        verify(mapper).requeueIndexOutbox(11L, 2, 1, "RAG_PARSE_FAILED");
-        verify(mapper).requeueIndexOutbox(11L, 3, 2, "RAG_PARSE_FAILED");
-        verify(mapper, never()).requeueIndexOutbox(11L, 4, 0, "RAG_PARSE_FAILED");
+        verify(mapper)
+                .requeueIndexOutbox(11L, 2, 1, "RAG_PARSE_FAILED", "foodmate-knowledge-index-v1");
+        verify(mapper)
+                .requeueIndexOutbox(11L, 3, 2, "RAG_PARSE_FAILED", "foodmate-knowledge-index-v1");
+        verify(mapper, never())
+                .requeueIndexOutbox(11L, 4, 0, "RAG_PARSE_FAILED", "foodmate-knowledge-index-v1");
     }
 }

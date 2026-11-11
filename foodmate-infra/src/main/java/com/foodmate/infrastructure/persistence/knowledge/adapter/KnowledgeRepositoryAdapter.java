@@ -5,6 +5,8 @@ import com.foodmate.infrastructure.persistence.knowledge.KnowledgeMapper;
 import com.foodmate.shared.id.IdGenerator;
 import com.foodmate.shared.knowledge.enums.KnowledgeDocumentStatus;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Repository;
 
@@ -14,10 +16,26 @@ import org.springframework.stereotype.Repository;
 public class KnowledgeRepositoryAdapter implements KnowledgeRepository {
     private final KnowledgeMapper mapper;
     private final IdGenerator ids;
+    private final String indexTopic;
+    private final String visibilityTopic;
 
-    public KnowledgeRepositoryAdapter(KnowledgeMapper mapper, IdGenerator ids) {
+    @Autowired
+    public KnowledgeRepositoryAdapter(
+            KnowledgeMapper mapper,
+            IdGenerator ids,
+            @Value("${foodmate.knowledge.rocketmq.index-topic:foodmate-knowledge-index-v1}")
+                    String indexTopic,
+            @Value(
+                            "${foodmate.knowledge.rocketmq.visibility-topic:foodmate-knowledge-visibility-v1}")
+                    String visibilityTopic) {
         this.mapper = mapper;
         this.ids = ids;
+        this.indexTopic = indexTopic;
+        this.visibilityTopic = visibilityTopic;
+    }
+
+    public KnowledgeRepositoryAdapter(KnowledgeMapper mapper, IdGenerator ids) {
+        this(mapper, ids, "foodmate-knowledge-index-v1", "foodmate-knowledge-visibility-v1");
     }
 
     public void insertDocument(long documentId, String title, String storageKey, long operatorId) {
@@ -72,7 +90,7 @@ public class KnowledgeRepositoryAdapter implements KnowledgeRepository {
 
     @Override
     public void insertIndexOutbox(long outboxId, long itemId, String payload) {
-        mapper.insertIndexOutbox(outboxId, itemId, payload);
+        mapper.insertIndexOutbox(outboxId, itemId, payload, indexTopic);
     }
 
     @Override
@@ -92,7 +110,7 @@ public class KnowledgeRepositoryAdapter implements KnowledgeRepository {
 
     @Override
     public void insertVisibilityOutbox(long outboxId, long documentId, String payload) {
-        mapper.insertVisibilityOutbox(outboxId, documentId, payload);
+        mapper.insertVisibilityOutbox(outboxId, documentId, payload, visibilityTopic);
     }
 
     @Override
@@ -196,7 +214,8 @@ public class KnowledgeRepositoryAdapter implements KnowledgeRepository {
                                 result.itemId(),
                                 attempt + 1,
                                 1 << (attempt - 1),
-                                result.errorCode())
+                                result.errorCode(),
+                                indexTopic)
                         != 1) {
                     throw new IllegalStateException("knowledge index outbox is missing");
                 }
@@ -313,7 +332,7 @@ public class KnowledgeRepositoryAdapter implements KnowledgeRepository {
             int changed, long itemId, long jobId, long outboxId, String payload, String eventName) {
         if (changed == 1) {
             mapper.deleteResultInbox(itemId);
-            mapper.insertIndexOutbox(outboxId, itemId, payload);
+            mapper.insertIndexOutbox(outboxId, itemId, payload, indexTopic);
             mapper.refreshJob(itemId);
             mapper.insertJobEvent(
                     ids.nextId(),

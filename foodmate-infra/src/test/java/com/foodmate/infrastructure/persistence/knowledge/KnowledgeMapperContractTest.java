@@ -15,7 +15,11 @@ class KnowledgeMapperContractTest {
                 Method.class
                         .cast(
                                 KnowledgeMapper.class.getMethod(
-                                        "insertIndexOutbox", long.class, long.class, String.class))
+                                        "insertIndexOutbox",
+                                        long.class,
+                                        long.class,
+                                        String.class,
+                                        String.class))
                         .getAnnotation(Insert.class)
                         .value()[0];
 
@@ -25,6 +29,9 @@ class KnowledgeMapperContractTest {
         assertTrue(sql.contains("jsonb_exists(payload,'attempt')"));
         assertTrue(sql.contains("requested_payload='{}'::jsonb THEN '1'::jsonb"));
         assertTrue(sql.contains("ORDER BY outbox_id DESC LIMIT 1"));
+        assertTrue(sql.contains("topic=#{topic}"));
+        assertTrue(sql.contains("#{topic},jsonb_set"));
+        assertTrue(!sql.contains("foodmate-knowledge-index-v1"));
     }
 
     @Test
@@ -36,6 +43,7 @@ class KnowledgeMapperContractTest {
                                 long.class,
                                 int.class,
                                 int.class,
+                                String.class,
                                 String.class)
                         .getAnnotation(Update.class)
                         .value()[0];
@@ -45,6 +53,25 @@ class KnowledgeMapperContractTest {
         assertTrue(sql.contains("END=(#{attempt} - 1)"));
         assertTrue(sql.contains("ORDER BY outbox_id DESC LIMIT 1"));
         assertTrue(sql.contains("FROM candidate"));
+        assertTrue(sql.contains("topic=#{topic}"));
+        assertTrue(!sql.contains("foodmate-knowledge-index-v1"));
+    }
+
+    @Test
+    void visibilityOutboxUsesConfiguredTopic() throws Exception {
+        String sql =
+                KnowledgeMapper.class
+                        .getMethod(
+                                "insertVisibilityOutbox",
+                                long.class,
+                                long.class,
+                                String.class,
+                                String.class)
+                        .getAnnotation(Insert.class)
+                        .value()[0];
+
+        assertTrue(sql.contains("#{topic}"));
+        assertTrue(!sql.contains("foodmate-knowledge-visibility-v1"));
     }
 
     @Test
