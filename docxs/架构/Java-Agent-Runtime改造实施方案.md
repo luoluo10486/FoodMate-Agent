@@ -6,7 +6,7 @@
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
 - Phase 2 状态机和工具链：已完成三个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`，可靠性迭代提交 `ec5d923b`（`feat(runtime): 完善等待超时与预算恢复`），并补充 checkpoint 形状修复（`fix(runtime): 拒绝损坏的模型预算快照`）。恢复任务计划、依赖串行推进、确认拒绝、确认后跨 dispatch 提案回放、等待用户超时和失败重试上限均已接入；预算扩展确认、快照追加、新 dispatch 入口及其专项契约测试均已落地，由既有 `BudgetExtensionService` 提供，本阶段未改变其业务约束。
 - Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均已有契约测试；真实 provider 默认关闭，生产启用前仍需完成真实供应商 smoke。
-- Phase 4 RAG 和知识 Worker：已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。受影响模块定向测试 9 项通过，真实 Milvus/RocketMQ smoke 尚未在本地启用。
+- Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。本轮已用真实 MinIO 和 deterministic embedding 验证对象到 Worker 的索引链路；完整 HTTP 上传、PostgreSQL Outbox、RocketMQ 和知识 Milvus 业务闭环仍待补验。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
@@ -437,7 +437,8 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - [x] 保留迁移基线、历史测试和执行记录，不删除用于回滚审计的旧事实；当前架构入口统一指向本方案和 `架构总览.md`。
 - [x] Docker Desktop 通过保留旧 socket 父目录并重建运行目录恢复，Engine 状态为 `running`。Java-only Compose 启动、RocketMQ 消费组就绪及 deterministic E2E 均通过；E2E 产生 12 个持久化事件，`run.completed` 成功且 `Last-Event-ID` 回放返回终态事件。
 - [x] 营养目录 Milvus collection 创建、1000 条 deterministic upsert、单次 flush、向量索引行数和真实语义查询均已通过；集成测试使用独立 collection 并在结束时清理。
-- [ ] 知识文档 MinIO 对象链路和真实模型 provider smoke 仍待验证；本轮未调用真实模型 provider。
+- [x] 真实 MinIO 对象读写、Java `KnowledgeIndexWorkerService` deterministic 索引、可见性、搜索、重复索引、purge 和对象清理已通过 opt-in smoke。
+- [ ] 管理端 HTTP 上传、PostgreSQL Outbox、RocketMQ Knowledge Worker 与索引结果回写的完整业务闭环，以及真实模型 provider smoke 仍待验证；本轮未调用云模型。
 
 本次文档口径收口验证：
 
@@ -482,7 +483,7 @@ docker exec foodmate-milvus sh -c "curl -sS http://localhost:9091/metrics | grep
 
 本轮补充验证（2026-11-11）：
 
-- Docker Desktop 4.49.0 启动时因旧 AF_UNIX socket reparse-point 无法清理，先后在 `docker-secrets-engine\engine.sock` 和 `Docker\run\dockerInference` 报错。退出 Desktop 后，将 `run` 和 `docker-secrets-engine` 原目录分别保留为 `run.codex-preserved-20261111-190622`、`docker-secrets-engine.codex-preserved-20261111-190622`，再重建空目录并启动成功。当前 Engine 28.5.1 状态为 `running`，Secrets Engine 已 `ready`，FoodMate、RocketMQ 和 Milvus 相关容器均健康；没有执行 Factory Reset 或删除数据卷。
+- Docker Desktop 4.49.0 启动时因旧 AF_UNIX socket reparse-point 无法清理，先后在 `docker-secrets-engine\engine.sock` 和 `Docker\run\dockerInference` 报错。退出 Desktop 后，将旧目录保留为 `run.codex-preserved-20261111-190622`、`docker-secrets-engine.codex-preserved-20261111-190622`；本轮再次清理时保留为 `run.codex-preserved-20261111-192723`、`docker-secrets-engine.codex-preserved-20261111-192723`，重建空目录后启动成功。当前 Engine 28.5.1 为 `running`，Secrets Engine 已 `ready`，FoodMate、RocketMQ、MinIO 和 Milvus 均健康。内置升级器下载了 4.99.0 安装包，但安装器以 `4294967291` 退出；当前版本仍为 4.49.0.208700，不能据此认定旧版本的 socket 问题已永久修复。没有执行 Factory Reset 或删除数据卷。
 - `foodmate` Java 镜像从本轮源码成功构建，镜像为 `foodmate-foodmate:latest`；容器内 Maven reactor 的 shared、application、infra、api 和 bootstrap 均 `BUILD SUCCESS`。
 - deterministic Runtime E2E 使用该镜像完成注册、AgentRun、SSE 事件持久化和回放：12 个事件均可查询，唯一终态为 `run.completed`，`Last-Event-ID` 回放返回终态事件；测试 Session 已软删除，运行配置恢复无清理错误。
 - `MilvusNutritionFoodVectorIndexIntegrationTest` 在真实 Milvus 容器中创建隔离 collection，完成营养向量写入和语义查询断言，并在结束时删除该 collection。
@@ -496,7 +497,24 @@ $env:MILVUS_IT_ENABLED = "true"
 .\script\local\deterministic-agent-e2e.ps1 -RunTimeoutSeconds 180
 ```
 
-结果：Docker Desktop 保持 `running`，Java readiness 返回 HTTP 200；镜像构建、真实 Milvus 语义查询和 deterministic Runtime E2E 均通过。真实模型 provider 与知识文档 MinIO 对象链路仍未执行。
+结果：Docker Desktop 保持 `running`，Java readiness 返回 HTTP 200；镜像构建、真实 Milvus 语义查询和 deterministic Runtime E2E 均通过。知识文档 MinIO 对象到 Worker 的单独 smoke 由本轮新增测试验证；真实模型 provider 与完整 HTTP/RocketMQ 知识导入闭环仍待执行。
+
+本次继续迭代：真实 MinIO 对象与知识索引 Worker deterministic smoke
+
+- 新增 opt-in `MinioKnowledgeIndexIntegrationTest`，使用本地 MinIO 实例和唯一 `knowledge/integration-tests/` key；测试结束会删除对象并断言对象已不存在。
+- 测试通过真实 `MinioObjectStorageAdapter` 上传和读取 Markdown，再调用 `KnowledgeIndexWorkerService` 解析、分块、以 deterministic provider 生成向量并写入 `MemoryKnowledgeVectorIndex`；之后验证重复索引 ID 稳定、发布后可检索、purge 可验证删除。该测试费用为 0，不请求真实模型，也不写入 PostgreSQL 或发送 RocketMQ 消息。
+- 该 smoke 覆盖对象存储到 Java Worker 的链路，不替代管理端 HTTP 上传、Outbox/RocketMQ 调度和 Milvus 知识集合的完整业务闭环；这些仍是待验收项。
+
+本次验证命令：
+
+```powershell
+$env:MINIO_IT_ENABLED = "true"
+# 将 MINIO_ENDPOINT、MINIO_ACCESS_KEY、MINIO_SECRET_KEY 和 MINIO_BUCKET 从 .env 加载到当前进程环境。
+.\mvnw.cmd -pl foodmate-infra -am '-Dtest=MinioKnowledgeIndexIntegrationTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd verify -Palibaba-code-style
+```
+
+结果：`MinioKnowledgeIndexIntegrationTest` 1 项通过；全量 Maven reactor `verify -Palibaba-code-style` 成功，Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。全量门禁中真实 MinIO smoke 已运行；Milvus 集成测试及数据库依赖测试因对应 opt-in 环境变量未启用而跳过。
 
 ## 6. 配置和部署改造
 
