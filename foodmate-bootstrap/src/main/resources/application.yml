@@ -163,11 +163,17 @@ foodmate:
       enabled: ${FOODMATE_KNOWLEDGE_JAVA_ENABLED:true}
     rocketmq:
       index-topic: ${FOODMATE_ROCKETMQ_TOPIC_KNOWLEDGE_INDEX:foodmate-knowledge-index-v1}
+      result-topic: ${FOODMATE_ROCKETMQ_TOPIC_KNOWLEDGE_INDEX_RESULT:foodmate-knowledge-index-result-v1}
       visibility-topic: ${FOODMATE_ROCKETMQ_TOPIC_KNOWLEDGE_VISIBILITY:foodmate-knowledge-visibility-v1}
       purge-topic: ${FOODMATE_ROCKETMQ_TOPIC_KNOWLEDGE_PURGE:foodmate-knowledge-purge-v1}
       java-index-consumer-group: ${FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_KNOWLEDGE_INDEX:foodmate-java-knowledge-index-v1}
+      java-result-consumer-group: ${FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_KNOWLEDGE_INDEX_RESULT:foodmate-java-knowledge-index-result-v1}
       java-visibility-consumer-group: ${FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_KNOWLEDGE_VISIBILITY:foodmate-java-knowledge-visibility-v1}
       java-purge-consumer-group: ${FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_KNOWLEDGE_PURGE:foodmate-java-knowledge-purge-v1}
+  retention:
+    rocketmq:
+      result-topic: ${FOODMATE_ROCKETMQ_TOPIC_KNOWLEDGE_PURGE_RESULT:foodmate-knowledge-purge-result-v1}
+      java-result-consumer-group: ${FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_KNOWLEDGE_PURGE_RESULT:foodmate-java-knowledge-purge-result-v1}
   milvus:
     host: localhost
     port: 19530

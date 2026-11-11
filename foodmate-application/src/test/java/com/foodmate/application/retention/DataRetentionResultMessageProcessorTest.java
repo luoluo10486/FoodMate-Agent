@@ -18,13 +18,13 @@ class DataRetentionResultMessageProcessorTest {
     void validVectorPurgeResultIsAcceptedWithBoundedErrorSummary() {
         DataRetentionDeliveryService service = Mockito.mock(DataRetentionDeliveryService.class);
         DataRetentionResultMessageProcessor processor =
-                new DataRetentionResultMessageProcessor(service);
+                new DataRetentionResultMessageProcessor(service, "knowledge-it-purge-result-v1");
 
         assertEquals(
                 MqConsumeDecision.ACK,
                 processor.handle(
                         "{\"task_id\":103,\"request_id\":9,\"resource_type\":\"knowledge_document\",\"resource_id\":42,\"task_type\":\"vector_index\",\"document_id\":\"42\",\"version\":\"v1\",\"status\":\"failed\",\"backend\":\"milvus\",\"deleted_count\":0,\"verified_absent\":false,\"error_code\":\"RAG_MILVUS_DELETE_FAILED\",\"error_summary\":\"backend unavailable\"}",
-                        context()));
+                        context("knowledge-it-purge-result-v1")));
 
         verify(service).acceptResult(any(DataRetentionDeliveryService.ExternalResult.class));
     }
@@ -33,25 +33,27 @@ class DataRetentionResultMessageProcessorTest {
     void malformedOrUnsafePurgeResultIsRejectedBeforePersistence() {
         DataRetentionDeliveryService service = Mockito.mock(DataRetentionDeliveryService.class);
         DataRetentionResultMessageProcessor processor =
-                new DataRetentionResultMessageProcessor(service);
+                new DataRetentionResultMessageProcessor(
+                        service, "foodmate-knowledge-purge-result-v1");
 
         assertEquals(
                 MqConsumeDecision.REJECT,
-                processor.handle("{\"task_id\":0,\"status\":\"succeeded\"}", context()));
+                processor.handle(
+                        "{\"task_id\":0,\"status\":\"succeeded\"}",
+                        context("foodmate-knowledge-purge-result-v1")));
         assertEquals(
                 MqConsumeDecision.REJECT,
-                processor.handle("{\"task_id\":103,\"status\":\"failed\"}", context()));
-        assertEquals(MqConsumeDecision.REJECT, processor.handle("not-json", context()));
+                processor.handle(
+                        "{\"task_id\":103,\"status\":\"failed\"}",
+                        context("foodmate-knowledge-purge-result-v1")));
+        assertEquals(
+                MqConsumeDecision.REJECT,
+                processor.handle("not-json", context("foodmate-knowledge-purge-result-v1")));
 
         verifyNoInteractions(service);
     }
 
-    private static MqMessageContext context() {
-        return new MqMessageContext(
-                "foodmate-knowledge-purge-result-v1",
-                "message-1",
-                "103",
-                0,
-                MessageProperties.empty());
+    private static MqMessageContext context(String topic) {
+        return new MqMessageContext(topic, "message-1", "103", 0, MessageProperties.empty());
     }
 }

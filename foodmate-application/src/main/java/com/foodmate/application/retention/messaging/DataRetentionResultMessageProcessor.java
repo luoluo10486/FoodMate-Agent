@@ -6,16 +6,22 @@ import com.foodmate.application.retention.service.DataRetentionDeliveryService;
 import com.foodmate.application.retention.service.DataRetentionDeliveryService.ExternalResult;
 import com.foodmate.application.runtime.messaging.MqConsumeDecision;
 import com.foodmate.application.runtime.messaging.MqMessageHandler;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /** 消费向量清理事实，并以幂等方式收敛任务状态。 */
 @Service
 public class DataRetentionResultMessageProcessor implements MqMessageHandler {
     private final DataRetentionDeliveryService service;
+    private final String resultTopic;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public DataRetentionResultMessageProcessor(DataRetentionDeliveryService service) {
+    public DataRetentionResultMessageProcessor(
+            DataRetentionDeliveryService service,
+            @Value("${foodmate.retention.rocketmq.result-topic:foodmate-knowledge-purge-result-v1}")
+                    String resultTopic) {
         this.service = service;
+        this.resultTopic = resultTopic;
     }
 
     @Override
@@ -23,7 +29,7 @@ public class DataRetentionResultMessageProcessor implements MqMessageHandler {
         try {
             JsonNode node = mapper.readTree(body);
             if (context == null
-                    || !"foodmate-knowledge-purge-result-v1".equals(context.topic())
+                    || !resultTopic.equals(context.topic())
                     || context.messageId() == null
                     || context.messageId().isBlank()) return MqConsumeDecision.REJECT;
             long taskId = node.path("task_id").asLong(0);
