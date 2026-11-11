@@ -16,6 +16,20 @@ if ($scriptText -notmatch '\$prompt\s*=\s*"1 \+ 1"') {
     throw "deterministic Agent E2E must use a non-mutating calculator task"
 }
 if ($scriptText -notmatch 'FOODMATE_DOCKER_PAID_EXECUTION_ENABLED') { throw "deterministic Agent E2E must explicitly disable paid execution" }
+if ($scriptText -notmatch '\[switch\]\$EnableDeterministicModel' -or
+    $scriptText -notmatch '\$values\["FOODMATE_DOCKER_RUNTIME_MODEL_ENABLED"\]\s*=\s*"true"') {
+    throw "deterministic Agent E2E must expose an opt-in deterministic Runtime model mode"
+}
+if ($scriptText -notmatch 'FOODMATE_DOCKER_MODEL_HTTP_ENABLED"\s*=\s*"false"' -or
+    $scriptText -notmatch 'FOODMATE_DOCKER_MODEL_GOVERNANCE_INPUT_PRICE_PER_MILLION"\s*=\s*"0"' -or
+    $scriptText -notmatch 'FOODMATE_DOCKER_MODEL_GOVERNANCE_OUTPUT_PRICE_PER_MILLION"\s*=\s*"0"') {
+    throw "deterministic Runtime model E2E must disable HTTP calls and model costs"
+}
+if ($scriptText -notmatch 'run\.model_usage' -or
+    $scriptText -notmatch 'planner.*composer.*eval' -or
+    $scriptText -notmatch 'persisted_model_usage_event_count') {
+    throw "deterministic Runtime model E2E must verify usage events and persistence"
+}
 if ($scriptText -notmatch 'api/auth/register') { throw "deterministic Agent E2E must create an isolated account" }
 if ($scriptText -notmatch 'api/chat/runs') { throw "deterministic Agent E2E must use the real ChatRun creation API" }
 if ($scriptText -notmatch 'api/agent-runs/.*/stream') { throw "deterministic Agent E2E must use the persisted AgentRun SSE API" }

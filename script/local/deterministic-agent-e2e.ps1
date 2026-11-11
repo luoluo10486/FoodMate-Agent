@@ -2,7 +2,8 @@
 param(
     [string]$JavaBaseUrl = "http://127.0.0.1:8080",
     [int]$RunTimeoutSeconds = 180,
-    [switch]$KeepData
+    [switch]$KeepData,
+    [switch]$EnableDeterministicModel
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,6 +42,11 @@ $report = [ordered]@{
     started_at = (Get-Date).ToUniversalTime().ToString("o")
     provider = "deterministic"
     model = "local"
+    runtime_model_enabled = [bool]$EnableDeterministicModel
+    model_usage_event_count = 0
+    persisted_model_usage_event_count = 0
+    model_usage_nodes = @()
+    model_usage_cost_cny = 0
     run_id = $null
     session_id = $null
     sse = $null
@@ -412,6 +418,9 @@ function Set-DeterministicRuntime {
         "FOODMATE_DOCKER_PAID_EXECUTION_ENABLED" = "false"
         "FOODMATE_DOCKER_PAID_REQUIRE_CLOUD" = "false"
     }
+    if ($EnableDeterministicModel) {
+        $values["FOODMATE_DOCKER_RUNTIME_MODEL_ENABLED"] = "true"
+    }
     foreach ($entry in $values.GetEnumerator()) {
         [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, "Process")
     }
@@ -471,6 +480,34 @@ try {
 
     $events = @(Read-Sse -ApiContext $context -Url "$JavaBaseUrl/api/agent-runs/$($report.run_id)/stream" -LastEventId "0" -TimeoutSeconds $RunTimeoutSeconds -StopOnEventTypes @("run.completed", "run.failed", "run.cancelled"))
     $eventIds = @(Assert-UniqueSseIds $events)
+    $modelUsageEvents = @($events | Where-Object event_type -eq "run.model_usage")
+    if ($EnableDeterministicModel) {
+        $expectedModelNodes = @("planner", "composer", "eval")
+        $modelNodes = @($modelUsageEvents | ForEach-Object { [string](Get-Field $_.payload @("node")) })
+        if (($modelNodes -join ",") -ne ($expectedModelNodes -join ",")) {
+            throw "Deterministic Runtime model did not emit planner, composer, and eval usage events"
+        }
+        $modelUsageCost = [decimal]0
+        foreach ($modelEvent in $modelUsageEvents) {
+            $payload = $modelEvent.payload
+            if ((Get-Field $payload @("provider_code")) -ne "deterministic" -or
+                (Get-Field $payload @("status")) -ne "success") {
+                throw "Deterministic Runtime model usage reported an unexpected provider or status"
+            }
+            if ($null -ne $payload.PSObject.Properties["prompt"] -or
+                $null -ne $payload.PSObject.Properties["authorization_context"]) {
+                throw "Runtime model usage event exposed private model input"
+            }
+            $cost = [decimal](Get-Field (Get-Field $payload @("cost")) @("amount"))
+            if ($cost -ne [decimal]0) { throw "Deterministic Runtime model reported non-zero cost" }
+            $modelUsageCost += $cost
+        }
+        $report.model_usage_event_count = $modelUsageEvents.Count
+        $report.model_usage_nodes = $modelNodes
+        $report.model_usage_cost_cny = $modelUsageCost
+    } elseif ($modelUsageEvents.Count -ne 0) {
+        throw "Runtime model usage events appeared while deterministic model nodes were disabled"
+    }
     $terminalEvents = @($events | Where-Object { @("run.completed", "run.failed", "run.cancelled", "run.superseded") -contains $_.event_type })
     $completedEvents = @($events | Where-Object event_type -eq "run.completed")
     if ($completedEvents.Count -ne 1 -or $terminalEvents.Count -ne 1) {
@@ -495,6 +532,18 @@ try {
     $eventResponse = Invoke-Api -ApiContext $context -Method "GET" -Url "$JavaBaseUrl/api/chat/runs/$($report.run_id)/events"
     $persistedEvents = @(Get-Field $eventResponse @("data"))
     if ($persistedEvents.Count -lt $events.Count) { throw "persisted event query returned fewer events than SSE" }
+    if ($EnableDeterministicModel) {
+        $modelUsageIds = @($modelUsageEvents | ForEach-Object { [string]$_.sse_event_id })
+        $persistedModelUsageEvents = @(
+            $persistedEvents | Where-Object {
+                $modelUsageIds -contains [string](Get-Field $_ @("sse_event_id", "sseEventId"))
+            }
+        )
+        if ($persistedModelUsageEvents.Count -ne 3) {
+            throw "Persisted ChatRun history did not include all Runtime model usage events"
+        }
+        $report.persisted_model_usage_event_count = $persistedModelUsageEvents.Count
+    }
     $report.api = [ordered]@{
         user_id = $userId
         run_status = $status

@@ -5,7 +5,7 @@
 - Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
 - Phase 2 状态机和工具链：已完成三个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`，可靠性迭代提交 `ec5d923b`（`feat(runtime): 完善等待超时与预算恢复`），并补充 checkpoint 形状修复（`fix(runtime): 拒绝损坏的模型预算快照`）。恢复任务计划、依赖串行推进、确认拒绝、确认后跨 dispatch 提案回放、等待用户超时和失败重试上限均已接入；预算扩展确认、快照追加、新 dispatch 入口及其专项契约测试均已落地，由既有 `BudgetExtensionService` 提供，本阶段未改变其业务约束。
-- Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均已有契约测试；真实 provider 默认关闭，生产启用前仍需完成真实供应商 smoke。
+- Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均有契约测试；deterministic Runtime 节点及用量事件也已通过 HTTP/RocketMQ 持久化闭环。真实 provider 默认关闭，生产启用前仍需完成真实供应商 smoke。
 - Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke、memory backend 和 Milvus backend 下的管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；真实模型 provider smoke 仍待补验。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
 
@@ -570,6 +570,26 @@ git diff --check
 ```
 
 结果：PowerShell AST/契约检查和 Milvus 模式预检通过；Milvus Knowledge E2E 完整通过，隔离 collection 和临时容器均确认清理；Maven reactor `verify -Palibaba-code-style`、Spotless、Alibaba Checkstyle 和 ArchUnit 通过，opt-in 环境依赖测试按仓库配置跳过。未调用真实模型 provider。
+
+本次补充验证：Runtime deterministic 模型节点 HTTP/RocketMQ 闭环（2026-11-12）
+
+- `deterministic-agent-e2e.ps1` 增加显式 `-EnableDeterministicModel` 模式，默认仍关闭 Runtime 模型节点。启用时固定使用 deterministic provider/model、零价格、关闭模型 HTTP 和付费门禁，并在 finally 中恢复原 Compose 配置。
+- 启用模式检查 planner、composer、eval 三个 `run.model_usage` SSE 事件、deterministic provider、success 状态、零费用及敏感 Prompt/授权上下文未进入事件；再按 SSE ID 确认三条事件均出现在持久化 ChatRun 查询中。
+- 启用模式报告 `status=passed`、用量事件 3 条、持久化 3 条、费用 `0 CNY`，Run 状态 `completed`，15 条事件已持久化，会话软删除成功且清理错误为空。默认模式再次运行也通过，Runtime 模型关闭、用量事件 0 条，Run `completed`，12 条事件持久化且清理错误为空。
+- Compose 启动期间提示 `foodmate-agent-runtime` 与 `foodmate-rocketmq-proxy` 为 orphan；只读检查确认二者分别已退出 7 周和 3 周。本轮未删除旧容器元数据或卷；恢复后的 `foodmate` 使用 `FOODMATE_RUNTIME_MODEL_ENABLED=false`，Java Runtime healthy。
+
+本次验证：
+
+```powershell
+pwsh -NoProfile -File script/local/deterministic-agent-e2e.tests.ps1
+pwsh -NoProfile -File script/local/deterministic-agent-e2e.ps1 -EnableDeterministicModel -RunTimeoutSeconds 180
+pwsh -NoProfile -File script/local/deterministic-agent-e2e.ps1 -RunTimeoutSeconds 180
+docker compose --env-file .env -f docker/compose.yml config --quiet
+.\mvnw.cmd verify -Palibaba-code-style
+git diff --check
+```
+
+结果：启用与默认关闭两种 Runtime 模式的 HTTP/RocketMQ E2E 均通过，模型用量事件和持久化数量符合预期且费用为 0；PowerShell AST/契约、Compose 配置和全量 Maven reactor 验证通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。真实模型 provider smoke 仍按此前约定保留为待验证项。
 
 ## 6. 配置和部署改造
 
