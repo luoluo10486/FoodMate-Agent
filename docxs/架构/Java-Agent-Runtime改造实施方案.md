@@ -482,7 +482,7 @@ docker exec foodmate-milvus sh -c "curl -sS http://localhost:9091/metrics | grep
 
 本轮补充验证（2026-11-11）：
 
-- Docker Desktop 4.49.0 的界面曾报告 Secrets Engine 清理 `engine.sock` 失败；检查时 Engine 状态为 `running`，Docker Engine 28.5.1 可正常访问，Secrets Engine 日志已记录 `ready`。Java 镜像构建和 Runtime E2E 均通过，说明该弹窗未阻断当前 Docker Engine。
+- Docker Desktop 4.49.0 启动时因旧 AF_UNIX socket reparse-point 无法清理，先后在 `docker-secrets-engine\engine.sock` 和 `Docker\run\dockerInference` 报错。退出 Desktop 后，将 `run` 和 `docker-secrets-engine` 原目录分别保留为 `run.codex-preserved-20261111-190622`、`docker-secrets-engine.codex-preserved-20261111-190622`，再重建空目录并启动成功。当前 Engine 28.5.1 状态为 `running`，Secrets Engine 已 `ready`，FoodMate、RocketMQ 和 Milvus 相关容器均健康；没有执行 Factory Reset 或删除数据卷。
 - `foodmate` Java 镜像从本轮源码成功构建，镜像为 `foodmate-foodmate:latest`；容器内 Maven reactor 的 shared、application、infra、api 和 bootstrap 均 `BUILD SUCCESS`。
 - deterministic Runtime E2E 使用该镜像完成注册、AgentRun、SSE 事件持久化和回放：12 个事件均可查询，唯一终态为 `run.completed`，`Last-Event-ID` 回放返回终态事件；测试 Session 已软删除，运行配置恢复无清理错误。
 - `MilvusNutritionFoodVectorIndexIntegrationTest` 在真实 Milvus 容器中创建隔离 collection，完成营养向量写入和语义查询断言，并在结束时删除该 collection。
