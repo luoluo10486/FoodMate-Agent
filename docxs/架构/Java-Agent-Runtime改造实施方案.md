@@ -6,7 +6,7 @@
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
 - Phase 2 状态机和工具链：已完成三个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`，可靠性迭代提交 `ec5d923b`（`feat(runtime): 完善等待超时与预算恢复`），并补充 checkpoint 形状修复（`fix(runtime): 拒绝损坏的模型预算快照`）。恢复任务计划、依赖串行推进、确认拒绝、确认后跨 dispatch 提案回放、等待用户超时和失败重试上限均已接入；预算扩展确认、快照追加、新 dispatch 入口及其专项契约测试均已落地，由既有 `BudgetExtensionService` 提供，本阶段未改变其业务约束。
 - Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均已有契约测试；真实 provider 默认关闭，生产启用前仍需完成真实供应商 smoke。
-- Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke 和 2026-11-11 管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；Knowledge Milvus 完整业务闭环和真实模型 provider smoke 仍待补验。
+- Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke、memory backend 和 Milvus backend 下的管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；真实模型 provider smoke 仍待补验。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
@@ -441,7 +441,8 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - [x] 真实 MinIO 对象读写、Java `KnowledgeIndexWorkerService` deterministic 索引、可见性、搜索、重复索引、purge 和对象清理已通过 opt-in smoke。
 - [x] Knowledge Index/Visibility Outbox 写入和索引失败重投使用与 RocketMQ consumer 相同的 topic 配置；SQL 契约与 Repository 配置覆盖测试通过。
 - [x] 管理端 HTTP 上传、PostgreSQL Outbox、隔离 RocketMQ Knowledge Worker、索引结果回写、公开检索和禁用可见性的 deterministic E2E 已通过；使用 38 份 baseline/migration SQL 初始化临时 PostgreSQL，向量 backend 为 memory，模型费用为 0。
-- [ ] Knowledge Milvus backend 下的完整业务闭环及真实模型 provider smoke 仍待验证；本轮未调用云模型。
+- [x] Knowledge Milvus backend 下的完整业务闭环已通过 deterministic E2E；临时 Milvus collection 删除并通过 REST 确认不存在。
+- [ ] 真实模型 provider smoke 仍待验证；本轮未调用云模型。
 
 本次文档口径收口验证：
 
@@ -549,6 +550,26 @@ git diff --check
 ```
 
 结果：Knowledge E2E 应用 38 份 SQL 文件并完整通过，临时容器清理无错误；PowerShell 契约与 AST、Compose 配置通过。全量 Maven reactor verify 成功，Spotless、Alibaba Checkstyle 和 ArchUnit 通过；opt-in 环境依赖测试按仓库规则跳过。未调用真实模型 provider，Knowledge Milvus backend 下的完整闭环仍待验证。
+
+本次补充验证：Knowledge Milvus backend 完整闭环（2026-11-12）
+
+- 扩展 deterministic Knowledge E2E，新增 `-VectorBackend memory|milvus`，默认仍为 `memory`。Milvus 模式生成 `foodmate_knowledge_it_<随机后缀>` 隔离 collection，启动前确认集合不存在，并确认共享 Milvus 与 Java 测试容器连接同一 Compose 网络；不操作 `.env` 配置的业务 collection。
+- 测试结束后先停止并删除临时 Java 容器，再通过 Milvus REST 删除隔离 collection 并确认不存在；如果 Java 容器未停止，则跳过 collection 删除并在报告中记录清理错误。共享 Milvus 服务及其数据卷保持运行。
+- Milvus backend 完整 E2E 返回 `status=passed`、`batch_status=completed`、`outbox_published=true`、`search_published=true`、`visibility_disabled=true`、`milvus_collection_cleanup_verified=true`，应用 38 份 SQL migration，清理错误为空；独立 REST 检查确认测试 collection 不存在。临时容器均已移除，FoodMate、Milvus、RocketMQ、Redis 和 MinIO 容器继续 healthy。
+- 根据 Docker Desktop 弹窗完成本地恢复后，`docker desktop status` 为 `running`，Docker Engine 28.5.1 可用，`docker-secrets-engine\engine.sock` 已重新生成；FoodMate 及基础设施容器健康。本次验证仅确认当前运行状态，不能证明 socket 根因不会再次出现；既有运行目录备份保留，未执行 Factory Reset 或删除数据卷。
+
+本次验证：
+
+```powershell
+pwsh -NoProfile -File script/local/deterministic-knowledge-e2e.tests.ps1
+pwsh -NoProfile -File script/local/deterministic-knowledge-e2e.ps1 -VectorBackend milvus
+pwsh -NoProfile -File script/local/deterministic-knowledge-e2e.ps1 -Execute -SkipBuild -VectorBackend milvus -TimeoutSeconds 300
+docker compose --env-file .env -f docker/compose.yml config --quiet
+.\mvnw.cmd verify -Palibaba-code-style
+git diff --check
+```
+
+结果：PowerShell AST/契约检查和 Milvus 模式预检通过；Milvus Knowledge E2E 完整通过，隔离 collection 和临时容器均确认清理；Maven reactor `verify -Palibaba-code-style`、Spotless、Alibaba Checkstyle 和 ArchUnit 通过，opt-in 环境依赖测试按仓库配置跳过。未调用真实模型 provider。
 
 ## 6. 配置和部署改造
 

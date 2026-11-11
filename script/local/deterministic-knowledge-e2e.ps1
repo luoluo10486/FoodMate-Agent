@@ -2,6 +2,8 @@
 param(
     [switch]$Execute,
     [switch]$SkipBuild,
+    [ValidateSet("memory", "milvus")]
+    [string]$VectorBackend = "memory",
     [ValidateRange(60, 900)]
     [int]$TimeoutSeconds = 300
 )
@@ -13,6 +15,11 @@ $envFile = Join-Path $repoRoot ".env"
 $composeArgs = @("--env-file", $envFile, "-f", $composeFile)
 $suffix = [Guid]::NewGuid().ToString("N").Substring(0, 12)
 $containerPrefix = "foodmate-knowledge-it-$suffix"
+$milvusCollection = "foodmate_knowledge_it_$suffix"
+$milvusContainerName = "foodmate-milvus"
+$milvusRestUri = $null
+$milvusDatabase = "default"
+$milvusToken = ""
 $containerNames = [ordered]@{
     postgres = "$containerPrefix-postgres"
     redis = "$containerPrefix-redis"
@@ -44,6 +51,9 @@ $groups = [ordered]@{
 $report = [ordered]@{
     status = if ($Execute) { "running" } else { "preflight_only" }
     execution = if ($Execute) { "deterministic_local" } else { "preflight_only" }
+    vector_backend = $VectorBackend
+    milvus_collection = if ($VectorBackend -eq "milvus") { $milvusCollection } else { $null }
+    milvus_collection_cleanup_verified = ($VectorBackend -ne "milvus" -or -not $Execute)
     image = $null
     cost_cny = 0
     stage = $null
@@ -69,6 +79,7 @@ $batchId = 0L
 $documentDeleted = $false
 $mutex = $null
 $mutexAcquired = $false
+$milvusCleanupAllowed = $false
 $secrets = [System.Collections.Generic.List[string]]::new()
 $stage = "preflight"
 
@@ -386,6 +397,53 @@ function Stop-TemporaryContainer([string]$Name) {
     if ($LASTEXITCODE -ne 0) { throw "Temporary test container was not removed: $Name" }
 }
 
+function Invoke-MilvusCollectionRequest(
+    [ValidateSet("has", "drop")][string]$Operation,
+    [string]$CollectionName
+) {
+    if ($CollectionName -notmatch '^foodmate_knowledge_it_[0-9a-f]{12}$') {
+        throw "Refusing to access a collection outside the isolated Knowledge E2E namespace"
+    }
+    $request = @{
+        Uri = "$script:milvusRestUri/v2/vectordb/collections/$Operation"
+        Method = "Post"
+        ContentType = "application/json"
+        Body = (@{ dbName = $script:milvusDatabase; collectionName = $CollectionName } | ConvertTo-Json -Compress)
+        TimeoutSec = 30
+    }
+    if (-not [string]::IsNullOrWhiteSpace($script:milvusToken)) {
+        $request.Headers = @{ Authorization = "Bearer $script:milvusToken" }
+    }
+    try {
+        $response = Invoke-RestMethod @request
+    } catch {
+        throw "Milvus collection $Operation request failed"
+    }
+    if ($null -eq $response -or [int]$response.code -ne 0) {
+        throw "Milvus collection $Operation request returned an error"
+    }
+    return $response
+}
+
+function Assert-MilvusTestCollectionAbsent([string]$CollectionName) {
+    $response = Invoke-MilvusCollectionRequest "has" $CollectionName
+    if ([bool]$response.data.has) {
+        throw "The isolated Knowledge E2E collection already exists"
+    }
+}
+
+function Remove-MilvusTestCollection([string]$CollectionName) {
+    $exists = Invoke-MilvusCollectionRequest "has" $CollectionName
+    if ([bool]$exists.data.has) {
+        $null = Invoke-MilvusCollectionRequest "drop" $CollectionName
+    }
+    $remaining = Invoke-MilvusCollectionRequest "has" $CollectionName
+    if ([bool]$remaining.data.has) {
+        throw "Milvus test collection remains after cleanup"
+    }
+    $script:report.milvus_collection_cleanup_verified = $true
+}
+
 try {
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw "Docker CLI is required" }
     if (-not (Test-Path -LiteralPath $composeFile -PathType Leaf)) { throw "Docker Compose file is missing" }
@@ -397,6 +455,23 @@ try {
     Assert-ContainerHealthy "foodmate"
     Assert-ContainerHealthy "foodmate-rocketmq-broker"
     Assert-ContainerHealthy "foodmate-rocketmq-namesrv"
+    if ($VectorBackend -eq "milvus") {
+        Assert-ContainerHealthy $milvusContainerName
+        $publishedPort = Invoke-Docker @("port", $milvusContainerName, "19530/tcp") "Milvus REST port is unavailable"
+        $portMatch = [regex]::Match([string]::Join("`n", $publishedPort), ':(?<port>\d+)(?:\s|$)')
+        if (-not $portMatch.Success) { throw "Milvus REST port could not be resolved" }
+        $milvusRestUri = "http://127.0.0.1:$($portMatch.Groups["port"].Value)"
+        $foodmateEnvironment = Get-Field (Get-Field $script:composeConfig.services @("foodmate")) @("environment")
+        $milvusDatabase = [string](Get-Field $foodmateEnvironment @("FOODMATE_RAG_MILVUS_DATABASE"))
+        if ([string]::IsNullOrWhiteSpace($milvusDatabase)) { $milvusDatabase = "default" }
+        $milvusToken = [string](Get-Field $foodmateEnvironment @("FOODMATE_RAG_MILVUS_TOKEN"))
+        if (-not [string]::IsNullOrWhiteSpace($milvusToken)) { [void]$secrets.Add($milvusToken) }
+        $configuredCollection = [string](Get-Field $foodmateEnvironment @("FOODMATE_RAG_MILVUS_COLLECTION"))
+        if ([string]::Equals($configuredCollection, $milvusCollection, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "The isolated Knowledge E2E collection conflicts with the configured collection"
+        }
+        Assert-MilvusTestCollectionAbsent $milvusCollection
+    }
 
     if (-not $Execute) {
         $report.status = "preflight_passed"
@@ -404,6 +479,10 @@ try {
         $mutex = [System.Threading.Mutex]::new($false, "Local\FoodMateDeterministicKnowledgeE2E")
         $mutexAcquired = $mutex.WaitOne([TimeSpan]::FromMinutes(2))
         if (-not $mutexAcquired) { throw "Another deterministic Knowledge E2E is still running" }
+        if ($VectorBackend -eq "milvus") {
+            Assert-MilvusTestCollectionAbsent $milvusCollection
+            $milvusCleanupAllowed = $true
+        }
 
         if ($SkipBuild) {
             $stage = "verify_existing_image"
@@ -418,6 +497,13 @@ try {
         $networkMap = [string]::Join("", $networkOutput) | ConvertFrom-Json
         $networkName = @($networkMap.PSObject.Properties.Name | Select-Object -First 1)[0]
         if ([string]::IsNullOrWhiteSpace($networkName)) { throw "FoodMate Docker network is missing" }
+        if ($VectorBackend -eq "milvus") {
+            $milvusNetworkOutput = Invoke-Docker @("inspect", $milvusContainerName, "--format", '{{json .NetworkSettings.Networks}}') "Could not inspect the Milvus network"
+            $milvusNetworkMap = [string]::Join("", $milvusNetworkOutput) | ConvertFrom-Json
+            if (@($milvusNetworkMap.PSObject.Properties.Name) -notcontains $networkName) {
+                throw "Milvus is not attached to the FoodMate Docker network"
+            }
+        }
 
         $postgresImage = Get-Config "postgres" "image"
         $redisImage = Get-Config "redis" "image"
@@ -552,13 +638,19 @@ try {
             FOODMATE_MODEL_GOVERNANCE_INPUT_PRICE_PER_MILLION = "0"
             FOODMATE_MODEL_GOVERNANCE_OUTPUT_PRICE_PER_MILLION = "0"
             FOODMATE_RAG_MODE = "local"
-            FOODMATE_RAG_JAVA_INDEX_BACKEND = "memory"
+            FOODMATE_RAG_JAVA_INDEX_BACKEND = $VectorBackend
             FOODMATE_RAG_EMBEDDING_PROVIDER = "deterministic"
             FOODMATE_RAG_EMBEDDING_MODEL = "deterministic-local-v1"
             FOODMATE_RAG_EMBEDDING_DIMENSIONS = "64"
             FOODMATE_RAG_DETERMINISTIC_DIMENSION = "64"
             FOODMATE_RAG_NUTRITION_INDEX_BACKEND = "disabled"
             FOODMATE_RAG_BATCH_COST_LIMIT = "0"
+        }
+        if ($VectorBackend -eq "milvus") {
+            $appEnvironment.FOODMATE_RAG_MILVUS_URI = "http://milvus:19530"
+            $appEnvironment.FOODMATE_RAG_MILVUS_DATABASE = $milvusDatabase
+            $appEnvironment.FOODMATE_RAG_MILVUS_TOKEN = $milvusToken
+            $appEnvironment.FOODMATE_RAG_MILVUS_COLLECTION = $milvusCollection
         }
         $runArgs = @("compose") + $composeArgs + @(
             "run", "--detach", "--no-deps", "--name", $containerNames.app,
@@ -697,7 +789,23 @@ try {
         }
         $context.Client.Dispose()
     }
-    foreach ($name in @($containerNames.app, $containerNames.minio, $containerNames.redis, $containerNames.postgres)) {
+    $appContainerStopped = $false
+    try {
+        Stop-TemporaryContainer $containerNames.app
+        $null = & docker inspect --format '{{.Id}}' $containerNames.app 2>$null
+        $appContainerStopped = $LASTEXITCODE -ne 0
+        if (-not $appContainerStopped) { throw "Temporary Java Runtime container remains after cleanup" }
+    } catch {
+        $report.cleanup_errors += "temporary service cleanup failed: $($containerNames.app)"
+    }
+    if ($VectorBackend -eq "milvus" -and $milvusCleanupAllowed) {
+        if ($appContainerStopped) {
+            try { Remove-MilvusTestCollection $milvusCollection } catch { $report.cleanup_errors += "Milvus test collection cleanup failed" }
+        } else {
+            $report.cleanup_errors += "Milvus test collection cleanup skipped because the Java test container did not stop"
+        }
+    }
+    foreach ($name in @($containerNames.minio, $containerNames.redis, $containerNames.postgres)) {
         try { Stop-TemporaryContainer $name } catch { $report.cleanup_errors += "temporary service cleanup failed: $name" }
     }
     if ($mutexAcquired -and $null -ne $mutex) { $mutex.ReleaseMutex() }

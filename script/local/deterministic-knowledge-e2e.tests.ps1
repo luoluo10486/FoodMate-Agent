@@ -13,12 +13,25 @@ $parseErrors = $null
 if ($parseErrors.Count -gt 0) { throw "Deterministic Knowledge E2E script has PowerShell syntax errors" }
 if ($scriptText -notmatch '\[switch\]\$Execute') { throw "E2E execution must require an explicit switch" }
 if ($scriptText -notmatch '\[switch\]\$SkipBuild') { throw "E2E must allow reusing a prebuilt Java image" }
+if ($scriptText -notmatch '\[ValidateSet\("memory", "milvus"\)\]' -or $scriptText -notmatch '\$VectorBackend\s*=\s*"memory"') {
+    throw "Knowledge E2E must default to memory and allow explicit Milvus execution"
+}
+if ($scriptText -notmatch '\$milvusCollection\s*=\s*"foodmate_knowledge_it_\$suffix"') {
+    throw "Milvus Knowledge E2E must use a unique collection"
+}
 if ($scriptText -notmatch 'foodmate-it-knowledge-index-v1') { throw "Knowledge E2E must use an isolated index topic" }
 if ($scriptText -notmatch 'foodmate-java-knowledge-index-it-v1') { throw "Knowledge E2E must use an isolated index consumer group" }
 if ($scriptText -notmatch 'DB_URL\s*=\s*"jdbc:postgresql://\$\(\$postgresAlias\):5432/FoodMate"') {
     throw "Knowledge E2E must interpolate the temporary PostgreSQL network alias"
 }
 if ($scriptText -notmatch 'FOODMATE_RAG_EMBEDDING_PROVIDER\s*=\s*"deterministic"') { throw "Knowledge E2E must use deterministic embeddings" }
+if ($scriptText -notmatch 'FOODMATE_RAG_JAVA_INDEX_BACKEND\s*=\s*\$VectorBackend') {
+    throw "Knowledge E2E must apply the selected vector backend"
+}
+if ($scriptText -notmatch 'FOODMATE_RAG_MILVUS_COLLECTION\s*=\s*\$milvusCollection' -or
+    $scriptText -notmatch 'Remove-MilvusTestCollection\s+\$milvusCollection') {
+    throw "Milvus Knowledge E2E must isolate and remove its test collection"
+}
 if ($scriptText -notmatch 'FOODMATE_MODEL_HTTP_ENABLED\s*=\s*"false"') { throw "Knowledge E2E must disable HTTP model calls" }
 if ($scriptText -notmatch 'FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_API_KEY\s*=\s*""') { throw "Knowledge E2E must clear chat model credentials" }
 if ($scriptText -notmatch 'FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_EMBEDDING_API_KEY\s*=\s*""') { throw "Knowledge E2E must clear embedding model credentials" }
@@ -52,8 +65,8 @@ if ($scriptText -notmatch 'Wait-Search') { throw "Knowledge E2E must verify publ
 if ($scriptText -notmatch 'Get-Field \$_ @\("index_status", "indexStatus"\)') {
     throw "Knowledge E2E must read the index status from nested API views"
 }
-if ($scriptText -match 'docker\s+(stop|rm)\s+foodmate\b|force-recreate\s+foodmate|factory reset') {
-    throw "Knowledge E2E must not stop or recreate the active FoodMate service"
+if ($scriptText -match 'docker\s+(stop|rm)\s+foodmate\b|docker\s+(stop|rm)\s+foodmate-milvus\b|force-recreate\s+foodmate|factory reset|remove-orphans') {
+    throw "Knowledge E2E must not stop, recreate, or remove shared project services"
 }
 if ($applicationText -notmatch 'result-topic:\s*\$\{FOODMATE_ROCKETMQ_TOPIC_KNOWLEDGE_INDEX_RESULT:') {
     throw "Knowledge result publisher and consumer must share the Compose result topic"
