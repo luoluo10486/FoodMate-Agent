@@ -3,6 +3,7 @@ package com.foodmate.application.knowledge.service;
 import com.foodmate.application.common.port.out.ObjectStoragePort;
 import com.foodmate.application.knowledge.port.out.KnowledgeRepository;
 import com.foodmate.application.knowledge.port.out.KnowledgeVectorIndexPort;
+import com.foodmate.application.runtime.model.EmbeddingRouteConfiguration;
 import com.foodmate.application.runtime.port.out.EmbeddingPort;
 import com.foodmate.application.runtime.service.ModelInvocationService;
 import com.foodmate.shared.runtime.RuntimeException;
@@ -24,6 +25,7 @@ public final class KnowledgeIndexWorkerService {
     private final ObjectStoragePort storage;
     private final ModelInvocationService models;
     private final KnowledgeVectorIndexPort index;
+    private final EmbeddingRouteConfiguration embeddingRoute;
     private final String bucket;
     private final String mode;
     private final int dimensions;
@@ -37,9 +39,8 @@ public final class KnowledgeIndexWorkerService {
             ObjectStoragePort storage,
             ModelInvocationService models,
             KnowledgeVectorIndexPort index,
+            EmbeddingRouteConfiguration embeddingRoute,
             @Value("${foodmate.storage.bucket:foodmate-private}") String bucket,
-            @Value("${foodmate.rag.mode:${FOODMATE_RAG_MODE:stub}}") String mode,
-            @Value("${foodmate.rag.embedding-dimensions:8}") int dimensions,
             @Value("${foodmate.rag.embedding-batch-size:32}") int batchSize,
             @Value("${foodmate.rag.batch-token-limit:100000}") long batchTokenLimit,
             @Value("${foodmate.rag.batch-cost-limit:0}") BigDecimal batchCostLimit,
@@ -49,15 +50,15 @@ public final class KnowledgeIndexWorkerService {
         this.storage = require(storage, "storage");
         this.models = require(models, "models");
         this.index = require(index, "index");
+        this.embeddingRoute = require(embeddingRoute, "embeddingRoute");
         this.bucket = required(bucket, "bucket");
-        this.mode = normalizeMode(mode);
-        if (dimensions <= 0
-                || batchSize <= 0
+        this.mode = normalizeMode(embeddingRoute.mode());
+        if (batchSize <= 0
                 || batchTokenLimit <= 0
                 || batchCostLimit == null
                 || batchCostLimit.signum() < 0)
             throw new IllegalArgumentException("RAG batch settings are invalid");
-        this.dimensions = dimensions;
+        this.dimensions = embeddingRoute.dimensions();
         this.batchSize = batchSize;
         this.batchTokenLimit = batchTokenLimit;
         this.batchCostLimit = batchCostLimit;
@@ -71,6 +72,10 @@ public final class KnowledgeIndexWorkerService {
         validateRequest(request);
         if (!mode.equals(request.mode()))
             throw failure("RAG_MODE_MISMATCH", "knowledge index mode does not match worker mode");
+        if (!embeddingRoute.modelName().equals(request.embeddingModel()))
+            throw failure(
+                    "RAG_EMBEDDING_MODEL_MISMATCH",
+                    "knowledge index model does not match the configured embedding route");
         if (request.tenantId() != 0 || !PUBLIC_SCOPE.equals(request.scope()))
             throw failure("RAG_SCOPE_DENIED", "knowledge index scope is not public");
         byte[] content = storage.read(bucket, safeObjectKey(request.objectKey()));
@@ -87,7 +92,7 @@ public final class KnowledgeIndexWorkerService {
         if (batchCostLimit.signum() > 0 && embedded.cost().compareTo(batchCostLimit) > 0)
             throw failure("RAG_BATCH_COST_LIMIT_EXCEEDED", "knowledge batch cost budget exceeded");
         List<KnowledgeVectorIndexPort.IndexedChunk> indexed = embedded.chunks();
-        String fingerprint = mode + ":" + request.embeddingModel();
+        String fingerprint = mode + ":" + embeddingRoute.modelName();
         index.upsert(
                 request.title().isBlank() ? filename : request.title(),
                 request.documentId(),
@@ -96,7 +101,7 @@ public final class KnowledgeIndexWorkerService {
                 indexed);
         long tokens = embedded.tokens();
         BigDecimal cost = embedded.cost();
-        String modelVersion = request.embeddingModel();
+        String modelVersion = embeddingRoute.modelName();
         return new KnowledgeRepository.IndexResult(
                 request.itemId(),
                 request.documentId(),
@@ -179,6 +184,12 @@ public final class KnowledgeIndexWorkerService {
                             request.traceId());
             ModelInvocationService.EmbeddingInvocation invocation =
                     models.embed("knowledge_index", "embedding", embeddingRequest, totals.value());
+            if (invocation.policy() == null
+                    || !embeddingRoute.providerCode().equals(invocation.policy().providerCode())
+                    || !embeddingRoute.modelName().equals(invocation.policy().modelName()))
+                throw failure(
+                        "RAG_EMBEDDING_ROUTE_MISMATCH",
+                        "governed embedding route does not match the knowledge index profile");
             if (invocation.response().vectors().size() != batch.size()
                     || invocation.response().vectors().stream()
                             .anyMatch(vector -> vector == null || vector.size() != dimensions))

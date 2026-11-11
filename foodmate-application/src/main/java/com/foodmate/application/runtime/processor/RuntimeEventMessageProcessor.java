@@ -12,6 +12,8 @@ import com.foodmate.shared.runtime.V1RunEvent;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
@@ -32,6 +34,7 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class RuntimeEventMessageProcessor implements MqMessageHandler {
+    private static final Logger log = LoggerFactory.getLogger(RuntimeEventMessageProcessor.class);
     private final V1RuntimeEventService events;
     private final ProtocolAuditRepository auditStore;
     private final IdGenerator ids;
@@ -59,6 +62,12 @@ public class RuntimeEventMessageProcessor implements MqMessageHandler {
             events.accept(event);
             return MqConsumeDecision.ACK;
         } catch (com.foodmate.shared.runtime.RuntimeException exception) {
+            log.warn(
+                    "Runtime event rejected: run_id={}, event_type={}, event_seq={}, code={}",
+                    event.runId(),
+                    event.eventType(),
+                    event.eventSeq(),
+                    exception.code());
             return switch (exception.code()) {
                 // 缺少前序事件：等待重投，顺序消费会挂起该队列直到补齐或进入 DLQ。
                 case "RUNTIME_EVENT_GAP" -> MqConsumeDecision.RETRY;
@@ -73,6 +82,12 @@ public class RuntimeEventMessageProcessor implements MqMessageHandler {
             };
         } catch (java.lang.RuntimeException exception) {
             // 数据库不可用、死锁等：事务已回滚，交给 Broker 重投。
+            log.warn(
+                    "Runtime event processing failed: run_id={}, event_type={}, event_seq={}, error_type={}",
+                    event.runId(),
+                    event.eventType(),
+                    event.eventSeq(),
+                    exception.getClass().getSimpleName());
             return MqConsumeDecision.RETRY;
         }
     }

@@ -427,7 +427,7 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 2. `FOODMATE_JAVA_RUNTIME_ENABLED`、`FOODMATE_KNOWLEDGE_JAVA_ENABLED` 默认启用；Java command、event、proposal、result 和 knowledge consumer group 成为正式 group，不再与 Python group 并行。
 3. Java JWT 私钥/公钥成为生产运行时配置；旧 HTTP 兼容入口仅保留显式回滚和契约测试用途，使用 legacy key，不进入默认 Compose 主链路。
 4. readiness、deterministic E2E、付费门禁、真实业务预检和安全扫描均改为 Java-only；Embedding/Chat smoke 从 Java 容器读取配置并直接校验 OpenAI-compatible 协议。
-5. 已删除 Python Runtime 源码、镜像、Proxy 配置、专用脚本、未被任何链路引用的 `agent-stub` Python 入口和无法由 Java 替代的 Python RAG 入口；营养目录仍由 Java/PostgreSQL 精确匹配负责。数据生成工具和历史执行记录中的 Python 内容不属于运行时入口，继续保留为迁移历史或离线数据工具。
+5. 已删除 Python Runtime 源码、镜像、Proxy 配置、专用脚本、未被任何链路引用的 `agent-stub` Python 入口和无法由 Java 替代的 Python RAG 入口；营养目录以 PostgreSQL 为权威数据源，在 Java 精确匹配基础上增加 Milvus 语义召回和 PostgreSQL 回源校验。数据生成工具和历史执行记录中的 Python 内容不属于运行时入口，继续保留为迁移历史或离线数据工具。
 6. `docker compose config --quiet`、PowerShell AST、`git diff --check` 和 Java 规范门禁作为提交前检查；2026-11-10 全量 Maven `verify -Palibaba-code-style`、Compose 配置和 `git diff --check` 均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。Docker daemon 不可用，真实 RocketMQ/Milvus/MinIO smoke 明确记录为未执行；主实现提交为 `d56c311e`，Java-only 入口和文档图示收尾提交为 `42bcd3f7`。
 
 本次继续迭代：当前架构文档口径收口
@@ -436,7 +436,8 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - [x] `路线图.md`、`测试策略.md` 和 `ADR-0005-RocketMQ异步主通道.md` 将当前 RocketMQ 方向、契约、测试和执行入口统一为 Java 控制面、Java Runtime 与 Java Knowledge Worker；LangGraph 不再作为新增实现依据。
 - [x] 保留迁移基线、历史测试和执行记录，不删除用于回滚审计的旧事实；当前架构入口统一指向本方案和 `架构总览.md`。
 - [x] Docker Desktop 通过保留旧 socket 父目录并重建运行目录恢复，Engine 状态为 `running`。Java-only Compose 启动、RocketMQ 消费组就绪及 deterministic E2E 均通过；E2E 产生 12 个持久化事件，`run.completed` 成功且 `Last-Event-ID` 回放返回终态事件。
-- [ ] Milvus 集成、知识文档 MinIO 对象链路和真实模型 provider smoke 仍待验证；本轮未调用真实模型 provider。
+- [x] 营养目录 Milvus collection 创建、1000 条 deterministic upsert、单次 flush、向量索引行数和真实语义查询均已通过；集成测试使用独立 collection 并在结束时清理。
+- [ ] 知识文档 MinIO 对象链路和真实模型 provider smoke 仍待验证；本轮未调用真实模型 provider。
 
 本次文档口径收口验证：
 
@@ -462,6 +463,40 @@ rg -n "当前.*Python Runtime|Python Agent Runtime 是唯一|Java/Python 目标�
 ```
 
 结果：全量 Maven reactor、Spotless、Alibaba Checkstyle 和 ArchUnit 通过；`RuntimeStateMachineTest` 7 项通过。deterministic E2E 状态为 `passed`，12 个持久化事件均通过 API 查询，回放返回 1 个终态事件。真实模型 provider、Milvus 和知识文档对象存储 smoke 未运行。
+
+本次继续迭代：营养目录语义检索与 Milvus 集成
+
+- PostgreSQL `nutrition_food` 仍是目录权威数据源。`NutritionFoodServiceImpl` 保留精确候选优先，在候选不足时调用受治理 Embedding 和独立营养 Milvus collection 进行语义召回，再按 approved/official 条件回 PostgreSQL 校验；语义链路异常时回退到精确候选。
+- 新增 `NutritionCatalogIndexService` 和显式 `--nutrition-index-rebuild` 一次性入口，分批读取 approved/official 目录，按 `catalogVersion + nutritionFoodId` 生成稳定幂等 ID，并检查索引 token 与成本上限。Milvus client 在知识或营养索引任一 backend 选择 `milvus` 时共享装配。
+- 营养向量 upsert 和 flush 已分离；一次重建的全部批次写入后只 flush 一次，避免逐批 flush 触发 Milvus gRPC 限流。一次性命令由 bootstrap 启动入口关闭 Spring 上下文并返回进程退出码，smoke 容器正常退出。
+- deterministic Milvus smoke 索引 1000 条官方目录，分 32 批写入，输入 190637 tokens，费用为 0；Milvus metrics 的 `stored_rows_num`、加载实体数和向量索引实体数均为 1000。重复执行后仍为 1000 条，确认稳定 ID 可幂等重建。本轮没有调用真实模型 provider。
+
+本次验证：
+
+```powershell
+.\mvnw.cmd verify -Palibaba-code-style
+docker exec foodmate-milvus sh -c "curl -sS http://localhost:9091/metrics | grep 'foodmate_nutrition_codex_smoke_20261110'"
+```
+
+结果：全量 reactor 测试通过，shared 15、application 328、infra 132（20 项环境测试跳过）、api 100、bootstrap 64（42 项环境测试跳过）；Spotless、Alibaba Checkstyle 和 ArchUnit 通过。Milvus 写入、刷新、索引行数和语义查询均通过真实容器验证；知识文档 MinIO 对象链路和真实模型 provider smoke 仍待验证。
+
+本轮补充验证（2026-11-11）：
+
+- Docker Desktop 4.49.0 的界面曾报告 Secrets Engine 清理 `engine.sock` 失败；检查时 Engine 状态为 `running`，Docker Engine 28.5.1 可正常访问，Secrets Engine 日志已记录 `ready`。Java 镜像构建和 Runtime E2E 均通过，说明该弹窗未阻断当前 Docker Engine。
+- `foodmate` Java 镜像从本轮源码成功构建，镜像为 `foodmate-foodmate:latest`；容器内 Maven reactor 的 shared、application、infra、api 和 bootstrap 均 `BUILD SUCCESS`。
+- deterministic Runtime E2E 使用该镜像完成注册、AgentRun、SSE 事件持久化和回放：12 个事件均可查询，唯一终态为 `run.completed`，`Last-Event-ID` 回放返回终态事件；测试 Session 已软删除，运行配置恢复无清理错误。
+- `MilvusNutritionFoodVectorIndexIntegrationTest` 在真实 Milvus 容器中创建隔离 collection，完成营养向量写入和语义查询断言，并在结束时删除该 collection。
+
+本轮验证命令：
+
+```powershell
+docker compose --env-file .env -f docker/compose.yml build foodmate
+$env:MILVUS_IT_ENABLED = "true"
+.\mvnw.cmd -pl foodmate-infra -am '-Dtest=MilvusNutritionFoodVectorIndexIntegrationTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\script\local\deterministic-agent-e2e.ps1 -RunTimeoutSeconds 180
+```
+
+结果：Docker Desktop 保持 `running`，Java readiness 返回 HTTP 200；镜像构建、真实 Milvus 语义查询和 deterministic Runtime E2E 均通过。真实模型 provider 与知识文档 MinIO 对象链路仍未执行。
 
 ## 6. 配置和部署改造
 

@@ -80,6 +80,87 @@ class OpenAiCompatibleModelClientTest {
     }
 
     @Test
+    void embeddingUsesItsConfiguredEndpointAndCredential() throws Exception {
+        try (TestServer chatServer = new TestServer();
+                TestServer embeddingServer = new TestServer()) {
+            embeddingServer.context(
+                    "/embeddings",
+                    exchange -> {
+                        assertEquals(
+                                "Bearer embedding-secret",
+                                exchange.getRequestHeaders().getFirst("Authorization"));
+                        serverResponse(
+                                exchange,
+                                "{\"id\":\"emb-2\",\"data\":[{\"index\":0,\"embedding\":[0.5,0.5]}],\"usage\":{\"prompt_tokens\":2}}");
+                    });
+            chatServer.start();
+            embeddingServer.start();
+            OpenAiCompatibleModelClient client =
+                    new OpenAiCompatibleModelClient(
+                            URI.create("http://localhost:" + chatServer.port()),
+                            URI.create("http://localhost:" + embeddingServer.port()),
+                            "cloud_primary",
+                            "chat-secret",
+                            "embedding-secret",
+                            HttpClient.newHttpClient(),
+                            new ObjectMapper(),
+                            Duration.ofSeconds(2),
+                            0,
+                            Duration.ZERO,
+                            3,
+                            Duration.ofSeconds(10));
+            EmbeddingPort.EmbeddingRequest request =
+                    new EmbeddingPort.EmbeddingRequest(
+                            "nutrition_food_search",
+                            "cloud_primary",
+                            "embedding-v1",
+                            List.of("燕麦"),
+                            2,
+                            Instant.now().plusSeconds(10),
+                            Duration.ofSeconds(1),
+                            "trace-embedding");
+
+            EmbeddingPort.EmbeddingResponse response = client.embed(request);
+
+            assertEquals(List.of(List.of(0.5, 0.5)), response.vectors());
+            assertEquals("emb-2", response.providerRequestId());
+        }
+    }
+
+    @Test
+    void embeddingDoesNotFallBackToChatCredential() {
+        OpenAiCompatibleModelClient client =
+                new OpenAiCompatibleModelClient(
+                        URI.create("http://localhost:12345/v1"),
+                        URI.create("http://localhost:12345/v1"),
+                        "cloud_primary",
+                        "chat-secret",
+                        "",
+                        HttpClient.newHttpClient(),
+                        new ObjectMapper(),
+                        Duration.ofSeconds(2),
+                        0,
+                        Duration.ZERO,
+                        3,
+                        Duration.ofSeconds(10));
+        EmbeddingPort.EmbeddingRequest request =
+                new EmbeddingPort.EmbeddingRequest(
+                        "nutrition_food_search",
+                        "cloud_primary",
+                        "embedding-v1",
+                        List.of("燕麦"),
+                        2,
+                        Instant.now().plusSeconds(10),
+                        Duration.ofSeconds(1),
+                        "trace-embedding");
+
+        ModelProviderException exception =
+                assertThrows(ModelProviderException.class, () -> client.embed(request));
+
+        assertEquals("MODEL_PROVIDER_AUTH_INVALID", exception.code());
+    }
+
+    @Test
     void retryableResponseIsRetriedOnce() throws Exception {
         try (TestServer server = new TestServer()) {
             AtomicInteger calls = new AtomicInteger();
@@ -176,6 +257,16 @@ class OpenAiCompatibleModelClientTest {
                 Instant.now().plusSeconds(10),
                 Duration.ofSeconds(1),
                 "trace-1");
+    }
+
+    private void serverResponse(com.sun.net.httpserver.HttpExchange exchange, String body)
+            throws java.io.IOException {
+        byte[] bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, bytes.length);
+        try (var output = exchange.getResponseBody()) {
+            output.write(bytes);
+        }
     }
 
     private static final class TestServer implements AutoCloseable {

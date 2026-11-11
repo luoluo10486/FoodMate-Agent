@@ -1,9 +1,11 @@
 package com.foodmate.application.runtime.service;
 
+import com.foodmate.application.runtime.model.EmbeddingRouteConfiguration;
 import com.foodmate.application.runtime.port.out.ModelGovernanceRepository;
 import com.foodmate.application.runtime.port.out.ModelGovernanceRepository.ModelGovernanceSnapshot;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Objects;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,6 +17,8 @@ public class ModelGovernanceService {
     private final ModelGovernanceRepository store;
     private final String providerCode;
     private final String modelName;
+    private final String embeddingProviderCode;
+    private final String embeddingModelName;
     private final String routeVersion;
     private final String priceVersion;
     private final String budgetPolicyVersion;
@@ -32,6 +36,7 @@ public class ModelGovernanceService {
             @Value("${foodmate.model.governance.default-provider:deterministic}")
                     String providerCode,
             @Value("${foodmate.model.governance.default-model:qwen-plus}") String modelName,
+            EmbeddingRouteConfiguration embeddingRoute,
             @Value("${foodmate.model.governance.route-version:env-v1}") String routeVersion,
             @Value("${foodmate.model.governance.price-version:env-v1}") String priceVersion,
             @Value("${foodmate.model.governance.budget-policy-version:env-v1}")
@@ -45,9 +50,45 @@ public class ModelGovernanceService {
                     BigDecimal inputPricePerMillion,
             @Value("${foodmate.model.governance.output-price-per-million:0}")
                     BigDecimal outputPricePerMillion) {
+        this(
+                storeProvider,
+                providerCode,
+                modelName,
+                Objects.requireNonNull(embeddingRoute, "embeddingRoute").providerCode(),
+                embeddingRoute.modelName(),
+                routeVersion,
+                priceVersion,
+                budgetPolicyVersion,
+                maxTotalTokens,
+                maxCostCny,
+                maxModelCalls,
+                maxStepRetries,
+                modelTimeoutMs,
+                inputPricePerMillion,
+                outputPricePerMillion);
+    }
+
+    public ModelGovernanceService(
+            ObjectProvider<ModelGovernanceRepository> storeProvider,
+            String providerCode,
+            String modelName,
+            String embeddingProviderCode,
+            String embeddingModelName,
+            String routeVersion,
+            String priceVersion,
+            String budgetPolicyVersion,
+            int maxTotalTokens,
+            BigDecimal maxCostCny,
+            int maxModelCalls,
+            int maxStepRetries,
+            int modelTimeoutMs,
+            BigDecimal inputPricePerMillion,
+            BigDecimal outputPricePerMillion) {
         this.store = storeProvider == null ? null : storeProvider.getIfAvailable();
         this.providerCode = required(providerCode, "default provider");
         this.modelName = required(modelName, "default model");
+        this.embeddingProviderCode = required(embeddingProviderCode, "default embedding provider");
+        this.embeddingModelName = required(embeddingModelName, "default embedding model");
         this.routeVersion = required(routeVersion, "route version");
         this.priceVersion = required(priceVersion, "price version");
         this.budgetPolicyVersion = required(budgetPolicyVersion, "budget policy version");
@@ -85,12 +126,15 @@ public class ModelGovernanceService {
                 return governed;
             }
         }
+        boolean embedding = "embedding".equalsIgnoreCase(safeModelType);
+        String fallbackProvider = embedding ? embeddingProviderCode : providerCode;
+        String fallbackModel = embedding ? embeddingModelName : modelName;
         return new ModelGovernanceSnapshot(
                 safeScene,
                 safeModelType,
                 routeVersion,
-                providerCode,
-                modelName,
+                fallbackProvider,
+                fallbackModel,
                 null,
                 null,
                 priceVersion,
@@ -103,6 +147,73 @@ public class ModelGovernanceService {
                 maxStepRetries,
                 modelTimeoutMs,
                 Instant.EPOCH);
+    }
+
+    /** 兼容显式配置 embedding 模型的调用方。 */
+    public ModelGovernanceService(
+            ObjectProvider<ModelGovernanceRepository> storeProvider,
+            String providerCode,
+            String modelName,
+            String embeddingModelName,
+            String routeVersion,
+            String priceVersion,
+            String budgetPolicyVersion,
+            int maxTotalTokens,
+            BigDecimal maxCostCny,
+            int maxModelCalls,
+            int maxStepRetries,
+            int modelTimeoutMs,
+            BigDecimal inputPricePerMillion,
+            BigDecimal outputPricePerMillion) {
+        this(
+                storeProvider,
+                providerCode,
+                modelName,
+                providerCode,
+                embeddingModelName,
+                routeVersion,
+                priceVersion,
+                budgetPolicyVersion,
+                maxTotalTokens,
+                maxCostCny,
+                maxModelCalls,
+                maxStepRetries,
+                modelTimeoutMs,
+                inputPricePerMillion,
+                outputPricePerMillion);
+    }
+
+    /** 兼容测试和显式装配；未单独提供 Embedding 模型时使用既有默认模型。 */
+    public ModelGovernanceService(
+            ObjectProvider<ModelGovernanceRepository> storeProvider,
+            String providerCode,
+            String modelName,
+            String routeVersion,
+            String priceVersion,
+            String budgetPolicyVersion,
+            int maxTotalTokens,
+            BigDecimal maxCostCny,
+            int maxModelCalls,
+            int maxStepRetries,
+            int modelTimeoutMs,
+            BigDecimal inputPricePerMillion,
+            BigDecimal outputPricePerMillion) {
+        this(
+                storeProvider,
+                providerCode,
+                modelName,
+                providerCode,
+                "text-embedding-v4",
+                routeVersion,
+                priceVersion,
+                budgetPolicyVersion,
+                maxTotalTokens,
+                maxCostCny,
+                maxModelCalls,
+                maxStepRetries,
+                modelTimeoutMs,
+                inputPricePerMillion,
+                outputPricePerMillion);
     }
 
     private static String required(String value, String label) {

@@ -2,6 +2,7 @@ package com.foodmate.infrastructure.knowledge;
 
 import com.foodmate.application.knowledge.port.out.KnowledgeSearchPort;
 import com.foodmate.application.knowledge.port.out.KnowledgeVectorIndexPort;
+import com.foodmate.application.runtime.model.EmbeddingRouteConfiguration;
 import com.foodmate.application.runtime.model.ModelBudgetGuard;
 import com.foodmate.application.runtime.port.out.EmbeddingPort;
 import com.foodmate.application.runtime.service.ModelInvocationService;
@@ -49,9 +50,9 @@ public final class MilvusKnowledgeVectorIndex implements KnowledgeVectorIndexPor
 
     private final MilvusClientV2 client;
     private final ModelInvocationService models;
+    private final EmbeddingRouteConfiguration embeddingRoute;
     private final String database;
     private final String collection;
-    private final String embeddingModel;
     private final String embeddingFingerprint;
     private final int dimensions;
     private final AtomicBoolean prepared = new AtomicBoolean();
@@ -63,26 +64,20 @@ public final class MilvusKnowledgeVectorIndex implements KnowledgeVectorIndexPor
             @Value(
                             "${foodmate.rag.milvus.collection:${FOODMATE_RAG_MILVUS_COLLECTION:foodmate_knowledge_chunks}}")
                     String collection,
-            @Value(
-                            "${foodmate.rag.embedding-model:${FOODMATE_RAG_EMBEDDING_MODEL:deterministic-local-v1}}")
-                    String embeddingModel,
-            @Value("${foodmate.rag.mode:${FOODMATE_RAG_MODE:stub}}") String mode,
-            @Value(
-                            "${foodmate.rag.embedding-dimensions:${FOODMATE_RAG_DETERMINISTIC_DIMENSION:64}}")
-                    int dimensions) {
+            EmbeddingRouteConfiguration embeddingRoute) {
         this.client = Objects.requireNonNull(client, "client");
         this.models = Objects.requireNonNull(models, "models");
+        this.embeddingRoute = Objects.requireNonNull(embeddingRoute, "embeddingRoute");
         this.database = required(database, "database");
         this.collection = required(collection, "collection");
-        this.embeddingModel = required(embeddingModel, "embeddingModel");
-        String normalizedMode = required(mode, "mode").toLowerCase(java.util.Locale.ROOT);
+        String normalizedMode =
+                required(embeddingRoute.mode(), "mode").toLowerCase(java.util.Locale.ROOT);
         if (!"local".equals(normalizedMode))
             throw new IllegalArgumentException("Milvus vector index requires local RAG mode");
         if (!collection.matches("[a-zA-Z0-9_]+"))
             throw new IllegalArgumentException("Milvus collection name is invalid");
-        if (dimensions <= 0) throw new IllegalArgumentException("Milvus dimension is invalid");
-        this.embeddingFingerprint = normalizedMode + ":" + this.embeddingModel;
-        this.dimensions = dimensions;
+        this.embeddingFingerprint = normalizedMode + ":" + embeddingRoute.modelName();
+        this.dimensions = embeddingRoute.dimensions();
     }
 
     @Override
@@ -287,20 +282,23 @@ public final class MilvusKnowledgeVectorIndex implements KnowledgeVectorIndexPor
                 new EmbeddingPort.EmbeddingRequest(
                         "knowledge_search",
                         "route",
-                        embeddingModel,
+                        embeddingRoute.modelName(),
                         List.of(query),
-                        dimensions,
+                        embeddingRoute.dimensions(),
                         Instant.now().plus(QUERY_TIMEOUT),
                         QUERY_TIMEOUT,
                         "knowledge-search");
-        List<List<Double>> vectors =
+        ModelInvocationService.EmbeddingInvocation invocation =
                 models.embed(
-                                "knowledge_search",
-                                "embedding",
-                                request,
-                                ModelBudgetGuard.Totals.empty())
-                        .response()
-                        .vectors();
+                        "knowledge_search", "embedding", request, ModelBudgetGuard.Totals.empty());
+        if (invocation.policy() == null
+                || !embeddingRoute.providerCode().equals(invocation.policy().providerCode())
+                || !embeddingRoute.modelName().equals(invocation.policy().modelName()))
+            throw failure(
+                    "RAG_EMBEDDING_ROUTE_MISMATCH",
+                    "governed embedding route does not match the knowledge index profile",
+                    null);
+        List<List<Double>> vectors = invocation.response().vectors();
         if (vectors.size() != 1 || vectors.getFirst().size() != dimensions)
             throw failure(
                     "RAG_EMBEDDING_INVALID_RESPONSE", "embedding dimensions are invalid", null);

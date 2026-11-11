@@ -33,8 +33,10 @@ public final class OpenAiCompatibleModelClient implements ChatModelPort, Embeddi
     private static final String EMBEDDING_PATH = "/embeddings";
 
     private final URI baseUri;
+    private final URI embeddingBaseUri;
     private final String providerCode;
     private final String apiKey;
+    private final String embeddingApiKey;
     private final HttpClient client;
     private final ObjectMapper mapper;
     private final Duration requestTimeout;
@@ -52,6 +54,10 @@ public final class OpenAiCompatibleModelClient implements ChatModelPort, Embeddi
                     String baseUrl,
             @Value("${foodmate.model.http.provider-code:cloud_primary}") String providerCode,
             @Value("${foodmate.model.http.api-key:}") String apiKey,
+            @Value(
+                            "${foodmate.model.http.embedding-base-url:${foodmate.model.http.base-url:http://model-gateway.internal/v1}}")
+                    String embeddingBaseUrl,
+            @Value("${foodmate.model.http.embedding-api-key:}") String embeddingApiKey,
             @Value("${foodmate.model.http.request-timeout-ms:30000}") long requestTimeoutMs,
             @Value("${foodmate.model.http.max-retries:2}") int maxRetries,
             @Value("${foodmate.model.http.retry-backoff-ms:100}") long retryBackoffMs,
@@ -61,8 +67,10 @@ public final class OpenAiCompatibleModelClient implements ChatModelPort, Embeddi
             ObjectMapper mapper) {
         this(
                 URI.create(baseUrl),
+                URI.create(embeddingBaseUrl),
                 providerCode,
                 apiKey,
+                embeddingApiKey,
                 HttpClient.newBuilder().connectTimeout(Duration.ofMillis(requestTimeoutMs)).build(),
                 mapper,
                 Duration.ofMillis(requestTimeoutMs),
@@ -84,9 +92,40 @@ public final class OpenAiCompatibleModelClient implements ChatModelPort, Embeddi
             Duration retryBackoff,
             int circuitFailureThreshold,
             Duration circuitOpenDuration) {
+        this(
+                baseUri,
+                baseUri,
+                providerCode,
+                apiKey,
+                apiKey,
+                client,
+                mapper,
+                requestTimeout,
+                maxRetries,
+                retryBackoff,
+                circuitFailureThreshold,
+                circuitOpenDuration);
+    }
+
+    /** 供独立 Chat 和 Embedding 凭据场景使用的显式构造函数。 */
+    public OpenAiCompatibleModelClient(
+            URI baseUri,
+            URI embeddingBaseUri,
+            String providerCode,
+            String apiKey,
+            String embeddingApiKey,
+            HttpClient client,
+            ObjectMapper mapper,
+            Duration requestTimeout,
+            int maxRetries,
+            Duration retryBackoff,
+            int circuitFailureThreshold,
+            Duration circuitOpenDuration) {
         this.baseUri = normalizeBaseUri(baseUri);
+        this.embeddingBaseUri = normalizeBaseUri(embeddingBaseUri);
         this.providerCode = required(providerCode, "providerCode");
         this.apiKey = apiKey == null ? "" : apiKey.trim();
+        this.embeddingApiKey = embeddingApiKey == null ? "" : embeddingApiKey.trim();
         this.client = require(client, "client");
         this.mapper = require(mapper, "mapper").findAndRegisterModules();
         this.requestTimeout = positive(requestTimeout, "requestTimeout");
@@ -115,7 +154,14 @@ public final class OpenAiCompatibleModelClient implements ChatModelPort, Embeddi
         body.put("max_tokens", request.maxOutputTokens());
         body.put("temperature", request.temperature());
         JsonNode response =
-                send(CHAT_PATH, body, request.deadlineAt(), request.timeout(), request.traceId());
+                send(
+                        baseUri,
+                        apiKey,
+                        CHAT_PATH,
+                        body,
+                        request.deadlineAt(),
+                        request.timeout(),
+                        request.traceId());
         JsonNode choice = response.path("choices").path(0);
         String content = choice.path("message").path("content").asText("");
         if (content.isBlank()) content = choice.path("text").asText("");
@@ -135,6 +181,8 @@ public final class OpenAiCompatibleModelClient implements ChatModelPort, Embeddi
         body.put("dimensions", request.dimensions());
         JsonNode response =
                 send(
+                        embeddingBaseUri,
+                        embeddingApiKey,
                         EMBEDDING_PATH,
                         body,
                         request.deadlineAt(),
@@ -160,8 +208,14 @@ public final class OpenAiCompatibleModelClient implements ChatModelPort, Embeddi
     }
 
     private JsonNode send(
-            String path, ObjectNode body, Instant deadlineAt, Duration timeout, String traceId) {
-        if (apiKey.isBlank())
+            URI endpoint,
+            String credential,
+            String path,
+            ObjectNode body,
+            Instant deadlineAt,
+            Duration timeout,
+            String traceId) {
+        if (credential.isBlank())
             throw new ModelProviderException(
                     "MODEL_PROVIDER_AUTH_INVALID",
                     "model provider API key is not configured",
@@ -176,7 +230,8 @@ public final class OpenAiCompatibleModelClient implements ChatModelPort, Embeddi
         ModelProviderException last = null;
         for (int attempt = 0; attempt <= maxRetries; attempt++) {
             try {
-                HttpResponse<String> response = sendOnce(path, body, deadlineAt, timeout, traceId);
+                HttpResponse<String> response =
+                        sendOnce(endpoint, credential, path, body, deadlineAt, timeout, traceId);
                 if (response.statusCode() >= 200 && response.statusCode() < 300) {
                     recordSuccess();
                     return readBody(response.body());
@@ -213,14 +268,20 @@ public final class OpenAiCompatibleModelClient implements ChatModelPort, Embeddi
     }
 
     private HttpResponse<String> sendOnce(
-            String path, ObjectNode body, Instant deadlineAt, Duration timeout, String traceId)
+            URI endpoint,
+            String credential,
+            String path,
+            ObjectNode body,
+            Instant deadlineAt,
+            Duration timeout,
+            String traceId)
             throws IOException, InterruptedException {
         Duration effectiveTimeout = effectiveTimeout(deadlineAt, timeout);
         HttpRequest request =
-                HttpRequest.newBuilder(uri(path))
+                HttpRequest.newBuilder(uri(endpoint, path))
                         .timeout(effectiveTimeout)
                         .header("Content-Type", "application/json")
-                        .header("Authorization", "Bearer " + apiKey)
+                        .header("Authorization", "Bearer " + credential)
                         .header("X-Trace-Id", traceId)
                         .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
                         .build();
@@ -330,8 +391,8 @@ public final class OpenAiCompatibleModelClient implements ChatModelPort, Embeddi
             circuitOpenUntilNanos.set(System.nanoTime() + circuitOpenDuration.toNanos());
     }
 
-    private URI uri(String path) {
-        return URI.create(baseUri.toString() + path);
+    private URI uri(URI endpoint, String path) {
+        return URI.create(endpoint.toString() + path);
     }
 
     private ModelProviderException unavailable(String message) {

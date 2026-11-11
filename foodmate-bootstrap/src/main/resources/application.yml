@@ -108,6 +108,8 @@ foodmate:
       provider-code: ${FOODMATE_MODEL_HTTP_PROVIDER_CODE:cloud_primary}
       base-url: ${FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_BASE_URL:http://model-gateway.internal/v1}
       api-key: ${FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_API_KEY:}
+      embedding-base-url: ${FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_EMBEDDING_BASE_URL:${FOODMATE_RAG_EMBEDDING_BASE_URL:${FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_BASE_URL:http://model-gateway.internal/v1}}}
+      embedding-api-key: ${FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_EMBEDDING_API_KEY:${FOODMATE_RAG_EMBEDDING_API_KEY:}}
       request-timeout-ms: ${FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_TIMEOUT_MS:30000}
       max-retries: ${FOODMATE_MODEL_HTTP_MAX_RETRIES:2}
       retry-backoff-ms: ${FOODMATE_MODEL_HTTP_RETRY_BACKOFF_MS:100}
@@ -116,6 +118,8 @@ foodmate:
     governance:
       default-provider: ${FOODMATE_MODEL_GOVERNANCE_DEFAULT_PROVIDER:deterministic}
       default-model: ${FOODMATE_MODEL_GOVERNANCE_DEFAULT_MODEL:qwen-plus}
+      default-embedding-provider: ${FOODMATE_MODEL_GOVERNANCE_DEFAULT_EMBEDDING_PROVIDER:}
+      default-embedding-model: ${FOODMATE_MODEL_GOVERNANCE_DEFAULT_EMBEDDING_MODEL:${FOODMATE_RAG_EMBEDDING_MODEL:deterministic-local-v1}}
       route-version: ${FOODMATE_MODEL_GOVERNANCE_ROUTE_VERSION:env-v1}
       price-version: ${FOODMATE_MODEL_GOVERNANCE_PRICE_VERSION:env-v1}
       budget-policy-version: ${FOODMATE_MODEL_GOVERNANCE_BUDGET_POLICY_VERSION:env-v1}
@@ -131,8 +135,16 @@ foodmate:
     collection: foodmate_knowledge
     java-index:
       backend: ${FOODMATE_RAG_JAVA_INDEX_BACKEND:memory}
+    embedding-provider: ${FOODMATE_RAG_EMBEDDING_PROVIDER:deterministic}
+    embedding-profile: ${FOODMATE_RAG_EMBEDDING_PROFILE:}
     embedding-model: ${FOODMATE_RAG_EMBEDDING_MODEL:deterministic-local-v1}
-    embedding-dimensions: ${FOODMATE_RAG_DETERMINISTIC_DIMENSION:64}
+    embedding-dimensions: ${FOODMATE_RAG_EMBEDDING_DIMENSIONS:0}
+    deterministic-dimensions: ${FOODMATE_RAG_DETERMINISTIC_DIMENSION:64}
+    nutrition-index:
+      backend: ${FOODMATE_RAG_NUTRITION_INDEX_BACKEND:disabled}
+      collection: ${FOODMATE_RAG_NUTRITION_MILVUS_COLLECTION:foodmate_nutrition_foods}
+      max-total-tokens: ${FOODMATE_RAG_NUTRITION_INDEX_MAX_TOTAL_TOKENS:200000}
+      max-total-cost-cny: ${FOODMATE_RAG_NUTRITION_INDEX_MAX_TOTAL_COST_CNY:1.00}
     milvus:
       uri: ${FOODMATE_RAG_MILVUS_URI:http://localhost:19530}
       token: ${FOODMATE_RAG_MILVUS_TOKEN:}

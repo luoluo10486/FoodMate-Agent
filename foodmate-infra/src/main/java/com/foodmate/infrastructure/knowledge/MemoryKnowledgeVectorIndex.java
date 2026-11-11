@@ -1,6 +1,7 @@
 package com.foodmate.infrastructure.knowledge;
 
 import com.foodmate.application.knowledge.port.out.KnowledgeVectorIndexPort;
+import com.foodmate.application.runtime.model.EmbeddingRouteConfiguration;
 import com.foodmate.application.runtime.model.ModelBudgetGuard;
 import com.foodmate.application.runtime.port.out.EmbeddingPort;
 import com.foodmate.application.runtime.service.ModelInvocationService;
@@ -12,7 +13,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -27,16 +27,17 @@ public final class MemoryKnowledgeVectorIndex implements KnowledgeVectorIndexPor
     private static final Duration QUERY_TIMEOUT = Duration.ofSeconds(10);
 
     private final ModelInvocationService models;
+    private final EmbeddingRouteConfiguration embeddingRoute;
     private final int dimensions;
     private final Map<String, Entry> values = new ConcurrentHashMap<>();
 
     public MemoryKnowledgeVectorIndex(
-            ModelInvocationService models,
-            @Value("${foodmate.rag.embedding-dimensions:8}") int dimensions) {
-        if (models == null || dimensions <= 0)
+            ModelInvocationService models, EmbeddingRouteConfiguration embeddingRoute) {
+        if (models == null || embeddingRoute == null)
             throw new IllegalArgumentException("memory index settings are invalid");
         this.models = models;
-        this.dimensions = dimensions;
+        this.embeddingRoute = embeddingRoute;
+        this.dimensions = embeddingRoute.dimensions();
     }
 
     @Override
@@ -171,21 +172,26 @@ public final class MemoryKnowledgeVectorIndex implements KnowledgeVectorIndexPor
                 new EmbeddingPort.EmbeddingRequest(
                         "knowledge_search",
                         "route",
-                        "deterministic-local-v1",
+                        embeddingRoute.modelName(),
                         List.of(query),
-                        dimensions,
+                        embeddingRoute.dimensions(),
                         Instant.now().plus(QUERY_TIMEOUT),
                         QUERY_TIMEOUT,
                         "knowledge-search");
-        List<Double> vector =
+        ModelInvocationService.EmbeddingInvocation invocation =
                 models.embed(
-                                "knowledge_search",
-                                "embedding",
-                                request,
-                                ModelBudgetGuard.Totals.empty())
-                        .response()
-                        .vectors()
-                        .getFirst();
+                        "knowledge_search", "embedding", request, ModelBudgetGuard.Totals.empty());
+        if (invocation.policy() == null
+                || !embeddingRoute.providerCode().equals(invocation.policy().providerCode())
+                || !embeddingRoute.modelName().equals(invocation.policy().modelName()))
+            throw new RuntimeException(
+                    "RAG_EMBEDDING_ROUTE_MISMATCH",
+                    "governed embedding route does not match the knowledge index profile");
+        List<List<Double>> vectors = invocation.response().vectors();
+        if (vectors.size() != 1)
+            throw new RuntimeException(
+                    "RAG_EMBEDDING_INVALID_RESPONSE", "embedding response count is invalid");
+        List<Double> vector = vectors.getFirst();
         if (vector.size() != dimensions)
             throw new RuntimeException(
                     "RAG_EMBEDDING_INVALID_RESPONSE", "embedding dimensions are invalid");

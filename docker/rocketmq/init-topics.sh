@@ -30,11 +30,23 @@ wait_for_topic() {
     return 1
 }
 
+topic_exists() {
+    topic="$1"
+    topic_list=$(mktemp)
+    if timeout 10 "$MQADMIN" topicList -n "$NAMESRV" >"$topic_list" 2>/dev/null \
+        && grep -F -x "$topic" "$topic_list" >/dev/null; then
+        rm -f "$topic_list"
+        return 0
+    fi
+    rm -f "$topic_list"
+    return 1
+}
+
 ensure_topic() {
     topic="$1"
     read_queues="$2"
     write_queues="$3"
-    if wait_for_topic "$topic"; then
+    if topic_exists "$topic"; then
         echo "[foodmate] Topic ${topic} 已存在，跳过重复创建"
         return 0
     fi

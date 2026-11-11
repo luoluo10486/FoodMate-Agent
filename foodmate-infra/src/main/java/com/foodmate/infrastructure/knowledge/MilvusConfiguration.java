@@ -3,14 +3,31 @@ package com.foodmate.infrastructure.knowledge;
 import io.milvus.v2.client.ConnectConfig;
 import io.milvus.v2.client.MilvusClientV2;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Condition;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 
 /** Milvus Java SDK 连接装配；只有明确选择 milvus backend 时才创建客户端。 */
 @Configuration
-@ConditionalOnProperty(name = "foodmate.rag.java-index.backend", havingValue = "milvus")
+@Conditional(MilvusConfiguration.MilvusBackendCondition.class)
 public class MilvusConfiguration {
+
+    /** 检查知识索引或营养索引是否显式启用 Milvus。 */
+    public static final class MilvusBackendCondition implements Condition {
+        @Override
+        public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            return usesMilvus(context, "foodmate.rag.java-index.backend")
+                    || usesMilvus(context, "foodmate.rag.nutrition-index.backend");
+        }
+
+        private boolean usesMilvus(ConditionContext context, String property) {
+            String backend = context.getEnvironment().getProperty(property);
+            return backend != null && "milvus".equalsIgnoreCase(backend.trim());
+        }
+    }
 
     @Bean(destroyMethod = "close")
     MilvusClientV2 milvusClient(

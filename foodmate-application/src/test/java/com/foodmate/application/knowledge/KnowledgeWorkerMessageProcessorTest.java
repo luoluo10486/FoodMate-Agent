@@ -15,6 +15,7 @@ import com.foodmate.application.knowledge.service.KnowledgeIndexWorkerService;
 import com.foodmate.application.runtime.messaging.MqConsumeDecision;
 import com.foodmate.application.runtime.model.DeterministicChatModelPort;
 import com.foodmate.application.runtime.model.DeterministicEmbeddingPort;
+import com.foodmate.application.runtime.model.EmbeddingRouteConfiguration;
 import com.foodmate.application.runtime.port.out.MessagePublisherPort;
 import com.foodmate.application.runtime.service.ModelGovernanceService;
 import com.foodmate.application.runtime.service.ModelInvocationService;
@@ -36,6 +37,8 @@ class KnowledgeWorkerMessageProcessorTest {
         ModelGovernanceService governance =
                 new ModelGovernanceService(
                         null,
+                        "deterministic",
+                        "deterministic-local-v1",
                         "deterministic",
                         "deterministic-local-v1",
                         "route-v1",
@@ -61,9 +64,15 @@ class KnowledgeWorkerMessageProcessorTest {
                         storage,
                         models,
                         index,
+                        new EmbeddingRouteConfiguration(
+                                "stub",
+                                "deterministic",
+                                "deterministic",
+                                "cloud_primary",
+                                "",
+                                "deterministic-local-v1",
+                                8),
                         "bucket",
-                        "stub",
-                        8,
                         32,
                         100000,
                         BigDecimal.ZERO,

@@ -8,6 +8,7 @@ import com.foodmate.application.food.port.out.FoodLogRepository.NutritionFoodCan
 import com.foodmate.application.food.port.out.FoodLogRepository.NutritionFoodLookup;
 import com.foodmate.application.food.port.out.FoodLogRepository.UnitConversionLookup;
 import com.foodmate.application.food.port.out.FoodLogRepository.UpdateFoodLogWrite;
+import com.foodmate.application.food.port.out.NutritionFoodCatalogRepository.CatalogFood;
 import java.time.Instant;
 import java.util.List;
 import org.apache.ibatis.annotations.Insert;
@@ -138,6 +139,63 @@ public interface FoodLogMapper {
             """)
     List<NutritionFoodCandidate> findNutritionFoodCandidates(
             @Param("normalizedName") String normalizedName, @Param("limit") int limit);
+
+    @Select(
+            """
+            SELECT nutrition_food_id AS nutritionFoodId,
+                   standard_name AS standardName,
+                   chinese_name AS chineseName,
+                   COALESCE((
+                       SELECT string_agg(alias_value, '、' ORDER BY alias_ordinality)
+                       FROM jsonb_array_elements_text(COALESCE(aliases_json, '[]'::jsonb))
+                            WITH ORDINALITY AS aliases(alias_value, alias_ordinality)
+                   ), '') AS aliasesText,
+                   food_form AS foodForm,
+                   basis_unit AS basisUnit,
+                   calories_kcal_per_100 AS caloriesKcalPer100,
+                   protein_g_per_100 AS proteinGPer100,
+                   fat_g_per_100 AS fatGPer100,
+                   carbs_g_per_100 AS carbsGPer100,
+                   source_name AS sourceName,
+                   source_version AS sourceVersion,
+                   catalog_version AS catalogVersion,
+                   canonical_key AS canonicalKey
+            FROM nutrition_foods
+            WHERE is_deleted = FALSE
+              AND review_status = 'approved'
+              AND data_type = 'official'
+            ORDER BY nutrition_food_id
+            """)
+    List<CatalogFood> findApprovedOfficialNutritionFoods();
+
+    @Select(
+            """
+            <script>
+            SELECT nutrition_food_id AS nutritionFoodId,
+                   standard_name AS standardName,
+                   chinese_name AS chineseName,
+                   category,
+                   food_form AS foodForm,
+                   basis_unit AS basisUnit,
+                   calories_kcal_per_100 AS caloriesKcalPer100,
+                   protein_g_per_100 AS proteinGPer100,
+                   fat_g_per_100 AS fatGPer100,
+                   carbs_g_per_100 AS carbsGPer100,
+                   source_name AS sourceName,
+                   source_version AS sourceVersion,
+                   4 AS matchRank
+            FROM nutrition_foods
+            WHERE nutrition_food_id IN
+                <foreach collection="nutritionFoodIds" item="nutritionFoodId" open="(" separator="," close=")">
+                    #{nutritionFoodId}
+                </foreach>
+              AND is_deleted = FALSE
+              AND review_status = 'approved'
+              AND data_type = 'official'
+            </script>
+            """)
+    List<NutritionFoodCandidate> findApprovedOfficialNutritionFoodCandidatesByIds(
+            @Param("nutritionFoodIds") List<Long> nutritionFoodIds);
 
     @Select(
             "SELECT conversion_id AS conversionId,multiplier,target_unit AS targetUnit,source_name"

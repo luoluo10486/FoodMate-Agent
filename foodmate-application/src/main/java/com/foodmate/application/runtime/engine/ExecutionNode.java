@@ -42,16 +42,22 @@ public final class ExecutionNode implements RuntimeNode<V1ToolProposal> {
         JsonNode request = authorized.get(requestField(route.toolName()));
         String invocationId = text(request, "invocation_id");
         if (invocationId == null)
-            invocationId = route.toolName() + "_" + digest(command.message().content());
+            invocationId =
+                    route.toolName()
+                            + "_"
+                            + digest(
+                                    operationIdentity(
+                                            command, taskId, command.message().content()));
+        String operationDigest = digest(operationIdentity(command, taskId, invocationId));
         String statement = text(request, "statement");
         if (statement == null) statement = "";
         JsonNode input = input(route, command, request, statement);
         String idempotencyKey = text(request, "idempotency_key");
-        if (idempotencyKey == null) idempotencyKey = route.toolName() + "_" + digest(invocationId);
+        if (idempotencyKey == null) idempotencyKey = route.toolName() + "_" + operationDigest;
         String confirmationRef = text(request, "confirmation_ref");
         return new V1ToolProposal(
                 "v1",
-                "prop_" + invocationId,
+                "prop_" + operationDigest,
                 command.requestHash(),
                 command.runId(),
                 route.proposalType(),
@@ -63,6 +69,16 @@ public final class ExecutionNode implements RuntimeNode<V1ToolProposal> {
                 command.dispatchId(),
                 command.attempt(),
                 task == null ? null : task.taskId());
+    }
+
+    private String operationIdentity(V1RunCommand command, String taskId, String invocationId) {
+        return command.runId()
+                + ":"
+                + command.dispatchId()
+                + ":"
+                + (taskId == null ? "" : taskId)
+                + ":"
+                + invocationId;
     }
 
     /** 将已确认的原始 Proposal 接回新 dispatch，保留其幂等键和 request hash。 */

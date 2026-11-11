@@ -15,10 +15,21 @@ $context = $null
 $runtimeEnvironmentChanged = $false
 $previousRuntimeEnvironment = @{}
 $runtimeEnvironmentNames = @(
-    "FOODMATE_DOCKER_MODEL_TIER_HIGH",
-    "FOODMATE_DOCKER_MODEL_TIER_STANDARD",
-    "FOODMATE_DOCKER_MODEL_TIER_ECONOMY",
-    "FOODMATE_DOCKER_MODEL_TIER_EVAL",
+    "FOODMATE_DOCKER_MODEL_GOVERNANCE_DEFAULT_PROVIDER",
+    "FOODMATE_DOCKER_MODEL_GOVERNANCE_DEFAULT_MODEL",
+    "FOODMATE_DOCKER_MODEL_GOVERNANCE_DEFAULT_EMBEDDING_MODEL",
+    "FOODMATE_DOCKER_MODEL_GOVERNANCE_ROUTE_VERSION",
+    "FOODMATE_DOCKER_MODEL_GOVERNANCE_PRICE_VERSION",
+    "FOODMATE_DOCKER_MODEL_GOVERNANCE_BUDGET_POLICY_VERSION",
+    "FOODMATE_DOCKER_MODEL_GOVERNANCE_INPUT_PRICE_PER_MILLION",
+    "FOODMATE_DOCKER_MODEL_GOVERNANCE_OUTPUT_PRICE_PER_MILLION",
+    "FOODMATE_DOCKER_MODEL_HTTP_ENABLED",
+    "FOODMATE_DOCKER_RUNTIME_MODEL_ENABLED",
+    "FOODMATE_DOCKER_RAG_NUTRITION_INDEX_BACKEND",
+    "FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_EVENT",
+    "FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_PROPOSAL",
+    "FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_COMMAND",
+    "FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_RESULT",
     "FOODMATE_DOCKER_MODEL_FALLBACK_ENABLED",
     "FOODMATE_DOCKER_PAID_EXECUTION_ENABLED",
     "FOODMATE_DOCKER_PAID_REQUIRE_CLOUD"
@@ -266,12 +277,114 @@ function Ensure-JavaRuntimeStarted([int]$TimeoutSeconds = 30) {
     throw "Agent Runtime container did not enter running state within $TimeoutSeconds seconds"
 }
 
-function Start-JavaRuntime {
-    & docker compose @composeArgs up -d --force-recreate foodmate | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Java Runtime recreation failed" }
-    # Compose 可能先创建目标容器，再异步等待一次性 RocketMQ 初始化容器；
-    # 这里显式等待依赖终态，再启动并确认目标容器，避免把 created 当成可用服务。
-    Wait-RocketMqInit
+function Wait-JavaRuntimeConsumers([int]$TimeoutSeconds = 90) {
+    $configOutput = & docker compose @composeArgs config --format json
+    if ($LASTEXITCODE -ne 0) { throw "Docker Compose configuration could not be read" }
+    try {
+        $configJson = [string]::Join([Environment]::NewLine, @($configOutput)) | ConvertFrom-Json
+    } catch {
+        throw "Docker Compose configuration JSON could not be parsed"
+    }
+
+    $services = Get-Field $configJson @("services")
+    $initService = Get-Field $services @("rocketmq-init")
+    $initEnvironment = Get-Field $initService @("environment")
+    $rocketMqVersion = [string](Get-Field $initEnvironment @("ROCKETMQ_VERSION"))
+    if ([string]::IsNullOrWhiteSpace($rocketMqVersion)) {
+        throw "RocketMQ version is missing from Compose"
+    }
+
+    $groups = @(
+        "FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_EVENT",
+        "FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_PROPOSAL",
+        "FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_COMMAND",
+        "FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_RESULT"
+    ) | ForEach-Object { [Environment]::GetEnvironmentVariable($_, "Process") }
+    if (@($groups | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+        throw "Java Runtime consumer group is missing from the E2E environment"
+    }
+
+    $mqAdmin = "/home/rocketmq/rocketmq-$rocketMqVersion/bin/mqadmin"
+    $deadline = (Get-Date).ToUniversalTime().AddSeconds($TimeoutSeconds)
+    do {
+        $pending = @()
+        foreach ($group in $groups) {
+            $output = & docker exec foodmate-rocketmq-broker $mqAdmin consumerConnection -n "foodmate-rocketmq-namesrv:9876" -g $group 2>$null
+            $connectionText = [string]::Join([Environment]::NewLine, @($output))
+            if ($LASTEXITCODE -ne 0 -or $connectionText -notmatch '(?m)^#ClientId\s') {
+                $pending += $group
+            }
+        }
+        if ($pending.Count -eq 0) { return }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date).ToUniversalTime() -lt $deadline)
+
+    throw "Java Runtime RocketMQ consumers did not become online: $($pending -join ',')"
+}
+
+function Reset-E2eRocketMqConsumerOffsets {
+    $configOutput = & docker compose @composeArgs config --format json
+    if ($LASTEXITCODE -ne 0) { throw "Docker Compose configuration could not be read" }
+    try {
+        $configJson = [string]::Join([Environment]::NewLine, @($configOutput)) | ConvertFrom-Json
+    } catch {
+        throw "Docker Compose configuration JSON could not be parsed"
+    }
+
+    $services = Get-Field $configJson @("services")
+    $foodmateService = Get-Field $services @("foodmate")
+    $foodmateEnvironment = Get-Field $foodmateService @("environment")
+    $initService = Get-Field $services @("rocketmq-init")
+    $initEnvironment = Get-Field $initService @("environment")
+    $rocketMqVersion = [string](Get-Field $initEnvironment @("ROCKETMQ_VERSION"))
+    if ([string]::IsNullOrWhiteSpace($rocketMqVersion)) { throw "RocketMQ version is missing from Compose" }
+
+    $offsets = @(
+        [pscustomobject]@{
+            Group = [string](Get-Field $foodmateEnvironment @("FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_EVENT"))
+            Topic = [string](Get-Field $foodmateEnvironment @("FOODMATE_ROCKETMQ_TOPIC_AGENT_EVENT"))
+        },
+        [pscustomobject]@{
+            Group = [string](Get-Field $foodmateEnvironment @("FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_PROPOSAL"))
+            Topic = [string](Get-Field $foodmateEnvironment @("FOODMATE_ROCKETMQ_TOPIC_AGENT_PROPOSAL"))
+        },
+        [pscustomobject]@{
+            Group = [string](Get-Field $foodmateEnvironment @("FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_COMMAND"))
+            Topic = [string](Get-Field $foodmateEnvironment @("FOODMATE_ROCKETMQ_TOPIC_AGENT_COMMAND"))
+        },
+        [pscustomobject]@{
+            Group = [string](Get-Field $foodmateEnvironment @("FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_RESULT"))
+            Topic = [string](Get-Field $foodmateEnvironment @("FOODMATE_ROCKETMQ_TOPIC_AGENT_RESULT"))
+        }
+    )
+    $mqAdmin = "/home/rocketmq/rocketmq-$rocketMqVersion/bin/mqadmin"
+    foreach ($offset in $offsets) {
+        if ([string]::IsNullOrWhiteSpace($offset.Group) -or [string]::IsNullOrWhiteSpace($offset.Topic)) {
+            throw "Java Agent test consumer group or topic is missing from Compose"
+        }
+        $output = & docker exec foodmate-rocketmq-broker $mqAdmin resetOffsetByTime `
+            -n "foodmate-rocketmq-namesrv:9876" -g $offset.Group -t $offset.Topic -s now 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "RocketMQ test offset reset failed for group $($offset.Group)" }
+    }
+}
+
+function Start-JavaRuntime([switch]$ResetTestConsumerOffsets) {
+    if ($ResetTestConsumerOffsets) {
+        if ((Get-ContainerState "foodmate") -eq "running") {
+            & docker stop foodmate | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Java Runtime could not stop before E2E setup" }
+        }
+        & docker compose @composeArgs up -d postgres redis minio rocketmq-init | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "E2E infrastructure failed to start" }
+        Wait-RocketMqInit
+        Reset-E2eRocketMqConsumerOffsets
+        & docker compose @composeArgs up -d --force-recreate --no-deps foodmate | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Java Runtime recreation failed" }
+    } else {
+        & docker compose @composeArgs up -d --force-recreate foodmate | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Java Runtime recreation failed" }
+        Wait-RocketMqInit
+    }
     Ensure-JavaRuntimeStarted
 }
 
@@ -280,10 +393,21 @@ function Set-DeterministicRuntime {
         $previousRuntimeEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
     }
     $values = @{
-        "FOODMATE_DOCKER_MODEL_TIER_HIGH" = "deterministic:local"
-        "FOODMATE_DOCKER_MODEL_TIER_STANDARD" = "deterministic:local"
-        "FOODMATE_DOCKER_MODEL_TIER_ECONOMY" = "deterministic:local"
-        "FOODMATE_DOCKER_MODEL_TIER_EVAL" = "deterministic:local"
+        "FOODMATE_DOCKER_MODEL_GOVERNANCE_DEFAULT_PROVIDER" = "deterministic"
+        "FOODMATE_DOCKER_MODEL_GOVERNANCE_DEFAULT_MODEL" = "deterministic-local-v1"
+        "FOODMATE_DOCKER_MODEL_GOVERNANCE_DEFAULT_EMBEDDING_MODEL" = "deterministic-local-v1"
+        "FOODMATE_DOCKER_MODEL_GOVERNANCE_ROUTE_VERSION" = "deterministic-e2e-v1"
+        "FOODMATE_DOCKER_MODEL_GOVERNANCE_PRICE_VERSION" = "deterministic-e2e-v1"
+        "FOODMATE_DOCKER_MODEL_GOVERNANCE_BUDGET_POLICY_VERSION" = "deterministic-e2e-v1"
+        "FOODMATE_DOCKER_MODEL_GOVERNANCE_INPUT_PRICE_PER_MILLION" = "0"
+        "FOODMATE_DOCKER_MODEL_GOVERNANCE_OUTPUT_PRICE_PER_MILLION" = "0"
+        "FOODMATE_DOCKER_MODEL_HTTP_ENABLED" = "false"
+        "FOODMATE_DOCKER_RUNTIME_MODEL_ENABLED" = "false"
+        "FOODMATE_DOCKER_RAG_NUTRITION_INDEX_BACKEND" = "disabled"
+        "FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_EVENT" = "foodmate-java-agent-event-e2e-v1"
+        "FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_PROPOSAL" = "foodmate-java-agent-proposal-e2e-v1"
+        "FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_COMMAND" = "foodmate-java-agent-command-e2e-v1"
+        "FOODMATE_ROCKETMQ_CONSUMER_GROUP_JAVA_AGENT_RESULT" = "foodmate-java-agent-result-e2e-v1"
         "FOODMATE_DOCKER_MODEL_FALLBACK_ENABLED" = "false"
         "FOODMATE_DOCKER_PAID_EXECUTION_ENABLED" = "false"
         "FOODMATE_DOCKER_PAID_REQUIRE_CLOUD" = "false"
@@ -291,8 +415,8 @@ function Set-DeterministicRuntime {
     foreach ($entry in $values.GetEnumerator()) {
         [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, "Process")
     }
-    Start-JavaRuntime
     $script:runtimeEnvironmentChanged = $true
+    Start-JavaRuntime -ResetTestConsumerOffsets
 }
 
 function Restore-RuntimeEnvironment {
@@ -317,6 +441,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Docker Compose configuration is invalid" }
     Set-DeterministicRuntime
     Wait-HttpReady "Java" "$JavaBaseUrl/actuator/health/readiness"
+    Wait-JavaRuntimeConsumers
 
     $context = New-ApiContext
     $suffix = [Guid]::NewGuid().ToString("N").Substring(0, 12)
@@ -333,7 +458,7 @@ try {
     $userId = [string](Get-Field $registerData @("user_id", "userId"))
     if ([string]::IsNullOrWhiteSpace($userId)) { throw "registration did not return a user id" }
 
-    $prompt = "给我一句健康饮食建议"
+    $prompt = "1 + 1"
     $runPayload = @{ prompt = $prompt }
     $runHeaders = @{ "X-CSRF-Token" = $csrf }
     $runResponse = Invoke-Api $context "POST" "$JavaBaseUrl/api/chat/runs" $runPayload $runHeaders

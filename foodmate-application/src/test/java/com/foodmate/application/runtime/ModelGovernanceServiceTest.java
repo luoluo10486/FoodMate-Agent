@@ -40,6 +40,59 @@ class ModelGovernanceServiceTest {
     }
 
     @Test
+    void resolvesEmbeddingModelSeparatelyFromChatModel() {
+        ModelGovernanceService service =
+                new ModelGovernanceService(
+                        null,
+                        "cloud_primary",
+                        "chat-v1",
+                        "embedding-v2",
+                        "route-v1",
+                        "price-v1",
+                        "budget-v1",
+                        30000,
+                        new BigDecimal("0.50"),
+                        12,
+                        2,
+                        15000,
+                        BigDecimal.ONE,
+                        BigDecimal.TEN);
+
+        assertEquals("chat-v1", service.resolve("agent_run", "chat").modelName());
+        assertEquals(
+                "embedding-v2", service.resolve("nutrition_food_search", "embedding").modelName());
+    }
+
+    @Test
+    void resolvesEmbeddingProviderSeparatelyFromChatProvider() {
+        ModelGovernanceService service =
+                new ModelGovernanceService(
+                        null,
+                        "chat-cloud",
+                        "chat-v1",
+                        "embedding-cloud",
+                        "embedding-v2",
+                        "route-v1",
+                        "price-v1",
+                        "budget-v1",
+                        30000,
+                        new BigDecimal("0.50"),
+                        12,
+                        2,
+                        15000,
+                        BigDecimal.ONE,
+                        BigDecimal.TEN);
+
+        ModelGovernanceSnapshot chat = service.resolve("agent_run", "chat");
+        ModelGovernanceSnapshot embedding = service.resolve("nutrition_food_search", "embedding");
+
+        assertEquals("chat-cloud", chat.providerCode());
+        assertEquals("chat-v1", chat.modelName());
+        assertEquals("embedding-cloud", embedding.providerCode());
+        assertEquals("embedding-v2", embedding.modelName());
+    }
+
+    @Test
     void activeRepositorySnapshotWinsOverEnvironmentDefaults() {
         ModelGovernanceSnapshot governed =
                 new ModelGovernanceSnapshot(

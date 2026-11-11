@@ -75,14 +75,14 @@ docker compose --env-file .env -f docker/compose.yml up -d milvus
 
 无需真实模型或付费 embedding 服务。Compose 网络内的 Java Runtime 使用
 `http://milvus:19530`；宿主机启动的 Java 进程则使用
-`http://localhost:19530`。集合维度以首次生成的实际向量为准，已有集合维度不一致时会失败关闭。
+`http://localhost:19530`。Milvus 集合维度必须与 Embedding 请求维度一致；已有集合维度不一致时会失败关闭。
 
 local 模式的 Java 索引消费者会在订阅索引 Topic 前探测 Milvus 的
 `/healthz`（默认从 `FOODMATE_RAG_MILVUS_URI` 的 `19530` 端口推导为 `9091`），
 直到 readiness 成功或达到 `FOODMATE_RAG_MILVUS_READY_TIMEOUT_SECONDS`；stub 模式不执行该探测。
 自定义探针地址时设置 `FOODMATE_RAG_MILVUS_HEALTH_URL`。
 
-Compose 还会把 local 模式所需的预算、价格版本和确定性向量维度传入
+Compose 还会把 local 模式所需的预算、价格版本、Embedding 向量维度和 deterministic 向量维度分别传入
 `foodmate`。默认仍是 `stub`，因此不启动 Milvus 也不会连接它；切换到
 `local` 时必须显式启动 Milvus，并保持 collection 名称与隔离环境一致：
 
@@ -103,7 +103,7 @@ docker compose --env-file .env -f docker/compose.yml up -d milvus foodmate
 RocketMQ、MinIO 或 Milvus 的内部访问。修改后使用 `up -d --force-recreate foodmate`，
 再执行带 `-ExecuteRequest` 的 smoke 才会验证真实请求。
 
-SiliconFlow 可使用 `BAAI/bge-m3` 或 `Qwen/Qwen3-Embedding-0.6B`。分别设置 `FOODMATE_DOCKER_RAG_EMBEDDING_PROFILE=bge-m3` 或 `qwen3-embedding-0.6b`，并为每个模型使用独立的 `FOODMATE_DOCKER_RAG_MILVUS_COLLECTION`；Embedding 的 `FOODMATE_DOCKER_RAG_EMBEDDING_API_KEY` 必须在被忽略的本地 `.env` 或 Secret Store 中单独显式配置，不能从 Chat provider 变量继承，也不能提交到仓库。两个模型都会按实际返回维度校验 Milvus collection，切换模型时必须切换 collection 并重新索引。
+SiliconFlow 可使用 `BAAI/bge-m3` 或 `Qwen/Qwen3-Embedding-0.6B`。分别设置 `FOODMATE_DOCKER_RAG_EMBEDDING_PROFILE=bge-m3` 或 `qwen3-embedding-0.6b`，这两个已验证 profile 默认使用 1024 维；其他 OpenAI-compatible 模型必须设置准确的 `FOODMATE_DOCKER_RAG_EMBEDDING_DIMENSIONS`。deterministic provider 只读取 `FOODMATE_DOCKER_RAG_DETERMINISTIC_DIMENSION`。为不同模型使用独立的 `FOODMATE_DOCKER_RAG_MILVUS_COLLECTION`；Embedding 的 `FOODMATE_DOCKER_RAG_EMBEDDING_API_KEY` 必须在被忽略的本地 `.env` 或 Secret Store 中单独显式配置，不能从 Chat provider 变量继承，也不能提交到仓库。请求维度和已有 Milvus collection schema 必须一致，切换模型时必须切换 collection 并重新索引。
 
 Java `foodmate` 容器 smoke 入口会先检查 Java readiness 和容器内的 RAG profile，也可以只验证一个 profile：
 

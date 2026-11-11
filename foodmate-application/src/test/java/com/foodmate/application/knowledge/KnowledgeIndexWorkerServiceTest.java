@@ -15,6 +15,7 @@ import com.foodmate.application.knowledge.port.out.KnowledgeVectorIndexPort;
 import com.foodmate.application.knowledge.service.KnowledgeIndexWorkerService;
 import com.foodmate.application.runtime.model.DeterministicChatModelPort;
 import com.foodmate.application.runtime.model.DeterministicEmbeddingPort;
+import com.foodmate.application.runtime.model.EmbeddingRouteConfiguration;
 import com.foodmate.application.runtime.service.ModelGovernanceService;
 import com.foodmate.application.runtime.service.ModelInvocationService;
 import com.foodmate.shared.runtime.RuntimeException;
@@ -35,6 +36,8 @@ class KnowledgeIndexWorkerServiceTest {
         ModelGovernanceService governance =
                 new ModelGovernanceService(
                         null,
+                        "deterministic",
+                        "deterministic-local-v1",
                         "deterministic",
                         "deterministic-local-v1",
                         "route-v1",
@@ -113,9 +116,8 @@ class KnowledgeIndexWorkerServiceTest {
                 storage,
                 models,
                 index,
+                embeddingRoute(),
                 "bucket",
-                "stub",
-                8,
                 2,
                 tokenLimit,
                 BigDecimal.ZERO,
@@ -137,5 +139,16 @@ class KnowledgeIndexWorkerServiceTest {
                 "knowledge/public/7/guide.md",
                 "deterministic-local-v1",
                 "trace-1");
+    }
+
+    private EmbeddingRouteConfiguration embeddingRoute() {
+        return new EmbeddingRouteConfiguration(
+                "stub",
+                "deterministic",
+                "deterministic",
+                "cloud_primary",
+                "",
+                "deterministic-local-v1",
+                8);
     }
 }
