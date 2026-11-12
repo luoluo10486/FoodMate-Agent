@@ -644,6 +644,14 @@ docker compose --env-file .env -f docker/compose.yml config --quiet
 
 结果：部署运维文档不再把 Python/LangGraph 描述为当前运行时；Java-only 故障预检和安全边界有现场输出，真实模型 provider 请求仍未执行，继续作为唯一外部依赖门禁。
 
+本次继续迭代：同步业务现状文档的 Java-only 迁移口径
+
+- `后端建设现状.md`、`MVP主链路实施状态.md`、`M1-4 Python Agent Runtime最小真实闭环实施方案.md`、`M2-1知识库与RAG实施方案.md`、`M2-2 Java Tool Gateway与SQL Agent实施方案.md` 和 `M2剩余功能执行计划.md` 已在文档入口声明迁移前 Python/双运行时内容为历史审计事实。
+- 业务契约、历史测试计数和执行记录不删除；当前可执行 Runtime、模型、RAG、Tool/SQL 与 RocketMQ 入口统一指向 Java 五模块和本方案。
+- `OpenAiCompatibleModelClientTest` 通过 `7/7`，覆盖 Java Chat/Embedding OpenAI-compatible 请求字段、独立凭据、响应解析、重试、认证失败和熔断；该本地 HTTP stub 证据不替代真实 provider smoke。
+
+结果：开发者从 README、架构、实现、M1-4/M2 方案入口进入时，均能区分当前 Java-only 实现与历史 Python/LangGraph 记录；Java 模型适配器本地协议闭环有新鲜测试证据，未改变业务协议、数据库数据或运行时配置。真实模型 provider smoke 仍未执行。
+
 ## 6. 配置和部署改造
 
 配置迁移采用一对一映射，先保留环境变量名称以降低切换风险：

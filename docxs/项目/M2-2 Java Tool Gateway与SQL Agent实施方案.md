@@ -1,5 +1,7 @@
 # M2-2 Java Tool Gateway 与 SQL Agent 实施方案
 
+> 迁移收口（2026-11-12）：本文业务契约和历史 SQL/Tool 验收继续有效；原文中的 Python Planner、Python Runtime 和跨运行时联调只属于迁移前记录。当前 Tool Gateway、SQL Planner、模型路由、Proposal/Result 消费和审计均由 Java 五模块承载，新增实现与部署必须遵循《Java-Agent-Runtime 改造实施方案》。
+
 更新时间：2026-09-04
 状态：核心代码、业务测试和本地真实数据库/运行时联调已完成；性能与故障门禁后置
 上位计划：[M2剩余功能执行计划.md](M2剩余功能执行计划.md)
@@ -14,9 +16,9 @@
 | 共享模型路由 | 已接入 | SQL Planner 使用既有 `FOODMATE_MODEL_TIER_*`、provider、价格审计和 ProviderAttempt；请求场景标记为 `sql_planner`，不再读取独立 SQL API Key/Base URL/Model |
 | 分析 AgentRun | 本地业务闭环已验证 | 在本地 PostgreSQL/RocketMQ 和宿主 Java/Python 上完成 `time_parser -> database_query -> Composer` 多轮 AgentRun；SQL 审计、事件序列和终态已断言 |
 
-当前 M2-2 的业务范围已完成。本地联调使用 deterministic Planner/Composer 和随机隔离测试数据，验证了真实 PostgreSQL 数据查询、Java/Python/RocketMQ 跨运行时回写、SQL 审计、空数据语义和多轮事件连续性；不包含真实云模型稳定性、性能压测或故障矩阵。
+当前 M2-2 的业务范围已完成。本地联调使用 deterministic Planner/Composer 和随机隔离测试数据，验证了真实 PostgreSQL 数据查询、Java/RocketMQ 消息回写、SQL 审计、空数据语义和多轮事件连续性；旧 Java/Python 跨运行时回写仅保留为历史证据，不包含真实云模型稳定性、性能压测或故障矩阵。
 
-当前功能版门禁复核：Java Application `226/226`、Infrastructure `111/111`（20 skipped）、API `68/68`、Bootstrap `59/59`（37 skipped）通过；Python `.venv` 为 `206 passed、2 skipped、6 subtests passed`。本轮 SQL Planner 共享路由测试使用离线 provider stub，不产生真实供应商调用；带历史日期的执行证据和跳过边界见 [EXECUTION_RECORD.md](../../script/sql/FoodMate/EXECUTION_RECORD.md)。
+当前功能版门禁复核：Java Application `226/226`、Infrastructure `111/111`（20 skipped）、API `68/68`、Bootstrap `59/59`（37 skipped）通过；Python `.venv` 计数属于迁移前快照。本轮 SQL Planner 共享路由测试使用离线 provider stub，不产生真实供应商调用；带历史日期的执行证据和跳过边界见 [EXECUTION_RECORD.md](../../script/sql/FoodMate/EXECUTION_RECORD.md)。
 
 本轮实现将真实 SQL Planner 的模型配置收敛到已有 Chat 路由：默认 tier、provider base URL、API Key、模型价格和失败审计均由 `ModelRouter` 统一管理。`local` 模式会拒绝 deterministic 主路由和 deterministic fallback，结构化响应不符合 QueryPlan 契约时失败关闭；`local-stub` 不读取云密钥。SQL Planner 的 token、成本、provider attempt 和路由摘要进入 AgentRun 用量，但不保存完整 Prompt、模型回答或 SQL 参数原文。
 

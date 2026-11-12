@@ -1,10 +1,14 @@
 # FoodMate MVP 主链路实施状态
 
-更新时间：2026-09-06
+更新时间：2026-11-12
 
 > 模板提示：后续 AI 阅读本文档时，必须按功能点拆分为独立小节；只记录已实现和已验证的事实，不得把真实模型、RAG、工具调用或饮食业务写入提前写成已完成。
 
-> 当前状态（2026-09-06）：M1-5 核心业务已接入本地真实 Java/SQL/API：饮食记录创建/查询/编辑/删除/恢复、today/7d/30d 分析、餐食计划创建/查询/修改/校验/保存/删除/恢复/购物清单，以及 `meal_plan.save_plan` Proposal -> Confirm -> Execute。`food_log_writer` 的 create/update/delete/restore 已完成本地 application/Tool Gateway/Runtime Proposal，并已通过真实 PostgreSQL HTTP/RocketMQ 各 11/11 跨进程回归，覆盖 rejected/failed/superseded、revision 冲突、幂等重放和官方 foodPortion 换算 matched/pending。营养目录当前为 1,000 条 approved/official USDA 食材和 1,518 条 approved foodPortion 换算规则，V32/V33 seed/validation 已验证。M2-1 公共知识库 deterministic 上传/索引/发布/检索/引用、M2-2 deterministic Tool/SQL 和 M2-3 管理核心切片已有本地业务证据；Docker Runtime 启动/readiness 已验证，并保留真实 Chat/Embedding 的独立业务证据；真实云长稳、性能和故障门禁后置。M1-6 已完成 Actuator/metrics 配置回归、双 JVM 有界读取与 Java 重启回读，并完成 Python Runtime readiness、Redis AOF 探针恢复和 RocketMQ 重启/Topic 初始化复验；完整 PostgreSQL/Outbox/Inbox/SSE 故障矩阵、生产容量和恢复指标仍未完成。前端页面视觉验收不等于完整生产完成。
+> 当前迁移口径（2026-11-12）：本文记录的 M1-5/M2 业务验收事实继续有效，但 M1-4 的 Python Runtime、LangGraph 和双运行时链路已经由 Java 21 Runtime 固定状态机、Java 模型适配和 Java Knowledge Worker 接管。当前可执行入口、Compose、测试和部署口径以《Java-Agent-Runtime 改造实施方案》为准；真实 provider、生产容量、故障矩阵和发布治理仍按该方案门禁执行。
+
+> 迁移前状态快照（2026-09-06）：M1-5 核心业务已接入本地真实 Java/SQL/API；M2-1 公共知识库、M2-2 Tool/SQL 和 M2-3 管理核心切片已有本地业务证据；当时的 Python Runtime readiness、Redis AOF 和 RocketMQ 复验仅用于双运行时迁移对账，不代表当前运行时入口。
+
+本文后续 M1-4/Python/LangGraph 细节保留为历史实施证据，不作为当前部署或新增实现依据。
 
 ## 1. 当前结论
 
@@ -54,10 +58,10 @@ Java RocketMQ consumer 校验事件身份、摘要、顺序和状态，再写入
 
 ## 4. 当前架构边界
 
-- Java 是用户、授权、业务数据、AgentRun 状态和 SSE 的唯一权威。
-- Python 不持有业务数据库凭据，不直接写业务表。
-- 默认 Python 运行 `deterministic:local`；显式配置云 tier 时支持真实 OpenAI-compatible 模型调用，但默认不会联网。
-- Java 当前根 POM 采用 5 个 Maven 模块；未来能力先按包组织，避免预建空模块。
+- Java 是用户、授权、业务数据、AgentRun 状态、SSE、Agent 状态机、模型适配和 Knowledge Worker 的唯一运行时权威。
+- 跨模块边界遵循 `foodmate-shared`、`foodmate-application`、`foodmate-infra`、`foodmate-api`、`foodmate-bootstrap` 五个 Java 模块；Application 不直接依赖数据库表结构或基础设施客户端。
+- 默认使用 deterministic provider；显式配置 OpenAI-compatible endpoint、API Key、预算和价格版本时才允许真实 Chat/Embedding，不配置时不会联网。
+- LangGraph 和 Python Runtime 不属于当前构建、Compose 或运行时入口；旧 Python/双运行时内容只保留在历史记录中。
 
 ## 5. 未完成项与下一步
 

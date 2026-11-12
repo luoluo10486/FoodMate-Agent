@@ -1,5 +1,7 @@
 # M2-1 知识库与 RAG 实施方案
 
+> 迁移收口（2026-11-12）：本文保留 M2-1 业务契约和历史执行证据；原文中的 Python 解析/Worker、Redis stub 和跨运行时描述属于迁移前记录。当前 Java `KnowledgeIndexWorkerService`、Java Embedding port/adapter、MinIO/Milvus 适配和 RocketMQ Knowledge consumer 才是可执行实现，具体配置与门禁以《Java-Agent-Runtime 改造实施方案》为准。
+
 状态：正式 WHO 公共资料的真实 Embedding/Milvus/Chat 业务闭环已验收，生产强化与性能/故障验证后置
 
 对应路线图：[完整功能实施TODO.md](完整功能实施TODO.md) 的 M2-1；上位执行顺序见 [M2剩余功能执行计划.md](M2剩余功能执行计划.md)。数据和接口字段以 [数据库设计.md](../数据/数据库设计.md) 与 [接口与数据规范.md](../契约/接口与数据规范.md) 为准。V16/V17、Java 知识投递、Python 解析/Redis stub/Milvus adapter、管理批次入口和 AgentRun citation 已完成业务闭环；D174 又使用真实 `openai-compatible` Embedding、Milvus 和 Chat 完成正式 WHO 资料验证。性能、长稳、价格对账和故障矩阵继续后置。
@@ -10,7 +12,7 @@
 |---|---|---|
 | 数据与任务 | V16/V17 已建立导入任务、索引/可见性 Outbox、结果 Inbox 和批次 SSE；本地迁移与状态收敛已核验 | 生产级迁移编排和故障矩阵后置 |
 | Java 投递 | 索引/可见性 relay、结果消费、状态回写和管理 API 已在 PostgreSQL/RocketMQ 业务路径验证；D174 已完成正式资料的真实结果回写 | 长期运行与生产化编排后置 |
-| Python Worker | 四格式解析、Redis stub、Milvus、真实 openai-compatible embedding 与 visibility 消费已验证 | 真实云服务长稳、价格对账和生产强化后置 |
+| Java Knowledge Worker | 四格式解析、内存/Milvus 索引、真实 openai-compatible embedding 与 visibility 消费已验证；Python Worker 仅为历史实现 | 真实云服务长稳、价格对账和生产强化后置 |
 | Agent 引用 | RunCommand 固定公共 scope，Runtime 输出 citations，Java 二次可见性过滤已验证；D174 完成真实 Chat `run.completed` 引用 | 长稳、性能和组件故障验证后置 |
 | 管理端 | 批次上传、进度查询、SSE/重试、发布/下线/恢复和聊天引用已完成业务验收 | UI 视觉细节和生产发布治理后置 |
 
