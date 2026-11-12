@@ -630,10 +630,11 @@ pwsh -NoProfile -File script/local/siliconflow-docker-chat-smoke.ps1 -Tier stand
 pwsh -NoProfile -File script/local/siliconflow-docker-embedding-smoke.ps1 -EmbeddingProfile qwen3-embedding-0.6b
 pwsh -NoProfile -File script/local/deterministic-agent-e2e.tests.ps1
 pwsh -NoProfile -File script/local/deterministic-knowledge-e2e.tests.ps1
+pwsh -NoProfile -File script/security/security-scan.tests.ps1
 docker compose --env-file .env -f docker/compose.yml config --quiet
 ```
 
-结果：上述 deterministic Runtime、Knowledge memory/Milvus E2E、Java provider 预检、PowerShell 契约检查和 Compose 配置检查均通过；真实模型 provider 请求未执行，仍是完成标准中的唯一外部依赖门禁。
+结果：上述 deterministic Runtime、Knowledge memory/Milvus E2E、Java provider 预检、PowerShell 契约检查、Security Scan 和 Compose 配置检查均通过；当前 Docker、脚本和 Maven 可执行链路不再引用 Python Runtime，剩余 Python/LangGraph 文本仅位于迁移基线或历史执行记录。真实模型 provider 请求未执行，仍是完成标准中的唯一外部依赖门禁。
 
 ## 6. 配置和部署改造
 
