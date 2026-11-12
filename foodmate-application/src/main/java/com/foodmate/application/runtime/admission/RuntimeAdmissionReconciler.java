@@ -54,10 +54,7 @@ public class RuntimeAdmissionReconciler {
         waitingUserExpired.forEach(run -> fail(run, "RUNTIME_WAITING_USER_TIMEOUT", "等待用户响应超时"));
     }
 
-    /**
-     * A crashed JVM cannot release its Redis lease. Reclaiming expired leases on every
-     * reconciliation pass prevents queued runs from depending on an unrelated future release event.
-     */
+    /** JVM 崩溃后不会发送 Redis release 事件；每轮对账回收过期租约，避免排队 Run 依赖无关的后续 release。 */
     private void promoteQueuedRuns() {
         try {
             List<String> promoted = admission.promoteQueued();
@@ -67,10 +64,7 @@ public class RuntimeAdmissionReconciler {
         }
     }
 
-    /**
-     * Redis promotion and PostgreSQL outbox promotion are deliberately separate operations. If the
-     * JVM stops between them, this pass repairs the database from the Redis permit fact.
-     */
+    /** Redis promotion 与 PostgreSQL outbox promotion 分开执行；两者之间进程停止时，下一轮依据 Redis permit 事实修复数据库。 */
     private void reconcilePromotedQueueRows() {
         try {
             List<String> promoted =
@@ -88,7 +82,9 @@ public class RuntimeAdmissionReconciler {
         String result = "{\"error_code\":\"" + code + "\",\"message\":\"" + message + "\"}";
         int updated = store.failRun(run.agentRunId(), code, result);
         if (updated == 0) {
-            releaseBestEffort(run.runId());
+            for (String promotedRunId : releaseBestEffort(run.runId())) {
+                store.promoteOutboxes(List.of(promotedRunId));
+            }
             return;
         }
         store.expireDispatches(run.agentRunId());

@@ -2828,3 +2828,14 @@
 | Redis E2E | `mvnw.cmd -B -ntp -pl foodmate-infra -am '-Dfoodmate.redis-e2e=true' '-Dtest=M14AdmissionConcurrencyE2ETest' '-Dsurefire.failIfNoSpecifiedTests=false' test`；`10/10` 通过，新增过期 lease 无 release 事件 promotion 场景通过。 |
 | 规范门禁 | `mvnw.cmd -B -ntp -pl foodmate-application -am test`：application `346/346`；`mvnw.cmd -B -ntp verify -Palibaba-code-style`：shared `15`、infra `140`（`23` 个环境依赖测试跳过）、api `100`、bootstrap `64`（`42` 个环境依赖测试跳过），Spotless、Alibaba Checkstyle、ArchUnit 均通过。 |
 | 边界 | 证据仅覆盖本机 Docker Redis 的定向恢复，不代表生产级长稳、Redis 故障注入、多实例容量或长期防饥饿完成。 |
+
+## D193 超时终态竞态 promotion outbox 补偿（2026-11-12）
+
+| 项目 | 结果 |
+|---|---|
+| 代码范围 | `RuntimeAdmissionReconciler.fail` 在 `failRun` 返回 `0` 的终态竞态分支中，继续释放 Redis 准入，并为释放时提升的 queued Run 幂等写入 promotion outbox；新增 `RuntimeAdmissionReconcilerTest`。 |
+| 竞态场景 | 超时扫描与其他事务同时裁决同一 Run；即使当前事务未更新终态，Redis release promotion 产生的 active permit 也不会缺少 PostgreSQL promotion outbox 事实。 |
+| 数据库变更 | 无新增 migration；未执行 DDL、删除、TRUNCATE 或业务数据清理。 |
+| 定向验证 | `mvnw.cmd -B -ntp -pl foodmate-application -am '-Dtest=RuntimeAdmissionReconcilerTest' '-Dsurefire.failIfNoSpecifiedTests=false' test`；`1/1` 通过。 |
+| 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style`；shared `15`、application `347`、infra `140`（`23` 个环境依赖测试跳过）、api `100`、bootstrap `64`（`42` 个环境依赖测试跳过），Spotless、Alibaba Checkstyle、ArchUnit 均通过。 |
+| Docker 状态 | `docker compose --env-file .env -f docker/compose.yml ps` 显示 Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus healthy；Docker Engine 已恢复。 |

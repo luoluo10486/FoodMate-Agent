@@ -724,6 +724,22 @@ git diff --check
 
 结果：真实 Redis `M14AdmissionConcurrencyE2ETest` `10/10` 通过，新增“active lease 过期后无需 release 事件即可提升 queued Run”场景通过；application reactor 测试 `346/346` 通过；全量 verify 的 shared `15`、infra `140`（其中 `23` 个环境依赖测试按开关跳过）、api `100`、bootstrap `64`（其中 `42` 个环境依赖测试按开关跳过）均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。该证据只覆盖本机 Docker Redis 的过期租约恢复，不替代生产级长稳或故障矩阵。
 
+本次补充修复：超时终态竞态下补写 promotion outbox（2026-11-12）
+
+本轮修复 `RuntimeAdmissionReconciler.fail` 的终态竞态：当超时扫描尝试失败时发现 Run 已被其他事务裁决，仍必须执行 `releaseAndPromote`；如果释放准入同时提升了 queued Run，则立即幂等补写该 Run 的 promotion outbox，避免 Redis 已经产生 active permit、PostgreSQL 却没有可发布的 `run.promoted` 事实。新增 application 契约测试锁定该行为，并将 release promotion 与定时 promotion 保持相同的 outbox 补偿语义。
+
+本轮验证：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application -am '-Dtest=RuntimeAdmissionReconcilerTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp spotless:check
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml ps
+git diff --check
+```
+
+结果：定向竞态测试 `1/1` 通过；全量 verify 的 shared `15`、application `347`、infra `140`（其中 `23` 个环境依赖测试按开关跳过）、api `100`、bootstrap `64`（其中 `42` 个环境依赖测试按开关跳过）均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。Docker Engine 可用，Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus 容器均为 healthy。
+
 ## 6. 配置和部署改造
 
 配置迁移采用一对一映射，先保留环境变量名称以降低切换风险：

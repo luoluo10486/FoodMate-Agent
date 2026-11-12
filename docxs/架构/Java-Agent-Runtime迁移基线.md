@@ -366,3 +366,9 @@ Redis promotion 完成后，Reconciler 以幂等方式调用 PostgreSQL `promote
 
 2026-11-12 在本地 Docker Redis logical DB 15 执行 `M14AdmissionConcurrencyE2ETest`，`10/10` 通过，新增场景验证 active lease 过期后不发送 release 事件仍可提升 queued Run，且 active/global 计数和旧 permit 清理符合预期。该结果是单 Redis 本地恢复证据，不代表生产级长压、多实例容量、Redis 故障注入或长期防饥饿已完成。
 
+## 16. 超时终态竞态的 promotion outbox 补偿
+
+`RuntimeAdmissionReconciler.fail` 在 `failRun` 返回 `0` 时表示 Run 已由其他事务完成终态裁决，但该路径仍需要释放 Redis 准入。若 `releaseAndPromote` 在释放过程中提升了 queued Run，Reconciler 现在立即调用 `promoteOutboxes` 补写 promotion outbox；这与定时过期租约 promotion 的幂等写入规则一致，避免 Redis permit 与 PostgreSQL Outbox 事实短暂分叉。
+
+新增 `RuntimeAdmissionReconcilerTest.terminalRaceStillPublishesPromotedOutbox` 覆盖该竞态。2026-11-12 定向测试 `1/1`、application 全量 `347/347`、全量 `verify -Palibaba-code-style` 和 Docker Compose healthy 检查均通过。
+

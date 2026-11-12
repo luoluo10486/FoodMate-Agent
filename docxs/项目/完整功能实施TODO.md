@@ -24,6 +24,7 @@
 - [x] 本地依赖恢复子项已验证：Python readiness HTTP 200，Redis checkpoint、Redis、RocketMQ event/proposal producer、command/result consumer 均 ready；Redis AOF 探针在容器重启后保留，RocketMQ NameServer/Broker/Proxy 重启后 healthy 且 Topic/group 初始化成功。
 - [ ] 生产级长压、多实例 Agent 业务吞吐、队列积压/重复执行、PostgreSQL 进程重启，以及 Outbox/Inbox ACK 丢失、租约接管和 SSE 故障恢复仍待执行。
 - [x] Redis 准入过期租约自动提升已补齐：`RuntimeAdmissionReconciler` 定时回收过期 active lease 并提升 queued Run，Redis `M14AdmissionConcurrencyE2ETest` `10/10` 通过；生产级长稳、故障注入和多实例容量仍待执行。
+- [x] 超时终态竞态已补齐 promotion outbox 补偿：`failRun` 发现 Run 已由其他事务裁决时，释放准入产生的 queued promotion 仍会写入 PostgreSQL outbox；`RuntimeAdmissionReconcilerTest` `1/1` 通过，全量 application `347/347` 通过。
 - [x] 已完成一次真实 SiliconFlow Chat/Embedding 业务调用并记录模型、usage 和成本；正式供应商价格表人工核准、账单抽样对账和长期稳定性仍未完成，默认开发配置仍可使用 deterministic stub。
 - [x] D112 使用历史凭据完成 Docker `agent-runtime` 的 SiliconFlow `BAAI/bge-m3` 与 `Qwen/Qwen3-Embedding-0.6B` 显式 `/v1/embeddings` smoke，两个模型均返回 1024 维向量；运行时仍一次选择一个 profile，并使用独立 Milvus collection。该证据不替代当前密钥认证、长稳、成本对账或生产容量验收。
 - [x] D114/D122 曾记录的旧密钥 HTTP 401 已处理；2026-09-05 当前 Docker Embedding 密钥使用 `Qwen/Qwen3-Embedding-0.6B` smoke 返回 1024 维向量，Chat `DeepSeek-V4-Flash` smoke 也已通过。该证据不替代真实业务长稳、成本对账或生产容量验收。
