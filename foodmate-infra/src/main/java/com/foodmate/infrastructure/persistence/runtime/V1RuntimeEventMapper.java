@@ -135,10 +135,11 @@ public interface V1RuntimeEventMapper {
             String id, long runId, V1RunEvent event, String reason, String code, String envelope);
 
     @Insert(
-            "INSERT INTO model_usage_logs(model_usage_log_id,request_id,trace_id,scene,provider_code,model_name,usage_json,latency_ms,cost_amount,status,route_version,price_version,budget_policy_version,created_by,updated_by) VALUES (#{id},#{event.requestId},#{event.traceId},#{scene},#{provider},#{model},CAST(#{usage} AS jsonb),#{latency},#{cost},#{status},#{routeVersion},#{priceVersion},#{budgetPolicyVersion},NULL,NULL) ON CONFLICT (request_id) DO NOTHING")
+            "INSERT INTO model_usage_logs(model_usage_log_id,request_id,trace_id,scene,provider_code,model_name,usage_json,latency_ms,cost_amount,status,route_version,price_version,budget_policy_version,created_by,updated_by) VALUES (#{id},#{requestId},#{traceId},#{scene},#{provider},#{model},CAST(#{usage} AS jsonb),#{latency},#{cost},#{status},#{routeVersion},#{priceVersion},#{budgetPolicyVersion},NULL,NULL) ON CONFLICT (request_id) DO NOTHING")
     void insertUsage(
             long id,
-            V1RunEvent event,
+            String requestId,
+            String traceId,
             String scene,
             String provider,
             String model,

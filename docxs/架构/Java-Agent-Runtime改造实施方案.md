@@ -591,6 +591,24 @@ git diff --check
 
 结果：启用与默认关闭两种 Runtime 模式的 HTTP/RocketMQ E2E 均通过，模型用量事件和持久化数量符合预期且费用为 0；PowerShell AST/契约、Compose 配置和全量 Maven reactor 验证通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。真实模型 provider smoke 仍按此前约定保留为待验证项。
 
+本次修复：模型用量审计幂等键与事件传输标识解耦（2026-11-12）
+
+- 发现同一 Run 的 planner、composer、eval 事件沿用同一个 envelope `request_id`；V1 `model_usage_logs.request_id` 的唯一索引因此只保留第一条用量记录，后续模型节点被 `ON CONFLICT DO NOTHING` 吸收。
+- 按 V2 数据契约修正 Java 写入边界：兼容期仍使用 V1 `request_id` 列，但写入稳定的 `model_call_id`；绝不把 `V1RunEvent.request_id` 作为模型用量唯一键。旧事件缺少 `model_call_id` 时使用稳定 `event_id` 回退，并把最终幂等键写回 `usage_json.model_call_id`。
+- `RuntimeEventRepository`、`V1RuntimeEventMapper` 和事件服务已改为显式传递审计键与 trace ID；新增应用单元测试覆盖同一 Run 多模型调用和旧事件回退，新增 Mapper 注解契约测试防止回归。
+- deterministic Agent E2E 增加 PostgreSQL `model_usage_logs` 查询，按三条 `model_call_id` 断言各一条记录、provider/status 正确且成本为零；Docker Engine 恢复后需重新执行该 E2E，当前本地只完成脚本契约检查和定向 Java 测试。
+
+本次验证：
+
+```powershell
+pwsh -NoProfile -File script/local/deterministic-agent-e2e.tests.ps1
+.\mvnw.cmd -pl foodmate-application,foodmate-infra -am test "-Dtest=V1ModelUsageAuditTest,V1RuntimeEventMapperContractTest" "-Dsurefire.failIfNoSpecifiedTests=false"
+.\mvnw.cmd -pl foodmate-application,foodmate-infra -am spotless:check
+git diff --check
+```
+
+结果：E2E PowerShell 契约检查、应用模型用量审计测试 2 项、Mapper 契约测试 1 项和 Spotless 定向检查通过；真实 HTTP/RocketMQ E2E 及数据库查询因 Docker Engine 当前不可用，保留为恢复 Docker 后的必做门禁。
+
 ## 6. 配置和部署改造
 
 配置迁移采用一对一映射，先保留环境变量名称以降低切换风险：

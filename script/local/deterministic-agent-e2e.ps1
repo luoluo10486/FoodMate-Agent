@@ -45,7 +45,9 @@ $report = [ordered]@{
     runtime_model_enabled = [bool]$EnableDeterministicModel
     model_usage_event_count = 0
     persisted_model_usage_event_count = 0
+    persisted_model_usage_log_count = 0
     model_usage_nodes = @()
+    model_usage_log_nodes = @()
     model_usage_cost_cny = 0
     run_id = $null
     session_id = $null
@@ -164,6 +166,46 @@ function Wait-HttpReady([string]$Name, [string]$Url, [int]$TimeoutSeconds = 90) 
         Start-Sleep -Seconds 2
     } while ((Get-Date).ToUniversalTime() -lt $deadline)
     throw "$Name readiness did not recover: $last"
+}
+
+function Get-ModelUsageLogs([string[]]$ModelCallIds) {
+    $quotedIds = @(
+        $ModelCallIds | ForEach-Object {
+            "'" + ([string]$_).Replace("'", "''") + "'"
+        }
+    ) -join ","
+    if ([string]::IsNullOrWhiteSpace($quotedIds)) { throw "model usage call IDs are missing" }
+    $query = @"
+SELECT request_id,
+       COALESCE(usage_json->>'model_call_id',''),
+       COALESCE(scene,''),
+       COALESCE(provider_code,''),
+       COALESCE(model_name,''),
+       status,
+       COALESCE(cost_amount,0)::text
+  FROM model_usage_logs
+ WHERE request_id IN ($quotedIds)
+ ORDER BY request_id
+"@
+    $lines = @(& docker exec foodmate-postgres psql -U postgres -d FoodMate -At -F "|" -c $query 2>&1)
+    if ($LASTEXITCODE -ne 0) { throw "model usage audit query failed" }
+    $rows = [System.Collections.Generic.List[object]]::new()
+    foreach ($line in $lines) {
+        $text = ([string]$line).Trim()
+        if ([string]::IsNullOrWhiteSpace($text)) { continue }
+        $parts = $text.Split('|')
+        if ($parts.Count -ne 7) { throw "model usage audit query returned an invalid row" }
+        $rows.Add([pscustomobject]@{
+                request_id = $parts[0]
+                model_call_id = $parts[1]
+                scene = $parts[2]
+                provider_code = $parts[3]
+                model_name = $parts[4]
+                status = $parts[5]
+                cost_cny = [decimal]$parts[6]
+            })
+    }
+    return @($rows)
 }
 
 function Read-Sse(
@@ -543,6 +585,27 @@ try {
             throw "Persisted ChatRun history did not include all Runtime model usage events"
         }
         $report.persisted_model_usage_event_count = $persistedModelUsageEvents.Count
+
+        $modelCallIds = @($modelUsageEvents | ForEach-Object { [string](Get-Field $_.payload @("model_call_id")) })
+        $usageLogs = @(Get-ModelUsageLogs $modelCallIds)
+        if ($usageLogs.Count -ne 3) {
+            throw "model_usage_logs did not contain exactly one row per model call"
+        }
+        $usageLogIds = @($usageLogs | ForEach-Object { [string]$_.request_id })
+        if (@($usageLogIds | Sort-Object -Unique).Count -ne 3 -or
+            (@($usageLogIds | Where-Object { $modelCallIds -notcontains $_ }).Count -ne 0)) {
+            throw "model_usage_logs request_id is not the stable model_call_id set"
+        }
+        foreach ($usageLog in $usageLogs) {
+            if ($usageLog.model_call_id -ne $usageLog.request_id -or
+                $usageLog.provider_code -ne "deterministic" -or
+                $usageLog.status -ne "success" -or
+                $usageLog.cost_cny -ne [decimal]0) {
+                throw "model_usage_logs contains an unexpected deterministic audit row"
+            }
+        }
+        $report.persisted_model_usage_log_count = $usageLogs.Count
+        $report.model_usage_log_nodes = @($usageLogs | ForEach-Object { [string]$_.scene })
     }
     $report.api = [ordered]@{
         user_id = $userId

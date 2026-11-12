@@ -27,8 +27,10 @@ if ($scriptText -notmatch 'FOODMATE_DOCKER_MODEL_HTTP_ENABLED"\s*=\s*"false"' -o
 }
 if ($scriptText -notmatch 'run\.model_usage' -or
     $scriptText -notmatch 'planner.*composer.*eval' -or
-    $scriptText -notmatch 'persisted_model_usage_event_count') {
-    throw "deterministic Runtime model E2E must verify usage events and persistence"
+    $scriptText -notmatch 'persisted_model_usage_event_count' -or
+    $scriptText -notmatch 'model_usage_logs' -or
+    $scriptText -notmatch 'persisted_model_usage_log_count') {
+    throw "deterministic Runtime model E2E must verify usage events, persistence and audit rows"
 }
 if ($scriptText -notmatch 'api/auth/register') { throw "deterministic Agent E2E must create an isolated account" }
 if ($scriptText -notmatch 'api/chat/runs') { throw "deterministic Agent E2E must use the real ChatRun creation API" }

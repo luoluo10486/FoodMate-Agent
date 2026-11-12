@@ -884,7 +884,8 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
                         ? payload.path("usage").deepCopy()
                         : mapper.createObjectNode();
         // usage_json 同时保留供应商 attempt 和价格版本，便于事后按原始计价配置审计成本。
-        copyField(usage, payload, "model_call_id");
+        String modelCallId = modelCallId(payload, event.eventId());
+        usage.put("model_call_id", modelCallId);
         copyField(usage, payload, "provider_attempt_id");
         copyField(usage, payload, "provider_request_id");
         copyField(usage, payload, "price_version");
@@ -893,7 +894,8 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
         JsonNode amount = payload.path("cost").path("amount");
         store.insertUsage(
                 ids.nextId(),
-                event,
+                modelCallId,
+                event.traceId(),
                 string(payload.get("scene")),
                 string(payload.get("provider_code")),
                 string(payload.get("model_name")),
@@ -906,6 +908,12 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
                 string(payload.get("route_version")),
                 string(payload.get("price_version")),
                 string(payload.get("budget_policy_version")));
+    }
+
+    /** V1 表的唯一 request_id 在兼容期承载逻辑模型调用 ID，而不是事件传输 ID。 */
+    private static String modelCallId(JsonNode payload, String eventId) {
+        String value = string(payload.get("model_call_id"));
+        return value == null || value.isBlank() ? eventId : value;
     }
 
     private void persistAssistantMessage(long runId, JsonNode result) {

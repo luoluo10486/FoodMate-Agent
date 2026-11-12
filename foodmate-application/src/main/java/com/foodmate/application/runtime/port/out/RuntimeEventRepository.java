@@ -64,7 +64,8 @@ public interface RuntimeEventRepository {
 
     void insertUsage(
             long id,
-            V1RunEvent event,
+            String requestId,
+            String traceId,
             String scene,
             String provider,
             String model,
