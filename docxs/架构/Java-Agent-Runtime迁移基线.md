@@ -358,3 +358,11 @@ Phase 5 验证边界：
 
 本轮 application 定向测试覆盖 SQL 审计 claim 复用、完成事实重放、lease 竞争错误码；infra migration 契约测试覆盖新增列、索引、约束和只读 companion。2026-11-12 已在本地 Docker PostgreSQL `FoodMate` 数据卷执行 V41 并通过 validation：新增字段、索引和约束全部存在，历史 `tool_calls=29`、`sql_query_audits=128` 保留，当前 leased invocation 为 `0`。迁移后的 Java `cloud_primary / deepseek-ai/DeepSeek-V4-Flash` 配置预检和 SQL Agent 脚本契约检查通过，但真实业务请求需要管理员会话，当前未执行付费 E2E；容器已恢复 `.env` 默认的付费关闭状态。任何其他启用新 Java 镜像的环境仍必须先执行 V41 并通过 validation。
 
+## 15. Redis 准入过期租约恢复基线增量
+
+JVM 异常退出时，Redis active lease 会自然过期，不能依赖原进程发送 release 事件。Java `RuntimeAdmissionReconciler` 现在每轮定时调用 `AgentAdmissionService.promoteQueued()`；Redis Lua promotion 先清除过期 active 成员和过期 queued permit，再按 global/user 容量原子提升 queued Run 并创建新 lease。`releaseAndPromote` 与定时 promotion 复用同一候选处理逻辑，避免两条路径产生不同的容量判断。
+
+Redis promotion 完成后，Reconciler 以幂等方式调用 PostgreSQL `promoteOutboxes`；如果 JVM 在 Redis 与 PostgreSQL 之间停止，后续 `reconcilePromotedQueueRows()` 会依据 Redis active permit 补写 outbox。该迭代没有新增数据库迁移，也没有改变 V1 消息字段、Run 状态或 Redis key 结构。
+
+2026-11-12 在本地 Docker Redis logical DB 15 执行 `M14AdmissionConcurrencyE2ETest`，`10/10` 通过，新增场景验证 active lease 过期后不发送 release 事件仍可提升 queued Run，且 active/global 计数和旧 permit 清理符合预期。该结果是单 Redis 本地恢复证据，不代表生产级长压、多实例容量、Redis 故障注入或长期防饥饿已完成。
+

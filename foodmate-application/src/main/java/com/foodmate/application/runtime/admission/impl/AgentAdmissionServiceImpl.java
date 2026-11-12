@@ -12,6 +12,8 @@ import org.springframework.stereotype.Service;
 /** Agent 准入策略和许可生命周期的应用服务。 */
 @Service
 public class AgentAdmissionServiceImpl implements AgentAdmissionService {
+    private static final int PROMOTION_BATCH_SIZE = 10;
+
     private final AdmissionCoordinationPort coordination;
     private final boolean enabled;
     private final int globalLimit;
@@ -83,7 +85,25 @@ public class AgentAdmissionServiceImpl implements AgentAdmissionService {
         try {
             return coordination.releaseAndPromote(
                     new AdmissionCoordinationPort.ReleaseRequest(
-                            runId, globalLimit, userLimit, lease, Instant.now(), 10));
+                            runId,
+                            globalLimit,
+                            userLimit,
+                            lease,
+                            Instant.now(),
+                            PROMOTION_BATCH_SIZE));
+        } catch (RuntimeException exception) {
+            throw coordinationFailure(exception);
+        }
+    }
+
+    @Override
+    public List<String> promoteQueued() {
+        if (!enabled) return List.of();
+        requireCoordination();
+        try {
+            return coordination.promoteQueued(
+                    new AdmissionCoordinationPort.PromoteRequest(
+                            globalLimit, userLimit, lease, Instant.now(), PROMOTION_BATCH_SIZE));
         } catch (RuntimeException exception) {
             throw coordinationFailure(exception);
         }

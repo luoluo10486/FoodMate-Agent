@@ -704,6 +704,26 @@ pwsh -NoProfile -File script/local/siliconflow-docker-embedding-smoke.ps1 -Embed
 
 结果：两条请求均通过 Java readiness、Docker 容器内 Java provider 和响应解析。Chat 使用 `cloud_primary / deepseek-ai/DeepSeek-V4-Flash`，`total_tokens=24`，耗时 `4398.42ms`；Embedding 使用 `Qwen/Qwen3-Embedding-0.6B`，维度 `1024`、`prompt_tokens=6`，耗时 `4825.06ms`。本次真实调用已获用户明确授权，产生的供应商用量已纳入本阶段验证记录。
 
+本次补充迭代：Redis 准入过期租约自动提升（2026-11-12）
+
+本轮修复 JVM 异常退出后 Redis active lease 自然过期、但没有后续 release 事件时队列可能永久等待的问题：
+
+- application 在 `AdmissionCoordinationPort` 和 `AgentAdmissionService` 增加 `promoteQueued` 契约；`AgentAdmissionServiceImpl` 使用固定批量大小 `10`，由 `RuntimeAdmissionReconciler` 每轮定时触发。
+- Redis adapter 抽取共享的候选提升逻辑。Lua promotion 在每次候选处理前清理过期 global/user active 成员和过期 queue permit，再原子检查容量、移除队列成员、创建新的 active lease；`releaseAndPromote` 与定时 promotion 共用该逻辑。
+- Reconciler 先执行 Redis promotion，再以幂等方式写入 PostgreSQL promotion outbox，并继续扫描已由 Redis 提升但尚未写回的 queued Run；Redis 与 PostgreSQL 之间中途停机时可由下一轮对账恢复。
+- 本轮没有新增数据库迁移；生产级长压、多实例容量、Redis 故障注入和长期防饥饿仍属于后续门禁，不由本次定向 E2E 推断完成。
+
+本轮验证：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-infra -am '-Dfoodmate.redis-e2e=true' '-Dtest=M14AdmissionConcurrencyE2ETest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp -pl foodmate-application -am test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+```
+
+结果：真实 Redis `M14AdmissionConcurrencyE2ETest` `10/10` 通过，新增“active lease 过期后无需 release 事件即可提升 queued Run”场景通过；application reactor 测试 `346/346` 通过；全量 verify 的 shared `15`、infra `140`（其中 `23` 个环境依赖测试按开关跳过）、api `100`、bootstrap `64`（其中 `42` 个环境依赖测试按开关跳过）均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。该证据只覆盖本机 Docker Redis 的过期租约恢复，不替代生产级长稳或故障矩阵。
+
 ## 6. 配置和部署改造
 
 配置迁移采用一对一映射，先保留环境变量名称以降低切换风险：

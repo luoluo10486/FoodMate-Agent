@@ -3,6 +3,7 @@ package com.foodmate.infrastructure.coordination.redis;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.foodmate.application.runtime.admission.AgentAdmissionService;
 import com.foodmate.application.runtime.admission.impl.AgentAdmissionServiceImpl;
@@ -110,6 +111,24 @@ class M14AdmissionConcurrencyE2ETest {
         assertEquals(
                 AgentAdmissionService.State.ACTIVE,
                 shortLease.admit("m14-renewed-after-expiry", 9251, 26).state());
+    }
+
+    @Test
+    void expiredActiveLeasePromotesQueuedRunWithoutReleaseEvent() throws InterruptedException {
+        AgentAdmissionService shortLease = service(1, 1, 2, 1, 30);
+        assertEquals(
+                AgentAdmissionService.State.ACTIVE,
+                shortLease.admit("m14-expired-holder", 9255, 55).state());
+        assertEquals(
+                AgentAdmissionService.State.QUEUED,
+                shortLease.admit("m14-promote-after-expiry", 9256, 56).state());
+
+        Thread.sleep(2200);
+
+        assertEquals(List.of("m14-promote-after-expiry"), shortLease.promoteQueued());
+        assertFalse(shortLease.isActive("m14-expired-holder"));
+        assertTrue(shortLease.isActive("m14-promote-after-expiry"));
+        assertEquals(1L, redis.opsForZSet().zCard("foodmate:agent:admission:active:global"));
     }
 
     @Test

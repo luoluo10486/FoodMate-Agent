@@ -10,6 +10,9 @@ public interface AgentAdmissionService {
 
     List<String> releaseAndPromote(String runId);
 
+    /** Reclaims expired Redis leases and promotes queued runs without requiring a release event. */
+    List<String> promoteQueued();
+
     void renewActiveLeases();
 
     void requireCoordination();

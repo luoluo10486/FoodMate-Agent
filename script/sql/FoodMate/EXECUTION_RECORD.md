@@ -2816,3 +2816,15 @@
 | 真实请求 | 未执行 `-ExecutePaid`：当前 PowerShell 未提供 `FOODMATE_E2E_ADMIN_USERNAME`/`FOODMATE_E2E_ADMIN_PASSWORD`，无法创建隔离管理员会话；没有产生新增供应商费用或 SQL Agent 业务数据。 |
 | 环境恢复 | 预检后执行 `docker compose --env-file .env -f docker/compose.yml up -d --force-recreate foodmate`；当前 `foodmate` healthy，付费开关为 `false`，模型 HTTP/Runtime 开关恢复 `.env` 默认值。 |
 | 后续动作 | 提供管理员凭据后，显式执行 `real-sql-agent-e2e.ps1 -ExecutePaid`，并将 `time_parser`、`database_query`、SQL 审计、`run.completed` 和 Last-Event-ID 回放结果追加到本台账；不得把本次预检写成真实业务闭环。 |
+
+## D192 Redis 准入过期租约自动提升（2026-11-12）
+
+| 项目 | 结果 |
+|---|---|
+| 代码范围 | `AdmissionCoordinationPort`、`AgentAdmissionService`、`AgentAdmissionServiceImpl`、`RuntimeAdmissionReconciler`、`RedisAdmissionCoordinationAdapter`；新增 `promoteQueued` 定时 promotion，`releaseAndPromote` 共用候选提升逻辑。 |
+| 故障场景 | JVM 异常退出后 active lease 自然过期，且没有 release 事件；Redis Lua promotion 清理过期 active/queued 成员后按 global/user 容量原子提升 queued Run。 |
+| PostgreSQL 一致性 | Redis promotion 成功后幂等写入 promotion outbox；Redis 与 PostgreSQL 写入之间进程停止时，下一轮 `reconcilePromotedQueueRows` 依据 Redis active permit 补写 outbox。 |
+| 数据库变更 | 无新增 migration；未执行 DDL、删除、TRUNCATE 或业务数据清理。 |
+| Redis E2E | `mvnw.cmd -B -ntp -pl foodmate-infra -am '-Dfoodmate.redis-e2e=true' '-Dtest=M14AdmissionConcurrencyE2ETest' '-Dsurefire.failIfNoSpecifiedTests=false' test`；`10/10` 通过，新增过期 lease 无 release 事件 promotion 场景通过。 |
+| 规范门禁 | `mvnw.cmd -B -ntp -pl foodmate-application -am test`：application `346/346`；`mvnw.cmd -B -ntp verify -Palibaba-code-style`：shared `15`、infra `140`（`23` 个环境依赖测试跳过）、api `100`、bootstrap `64`（`42` 个环境依赖测试跳过），Spotless、Alibaba Checkstyle、ArchUnit 均通过。 |
+| 边界 | 证据仅覆盖本机 Docker Redis 的定向恢复，不代表生产级长稳、Redis 故障注入、多实例容量或长期防饥饿完成。 |

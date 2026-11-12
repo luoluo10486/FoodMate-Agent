@@ -1,6 +1,8 @@
 package com.foodmate.infrastructure.coordination.redis;
 
 import com.foodmate.application.runtime.admission.port.out.AdmissionCoordinationPort;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -218,31 +220,54 @@ public final class RedisAdmissionCoordinationAdapter implements AdmissionCoordin
                             Long.toString(request.now().toEpochMilli() / 1000));
             if (released == null || released == 0) return List.of();
 
-            List<String> promoted = new ArrayList<>();
-            for (String queuedRun :
-                    redis.opsForZSet().range(QUEUE_KEY, 0, request.maxCandidates() - 1)) {
-                Map<Object, Object> permit = redis.opsForHash().entries(permitKey(queuedRun));
-                Object queuedUser = permit.get("user_id");
-                if (queuedUser == null) continue;
-                String result =
-                        redis.execute(
-                                PROMOTE,
-                                List.of(
-                                        GLOBAL_KEY,
-                                        userKey(Long.parseLong(queuedUser.toString())),
-                                        permitKey(queuedRun),
-                                        QUEUE_KEY),
-                                Long.toString(request.now().toEpochMilli() / 1000),
-                                Integer.toString(request.globalLimit()),
-                                Integer.toString(request.userLimit()),
-                                Long.toString(request.lease().toSeconds()),
-                                queuedRun);
-                if ("active".equals(result)) promoted.add(queuedRun);
-            }
-            return promoted;
+            return promoteCandidates(
+                    request.globalLimit(),
+                    request.userLimit(),
+                    request.lease(),
+                    request.now(),
+                    request.maxCandidates());
         } catch (RuntimeException exception) {
             throw coordinationFailure(exception);
         }
+    }
+
+    @Override
+    public List<String> promoteQueued(AdmissionCoordinationPort.PromoteRequest request) {
+        try {
+            return promoteCandidates(
+                    request.globalLimit(),
+                    request.userLimit(),
+                    request.lease(),
+                    request.now(),
+                    request.maxCandidates());
+        } catch (RuntimeException exception) {
+            throw coordinationFailure(exception);
+        }
+    }
+
+    private List<String> promoteCandidates(
+            int globalLimit, int userLimit, Duration lease, Instant now, int maxCandidates) {
+        List<String> promoted = new ArrayList<>();
+        for (String queuedRun : redis.opsForZSet().range(QUEUE_KEY, 0, maxCandidates - 1)) {
+            Map<Object, Object> permit = redis.opsForHash().entries(permitKey(queuedRun));
+            Object queuedUser = permit.get("user_id");
+            if (queuedUser == null) continue;
+            String result =
+                    redis.execute(
+                            PROMOTE,
+                            List.of(
+                                    GLOBAL_KEY,
+                                    userKey(Long.parseLong(queuedUser.toString())),
+                                    permitKey(queuedRun),
+                                    QUEUE_KEY),
+                            Long.toString(now.toEpochMilli() / 1000),
+                            Integer.toString(globalLimit),
+                            Integer.toString(userLimit),
+                            Long.toString(lease.toSeconds()),
+                            queuedRun);
+            if ("active".equals(result)) promoted.add(queuedRun);
+        }
+        return promoted;
     }
 
     @Override

@@ -40,6 +40,7 @@ public class RuntimeAdmissionReconciler {
         } catch (com.foodmate.shared.runtime.RuntimeException failure) {
             if (!"RUNTIME_COORDINATION_UNAVAILABLE".equals(failure.code())) throw failure;
         }
+        promoteQueuedRuns();
         reconcilePromotedQueueRows();
         List<AdmissionReconciliationRepository.RunRef> queued =
                 store.findQueueExpired(queueTimeoutSeconds, 20);
@@ -51,6 +52,19 @@ public class RuntimeAdmissionReconciler {
         List<AdmissionReconciliationRepository.RunRef> waitingUserExpired =
                 store.findWaitingUserExpired(20);
         waitingUserExpired.forEach(run -> fail(run, "RUNTIME_WAITING_USER_TIMEOUT", "等待用户响应超时"));
+    }
+
+    /**
+     * A crashed JVM cannot release its Redis lease. Reclaiming expired leases on every
+     * reconciliation pass prevents queued runs from depending on an unrelated future release event.
+     */
+    private void promoteQueuedRuns() {
+        try {
+            List<String> promoted = admission.promoteQueued();
+            if (!promoted.isEmpty()) store.promoteOutboxes(promoted);
+        } catch (com.foodmate.shared.runtime.RuntimeException failure) {
+            if (!"RUNTIME_COORDINATION_UNAVAILABLE".equals(failure.code())) throw failure;
+        }
     }
 
     /**

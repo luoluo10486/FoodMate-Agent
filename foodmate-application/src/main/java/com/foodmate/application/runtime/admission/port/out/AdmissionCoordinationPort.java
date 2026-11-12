@@ -10,6 +10,8 @@ public interface AdmissionCoordinationPort {
 
     List<String> releaseAndPromote(ReleaseRequest request);
 
+    List<String> promoteQueued(PromoteRequest request);
+
     void renewActiveLeases(RenewRequest request);
 
     boolean isActive(String runId);
@@ -35,6 +37,9 @@ public interface AdmissionCoordinationPort {
             Duration lease,
             Instant now,
             int maxCandidates) {}
+
+    record PromoteRequest(
+            int globalLimit, int userLimit, Duration lease, Instant now, int maxCandidates) {}
 
     record RenewRequest(Duration lease, Instant now) {}
 
