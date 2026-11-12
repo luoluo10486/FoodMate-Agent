@@ -652,6 +652,13 @@ docker compose --env-file .env -f docker/compose.yml config --quiet
 
 结果：开发者从 README、架构、实现、M1-4/M2 方案入口进入时，均能区分当前 Java-only 实现与历史 Python/LangGraph 记录；Java 模型适配器本地协议闭环有新鲜测试证据，未改变业务协议、数据库数据或运行时配置。真实模型 provider smoke 仍未执行。
 
+本次门禁复核（2026-11-12）：
+
+- `mvnw.cmd -B -ntp verify -Palibaba-code-style` 返回 `0`；Shared `15` 项、Application、Infrastructure、API、Bootstrap 全量测试通过，Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。
+- 工作区提交后保持干净，Docker Compose 配置、安全扫描和 Java-only provider 预检继续通过。
+
+结果：Java-only 代码和构建规范门禁取得当前时间点的直接证据；真实模型 provider smoke 仍需明确外部调用授权。
+
 ## 6. 配置和部署改造
 
 配置迁移采用一对一映射，先保留环境变量名称以降低切换风险：
