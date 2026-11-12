@@ -636,6 +636,14 @@ docker compose --env-file .env -f docker/compose.yml config --quiet
 
 结果：上述 deterministic Runtime、Knowledge memory/Milvus E2E、Java provider 预检、PowerShell 契约检查、Security Scan 和 Compose 配置检查均通过；当前 Docker、脚本和 Maven 可执行链路不再引用 Python Runtime，剩余 Python/LangGraph 文本仅位于迁移基线或历史执行记录。真实模型 provider 请求未执行，仍是完成标准中的唯一外部依赖门禁。
 
+本次继续迭代：收口部署与回滚文档的 Java-only 口径
+
+- `docxs/运维/部署与回滚.md` 已将当前启动、readiness、Secret、故障预检和回滚边界改为 Java-only；原双运行时发布/回滚流程保留为明确的历史审计附录，不再作为当前可执行命令。
+- `m1-6-traffic-recovery.ps1` 的 Java readiness/metrics 预检通过；入口默认不发业务流量、不重启容器，执行流量或 Redis 故障注入必须显式传入开关。
+- `m1-6-fault-matrix.tests.ps1`、`m1-6-traffic-recovery.tests.ps1` 契约检查通过；`m1-6-fault-matrix.ps1 -Scenario all -WhatIf` 读取 Java readiness、PostgreSQL 队列和审计基线，未执行重启、消息重放或数据破坏操作。
+
+结果：部署运维文档不再把 Python/LangGraph 描述为当前运行时；Java-only 故障预检和安全边界有现场输出，真实模型 provider 请求仍未执行，继续作为唯一外部依赖门禁。
+
 ## 6. 配置和部署改造
 
 配置迁移采用一对一映射，先保留环境变量名称以降低切换风险：
