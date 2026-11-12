@@ -668,6 +668,26 @@ docker compose --env-file .env -f docker/compose.yml config --quiet
 
 结果：开发者从 README、架构、实现、M1-4/M2 方案入口进入时，均能区分当前 Java-only 实现与历史 Python/LangGraph 记录；Java 模型适配器本地协议闭环有新鲜测试证据，未改变业务协议、数据库数据或运行时配置。真实模型 provider smoke 已在后续授权验证中完成。
 
+本次继续迭代：M2-2 Tool/SQL invocation 控制面
+
+本轮把 Tool Gateway 从“收到 Proposal 即执行”推进为可恢复的 invocation 控制边界，仍保持 V1 Proposal/Result 消息字段兼容：
+
+- application 新增 `ToolInvocationControlPort`，由 Java 在执行工具或 `sql_read` 前提交 invocation claim；`ProposalCommand` 透传 `request_hash`、`dispatch_id` 和 `attempt`，避免使用 envelope `request_id` 作为副作用幂等键。
+- infra 新增 PostgreSQL adapter。claim 使用独立 `REQUIRES_NEW` 事务锁定 `agent_runs`，复制 `admission_epoch`、`cancellation_epoch` 和 active dispatch fence；同一 Run 的 `invocation_id` 或业务 `idempotency_key` 只能命中一条事实。
+- 已完成事实只按同一 `request_hash` 重放；摘要冲突返回 `SQL_IDEMPOTENCY_CONFLICT` 或 `TOOL_IDEMPOTENCY_CONFLICT`。运行中的 lease 返回 `RUNTIME_UNAVAILABLE`，过期 lease 只有同时满足工具 `retryable && idempotent` 才允许接管。
+- completion 使用 owner token、Run epoch 和 dispatch fence 做 CAS。Run 取消、旧 dispatch supersede 或 fence 变化时，结果不能覆盖新执行者；SQL 执行复用 claim 生成的 `sql_query_audits` 行，避免重复审计。工具结果只回写安全摘要，完整可重放结果存入受控 `result_json`。
+- 新增 `V41__m2_2_tool_sql_invocation_control.sql`、validation 和 rollback 前置检查，为 `tool_calls`/`sql_query_audits` 追加唯一幂等键、请求/结果摘要、lease、deadline、epoch 和 fence 字段；迁移只增量加结构，不删除历史记录。Docker/人工数据库不会自动执行该迁移，发布前必须先在目标库完成备份、执行和 V41 validation，再启用新镜像。
+
+本轮验证：
+
+```powershell
+.\mvnw.cmd -pl foodmate-application,foodmate-infra -am '-Dtest=ToolInvocationControlGatewayTest,ToolGatewayServiceTest,ToolPolicyGatewayServiceTest,ToolGatewayAstGuardTest,FlywayV41MigrationScriptTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -pl foodmate-application,foodmate-infra -am spotless:check
+git diff --check
+```
+
+结果：Application Tool Gateway 定向测试 `32/32`、V41 migration 契约测试 `2/2` 通过；编译、Spotless 和工作区空白检查通过。V41 只完成脚本和代码验证，本轮未对当前 Docker PostgreSQL 数据卷执行迁移；真实依赖 E2E 必须在迁移执行并通过 validation 后补跑。
+
 本次门禁复核（2026-11-12）：
 
 - `mvnw.cmd -B -ntp verify -Palibaba-code-style` 返回 `0`；Shared `15` 项、Application、Infrastructure、API、Bootstrap 全量测试通过，Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。

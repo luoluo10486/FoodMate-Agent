@@ -8,6 +8,7 @@ import com.foodmate.application.common.service.OperationAuditService;
 import com.foodmate.application.food.service.ApprovalService;
 import com.foodmate.application.knowledge.service.KnowledgeSearchService;
 import com.foodmate.application.runtime.port.out.ToolGatewayPort;
+import com.foodmate.application.runtime.port.out.ToolInvocationControlPort;
 import com.foodmate.application.runtime.service.CalculatorEvaluator;
 import com.foodmate.application.runtime.service.PlanValidator;
 import com.foodmate.application.runtime.service.SqlQueryGuard;
@@ -23,6 +24,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.HexFormat;
@@ -49,6 +51,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
     private final SqlSchemaCatalogService catalogService;
     private final KnowledgeSearchService knowledgeSearch;
     private final OperationAuditService operationAudit;
+    private final ToolInvocationControlPort invocationControl;
 
     public ToolGatewayServiceImpl(ToolGatewayPort store, IdGenerator ids) {
         this(
@@ -73,7 +76,8 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
             SqlQueryGuard sqlGuard,
             SqlSchemaCatalogService catalogService,
             ObjectProvider<KnowledgeSearchService> knowledgeSearch,
-            ObjectProvider<OperationAuditService> operationAudit) {
+            ObjectProvider<OperationAuditService> operationAudit,
+            ObjectProvider<ToolInvocationControlPort> invocationControl) {
         this(
                 store,
                 ids,
@@ -83,7 +87,8 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                 sqlGuard,
                 catalogService,
                 knowledgeSearch == null ? null : knowledgeSearch.getIfAvailable(),
-                operationAudit == null ? null : operationAudit.getIfAvailable());
+                operationAudit == null ? null : operationAudit.getIfAvailable(),
+                invocationControl == null ? null : invocationControl.getIfAvailable());
     }
 
     public ToolGatewayServiceImpl(
@@ -132,7 +137,8 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                 sqlGuard,
                 catalogService,
                 null,
-                operationAudit);
+                operationAudit,
+                null);
     }
 
     public ToolGatewayServiceImpl(
@@ -145,6 +151,30 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
             SqlSchemaCatalogService catalogService,
             KnowledgeSearchService knowledgeSearch,
             OperationAuditService operationAudit) {
+        this(
+                store,
+                ids,
+                approvals,
+                mapper,
+                registry,
+                sqlGuard,
+                catalogService,
+                knowledgeSearch,
+                operationAudit,
+                null);
+    }
+
+    public ToolGatewayServiceImpl(
+            ToolGatewayPort store,
+            IdGenerator ids,
+            ApprovalService approvals,
+            ObjectMapper mapper,
+            ToolRegistryService registry,
+            SqlQueryGuard sqlGuard,
+            SqlSchemaCatalogService catalogService,
+            KnowledgeSearchService knowledgeSearch,
+            OperationAuditService operationAudit,
+            ToolInvocationControlPort invocationControl) {
         this.store = store;
         this.ids = ids;
         this.approvals = approvals;
@@ -154,6 +184,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
         this.catalogService = catalogService;
         this.knowledgeSearch = knowledgeSearch;
         this.operationAudit = operationAudit;
+        this.invocationControl = invocationControl;
     }
 
     @Override
@@ -202,6 +233,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                 || runId.length() > MAX_ID_LENGTH
                 || invocationId.length() > MAX_ID_LENGTH)
             return reject(proposalId, "PROPOSAL_NOT_ALLOWED");
+        ToolRegistryService.ToolView resolvedTool = null;
         if (registry != null) {
             ToolRegistryService.ToolView tool;
             String toolName =
@@ -239,6 +271,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                     && !"calculator".equals(tool.name())
                     && !"plan_validator".equals(tool.name()))
                 return reject(proposalId, "TOOL_EXECUTOR_UNAVAILABLE");
+            resolvedTool = tool;
         }
         if (registry == null) {
             if ("food_log_writer".equals(proposal.toolName()) && !"tool".equals(type))
@@ -257,27 +290,200 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                     && !"database_query".equals(proposal.toolName()))
                 return reject(proposalId, "TOOL_NAME_NOT_ALLOWED");
         }
-        if ("food_log_writer".equals(proposal.toolName()))
-            return executeApprovalWrite(
-                    proposal, proposalId, runId, invocationId, "food_log_writer");
-        if ("meal_plan.save_plan".equals(proposal.toolName()))
-            return executeApprovalWrite(
-                    proposal, proposalId, runId, invocationId, "meal_plan.save_plan");
-        if ("tool".equals(type) && "time_parser".equals(proposal.toolName()))
-            return executeTimeParser(proposalId, runId, invocationId, proposal.input());
-        if ("tool".equals(type) && "knowledge_search".equals(proposal.toolName()))
-            return executeKnowledgeSearch(proposalId, runId, invocationId, proposal.input());
-        if ("tool".equals(type) && "calculator".equals(proposal.toolName()))
-            return executeCalculator(proposalId, runId, invocationId, proposal.input());
-        if ("tool".equals(type) && "plan_validator".equals(proposal.toolName()))
-            return executePlanValidator(proposalId, runId, invocationId, proposal.input());
         if ("tool".equals(type) && "database_query".equals(proposal.toolName())) {
             String planError = SqlQueryPlanValidator.validate(proposal.input(), statement);
             if (planError != null) return reject(proposalId, planError);
-            return executeValidated(proposalId, runId, statement, invocationId);
         }
-        if (!"sql_read".equals(type)) return reject(proposalId, "PROPOSAL_NOT_ALLOWED");
-        return executeValidated(proposalId, runId, statement, invocationId);
+        ToolInvocationControlPort.Claim claim =
+                claimInvocation(proposal, type, resolvedTool, runId, invocationId, statement);
+        if (claim != null && claim.decision() == ToolInvocationControlPort.Decision.REPLAY)
+            return replayResult(proposalId, claim);
+        if (claim != null && !claim.claimed()) return claimResult(proposalId, runId, claim, type);
+
+        ProposalResult result;
+        if ("food_log_writer".equals(proposal.toolName()))
+            result =
+                    executeApprovalWrite(
+                            proposal, proposalId, runId, invocationId, "food_log_writer");
+        else if ("meal_plan.save_plan".equals(proposal.toolName()))
+            result =
+                    executeApprovalWrite(
+                            proposal, proposalId, runId, invocationId, "meal_plan.save_plan");
+        else if ("tool".equals(type) && "time_parser".equals(proposal.toolName()))
+            result = executeTimeParser(proposalId, runId, invocationId, proposal.input());
+        else if ("tool".equals(type) && "knowledge_search".equals(proposal.toolName()))
+            result = executeKnowledgeSearch(proposalId, runId, invocationId, proposal.input());
+        else if ("tool".equals(type) && "calculator".equals(proposal.toolName()))
+            result = executeCalculator(proposalId, runId, invocationId, proposal.input());
+        else if ("tool".equals(type) && "plan_validator".equals(proposal.toolName()))
+            result = executePlanValidator(proposalId, runId, invocationId, proposal.input());
+        else if ("tool".equals(type) && "database_query".equals(proposal.toolName()))
+            result = executeValidated(proposalId, runId, statement, invocationId, claim);
+        else if ("sql_read".equals(type))
+            result = executeValidated(proposalId, runId, statement, invocationId, claim);
+        else result = reject(proposalId, "PROPOSAL_NOT_ALLOWED");
+        return completeInvocation(proposal, claim, result);
+    }
+
+    private ToolInvocationControlPort.Claim claimInvocation(
+            ProposalCommand proposal,
+            String proposalType,
+            ToolRegistryService.ToolView tool,
+            String runId,
+            String invocationId,
+            String statement) {
+        if (invocationControl == null || !shouldControl(proposal, proposalType)) return null;
+        long numericRunId;
+        try {
+            numericRunId = Long.parseLong(runId);
+        } catch (NumberFormatException exception) {
+            return ToolInvocationControlPort.Claim.rejected(
+                    ToolInvocationControlPort.Decision.CANCELLED, "RUN_ID_INVALID", null);
+        }
+        ToolGatewayPort.RunContext context = store.runContext(numericRunId);
+        if (context == null)
+            return ToolInvocationControlPort.Claim.rejected(
+                    ToolInvocationControlPort.Decision.CANCELLED, "RUN_NOT_FOUND", null);
+        String toolName =
+                "sql_read".equals(proposalType) ? "database_query" : text(proposal.toolName());
+        int timeoutMs = tool == null || tool.timeoutMs() < 1 ? 5_000 : tool.timeoutMs();
+        String inputJson =
+                "sql_read".equals(proposalType)
+                        ? safeJson(statement)
+                        : safeInvocationInput(proposal.input());
+        String requestHash = text(proposal.requestHash());
+        if (requestHash == null)
+            requestHash =
+                    digest(
+                            String.join(
+                                    "|",
+                                    text(proposal.proposalId()),
+                                    runId,
+                                    invocationId,
+                                    toolName,
+                                    inputJson));
+        ToolInvocationControlPort.Invocation invocation =
+                new ToolInvocationControlPort.Invocation(
+                        "sql_read".equals(proposalType)
+                                ? ToolInvocationControlPort.Kind.SQL
+                                : ToolInvocationControlPort.Kind.TOOL,
+                        numericRunId,
+                        context.sessionId(),
+                        context.datasourceId(),
+                        invocationId,
+                        proposal.payload() == null ? null : proposal.payload().idempotencyKey(),
+                        requestHash,
+                        toolName,
+                        tool == null ? "v1" : tool.version(),
+                        text(proposal.dispatchId()),
+                        proposal.attempt(),
+                        Instant.now().plusMillis(timeoutMs),
+                        inputJson,
+                        statement,
+                        tool == null || tool.retryable(),
+                        tool == null || tool.idempotent());
+        try {
+            return invocationControl.claim(invocation);
+        } catch (RuntimeException exception) {
+            return ToolInvocationControlPort.Claim.rejected(
+                    ToolInvocationControlPort.Decision.UNAVAILABLE,
+                    "TOOL_EXECUTOR_UNAVAILABLE",
+                    exception.getMessage());
+        }
+    }
+
+    private static boolean shouldControl(ProposalCommand proposal, String proposalType) {
+        if ("sql_read".equals(proposalType)) return true;
+        if (!"tool".equals(proposalType)) return false;
+        // 高风险写工具仍由 approval_requests 的既有 CAS 链路管理，避免确认阶段占用 invocation。
+        return !isApprovalTool(proposal.toolName());
+    }
+
+    private ProposalResult replayResult(String proposalId, ToolInvocationControlPort.Claim claim) {
+        if (claim.resultJson() == null || claim.resultJson().isBlank())
+            return reject(proposalId, "RUNTIME_INTERNAL_ERROR");
+        try {
+            return mapper.readValue(claim.resultJson(), ProposalResult.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
+            return reject(proposalId, "RUNTIME_INTERNAL_ERROR");
+        }
+    }
+
+    private ProposalResult claimResult(
+            String proposalId,
+            String runId,
+            ToolInvocationControlPort.Claim claim,
+            String proposalType) {
+        String errorCode = claim.errorCode();
+        if (errorCode == null)
+            errorCode =
+                    switch (claim.decision()) {
+                        case CONFLICT ->
+                                "sql_read".equals(proposalType)
+                                        ? "SQL_IDEMPOTENCY_CONFLICT"
+                                        : "TOOL_IDEMPOTENCY_CONFLICT";
+                        case BUSY -> "RUNTIME_UNAVAILABLE";
+                        case CANCELLED -> "RUN_CANCELLED";
+                        default ->
+                                "sql_read".equals(proposalType)
+                                        ? "SQL_EXECUTION_FAILED"
+                                        : "TOOL_EXECUTOR_UNAVAILABLE";
+                    };
+        String status =
+                claim.decision() == ToolInvocationControlPort.Decision.CANCELLED
+                        ? "cancelled"
+                        : "failed";
+        return new ProposalResult(proposalId, runId, status, errorCode, List.of());
+    }
+
+    private ProposalResult completeInvocation(
+            ProposalCommand proposal,
+            ToolInvocationControlPort.Claim claim,
+            ProposalResult result) {
+        if (claim == null || !claim.claimed() || result == null) return result;
+        try {
+            String resultJson = mapper.writeValueAsString(result);
+            ToolInvocationControlPort.Completion persisted =
+                    invocationControl.complete(
+                            new ToolInvocationControlPort.Completion(
+                                    "sql_read".equals(proposal.proposalType())
+                                            ? ToolInvocationControlPort.Kind.SQL
+                                            : ToolInvocationControlPort.Kind.TOOL,
+                                    claim.recordId(),
+                                    Long.parseLong(proposal.runId()),
+                                    claim.ownerToken(),
+                                    claim.fence(),
+                                    result.status(),
+                                    result.errorCode(),
+                                    resultJson,
+                                    digest(resultJson),
+                                    result.rows() == null ? 0 : result.rows().size(),
+                                    truncateTrace("proposal:" + text(proposal.proposalId()))));
+            if (persisted != null && "cancelled".equals(persisted.status()))
+                return new ProposalResult(
+                        proposal.proposalId(),
+                        proposal.runId(),
+                        "cancelled",
+                        "RUN_CANCELLED",
+                        List.of(),
+                        result.sqlAuditId(),
+                        result.toolName(),
+                        result.confirmationRef(),
+                        result.skippable(),
+                        result.taskId());
+            return result;
+        } catch (RuntimeException exception) {
+            return new ProposalResult(
+                    proposal.proposalId(),
+                    proposal.runId(),
+                    "cancelled",
+                    "RUN_CANCELLED",
+                    List.of(),
+                    result.sqlAuditId(),
+                    result.toolName());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
+            return reject(proposal.proposalId(), "RUNTIME_INTERNAL_ERROR");
+        }
     }
 
     /** 工具执行只记录安全摘要，原始 SQL、问题和业务载荷分别留在专用审计边界。 */
@@ -317,7 +523,10 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                         persistedToolCallStatus(resultStatus),
                         boundedLatency,
                         result.errorCode(),
-                        truncateTrace("proposal:" + text(proposal.proposalId()))));
+                        truncateTrace("proposal:" + text(proposal.proposalId())),
+                        proposal.payload() == null
+                                ? null
+                                : text(proposal.payload().invocationId())));
     }
 
     private static String persistedToolCallStatus(String status) {
@@ -335,6 +544,20 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
         } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
             return "{}";
         }
+    }
+
+    private String safeJson(String value) {
+        if (value == null) return "{}";
+        ObjectNode node = mapper.createObjectNode();
+        node.put("statement", value);
+        return safeJson(node);
+    }
+
+    private String safeInvocationInput(JsonNode input) {
+        ObjectNode node = mapper.createObjectNode();
+        node.put("input_kind", "json");
+        node.put("input_digest", digest(input == null ? null : input.toString()));
+        return safeJson(node);
     }
 
     private static String truncateTrace(String value) {
@@ -863,7 +1086,11 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
 
     /** 执行最小 sql_read Proposal；无数据库时明确返回不可用，不回退到进程内伪造数据。 */
     private ProposalResult executeValidated(
-            String proposalId, String runId, String statement, String invocationId) {
+            String proposalId,
+            String runId,
+            String statement,
+            String invocationId,
+            ToolInvocationControlPort.Claim claim) {
         if (statement == null || statement.length() > MAX_SQL_LENGTH)
             return reject(proposalId, "SQL_PROPOSAL_NOT_READ_ONLY");
         if (sqlGuard == null
@@ -893,7 +1120,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
             return reject(proposalId, "RUN_NOT_FOUND");
         }
         long started = System.nanoTime();
-        long sqlAuditId = ids.nextId();
+        long sqlAuditId = claim == null ? ids.nextId() : claim.recordId();
         List<JsonNode> rows;
         try {
             rows =
@@ -902,16 +1129,17 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                             : store.executeRead(
                                     guarded.statement(), guarded.parameters(), guarded.timeoutMs());
             if (rows.size() > 500) rows = rows.subList(0, 500);
-            store.audit(
-                    new ToolGatewayPort.Audit(
-                            sqlAuditId,
-                            numericRunId,
-                            guarded == null ? statement : guarded.statement(),
-                            "executed",
-                            rows.size(),
-                            null,
-                            (System.nanoTime() - started) / 1_000_000,
-                            "proposal:" + proposalId));
+            if (claim == null)
+                store.audit(
+                        new ToolGatewayPort.Audit(
+                                sqlAuditId,
+                                numericRunId,
+                                guarded == null ? statement : guarded.statement(),
+                                "executed",
+                                rows.size(),
+                                null,
+                                (System.nanoTime() - started) / 1_000_000,
+                                "proposal:" + proposalId));
             return new ProposalResult(
                     proposalId,
                     runId,
@@ -921,16 +1149,17 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                     Long.toString(sqlAuditId),
                     "database_query");
         } catch (RuntimeException error) {
-            store.audit(
-                    new ToolGatewayPort.Audit(
-                            sqlAuditId,
-                            numericRunId,
-                            statement,
-                            "rejected",
-                            null,
-                            truncateReason(error.getMessage()),
-                            (System.nanoTime() - started) / 1_000_000,
-                            "proposal:" + proposalId));
+            if (claim == null)
+                store.audit(
+                        new ToolGatewayPort.Audit(
+                                sqlAuditId,
+                                numericRunId,
+                                statement,
+                                "rejected",
+                                null,
+                                truncateReason(error.getMessage()),
+                                (System.nanoTime() - started) / 1_000_000,
+                                "proposal:" + proposalId));
             return new ProposalResult(
                     proposalId,
                     runId,

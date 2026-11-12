@@ -350,3 +350,11 @@ Phase 5 验证边界：
 
 验证结果：`RuntimeRecoveryServiceTest` 8 项、`RuntimeStateMachineTest` 6 项通过；全量 `mvnw.cmd verify -Palibaba-code-style` 通过，shared 15、application 313、infra 127（跳过 20 个环境依赖测试）、api 100、bootstrap 64（跳过 42 个环境依赖测试），Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。Docker daemon 不可用，真实 RocketMQ、Milvus、MinIO 和云模型 smoke 未执行。
 
+## 14. M2-2 Tool/SQL invocation 控制面基线增量
+
+当前 Java Tool Gateway 已在执行边界携带 `request_hash`、`invocation_id`、`idempotency_key`、`dispatch_id` 和 `attempt`。application 只依赖 `ToolInvocationControlPort`，不直接依赖数据库；infra 的 `ToolInvocationControlPortAdapter` 在 PostgreSQL 中锁定 Run，保存 admission/cancellation epoch 和 active dispatch fencing token，并以独立事务创建 lease、提交终态或拒绝过期 fence。
+
+`V41__m2_2_tool_sql_invocation_control.sql` 为 `tool_calls` 和 `sql_query_audits` 追加请求/结果摘要、唯一幂等索引、pending/leased/terminal 执行状态、owner token、deadline 和 fence 快照。历史终态按已有 status 回填；`unknown` 不作为可重放终态，必须人工对账。V41 validation 和 rollback 文件只读，不执行删除或回滚结构。
+
+本轮 application 定向测试覆盖 SQL 审计 claim 复用、完成事实重放、lease 竞争错误码；infra migration 契约测试覆盖新增列、索引、约束和只读 companion。当前提交前只验证代码与脚本，未向 Docker PostgreSQL 数据卷执行 V41；任何启用新 Java 镜像的环境都必须先执行 V41 并通过 validation。
+

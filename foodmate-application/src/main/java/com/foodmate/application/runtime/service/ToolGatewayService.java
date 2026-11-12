@@ -120,14 +120,51 @@ public interface ToolGatewayService {
             String toolName,
             String confirmationRef,
             JsonNode input,
-            ProposalPayload payload) {
+            ProposalPayload payload,
+            String requestHash,
+            String dispatchId,
+            int attempt) {
+        public ProposalCommand(
+                String proposalId,
+                String runId,
+                String proposalType,
+                String schemaVersion,
+                String toolName,
+                String confirmationRef,
+                JsonNode input,
+                ProposalPayload payload) {
+            this(
+                    proposalId,
+                    runId,
+                    proposalType,
+                    schemaVersion,
+                    toolName,
+                    confirmationRef,
+                    input,
+                    payload,
+                    null,
+                    null,
+                    0);
+        }
+
         public ProposalCommand(
                 String proposalId,
                 String runId,
                 String proposalType,
                 String schemaVersion,
                 ProposalPayload payload) {
-            this(proposalId, runId, proposalType, schemaVersion, null, null, null, payload);
+            this(
+                    proposalId,
+                    runId,
+                    proposalType,
+                    schemaVersion,
+                    null,
+                    null,
+                    null,
+                    payload,
+                    null,
+                    null,
+                    0);
         }
     }
 

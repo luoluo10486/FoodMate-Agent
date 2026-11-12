@@ -114,7 +114,10 @@ public class RuntimeProposalServiceImpl implements RuntimeProposalService {
                         : new ToolGatewayService.ProposalPayload(
                                 payload.statement(),
                                 payload.invocationId(),
-                                payload.idempotencyKey()));
+                                payload.idempotencyKey()),
+                proposal.requestHash(),
+                proposal.dispatchId(),
+                proposal.attempt());
     }
 
     private ToolGatewayService.ProposalResult readResult(String value) {

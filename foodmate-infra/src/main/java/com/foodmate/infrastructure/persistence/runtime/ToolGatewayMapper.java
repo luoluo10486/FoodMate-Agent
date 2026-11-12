@@ -6,6 +6,7 @@ import com.foodmate.application.runtime.port.out.ToolGatewayPort.ToolCall;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 /** 动态 SQL 只能从通过 Java SQL Guard 的 sql_read Proposal 调用。 */
 @Mapper
@@ -23,6 +24,10 @@ public interface ToolGatewayMapper {
     void audit(Audit audit);
 
     @Insert(
-            "INSERT INTO tool_calls(tool_call_id,agent_run_id,tool_name,tool_version,input_json,output_json,status,latency_ms,error_code,trace_id) VALUES (#{id},#{runId},#{toolName},#{toolVersion},CAST(#{inputJson} AS jsonb),CAST(#{outputJson} AS jsonb),#{status},#{latencyMs},#{errorCode},#{traceId})")
+            "INSERT INTO tool_calls(tool_call_id,agent_run_id,tool_name,tool_version,invocation_id,input_json,output_json,status,latency_ms,error_code,trace_id) VALUES (#{id},#{runId},#{toolName},#{toolVersion},#{invocationId},CAST(#{inputJson} AS jsonb),CAST(#{outputJson} AS jsonb),#{status},#{latencyMs},#{errorCode},#{traceId})")
     void recordToolCall(ToolCall toolCall);
+
+    @Update(
+            "UPDATE tool_calls SET output_json=CAST(#{outputJson} AS jsonb),status=#{status},latency_ms=#{latencyMs},error_code=#{errorCode},trace_id=#{traceId},updated_at=CURRENT_TIMESTAMP WHERE agent_run_id=#{runId} AND invocation_id=#{invocationId} AND is_deleted=FALSE")
+    int updateToolCall(ToolCall toolCall);
 }

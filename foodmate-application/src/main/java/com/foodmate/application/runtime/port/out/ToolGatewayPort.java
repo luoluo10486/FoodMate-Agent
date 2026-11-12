@@ -46,7 +46,33 @@ public interface ToolGatewayPort {
             String status,
             Integer latencyMs,
             String errorCode,
-            String traceId) {}
+            String traceId,
+            String invocationId) {
+        public ToolCall(
+                long id,
+                long runId,
+                String toolName,
+                String toolVersion,
+                String inputJson,
+                String outputJson,
+                String status,
+                Integer latencyMs,
+                String errorCode,
+                String traceId) {
+            this(
+                    id,
+                    runId,
+                    toolName,
+                    toolVersion,
+                    inputJson,
+                    outputJson,
+                    status,
+                    latencyMs,
+                    errorCode,
+                    traceId,
+                    null);
+        }
+    }
 
     /** Non-secret authorization scope used to bind a SQL execution. */
     record RunContext(long userId, long sessionId, long datasourceId) {

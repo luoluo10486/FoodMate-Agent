@@ -84,6 +84,7 @@ public class ToolGatewayPortAdapter implements ToolGatewayPort {
 
     @Override
     public void recordToolCall(ToolCall toolCall) {
+        if (toolCall.invocationId() != null && mapper.updateToolCall(toolCall) == 1) return;
         mapper.recordToolCall(toolCall);
     }
 }
