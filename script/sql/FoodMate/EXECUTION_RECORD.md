@@ -2791,3 +2791,17 @@
 | 代码门禁 | `-Palibaba-code-style -pl foodmate-bootstrap -am -DskipTests verify` 成功；Spotless clean，Checkstyle `0 violations`；`git diff --check` 通过。 |
 | 数据清理 | M16 临时账号及关联 Session、Run、事件、SSE outbox、审计数据已清理；`m16fault` 用户、Session、Run、事件、SSE、审计残留均为 `0`。 |
 | 边界 | 本批次没有新增浏览器接口，没有执行 Figma 105 画板像素差异或花瓣对比；生产外部依赖和 iconfont 资料仍未完成，iconfont 继续为 `BLOCKED`。 |
+
+## D190 V41 Tool/SQL invocation 控制迁移（2026-11-12）
+
+| 项目 | 结果 |
+|---|---|
+| 执行环境 | Windows 工作区 `D:\develop\FoodMate`；Docker 容器 `foodmate-postgres`；PostgreSQL `16.14`；数据库 `FoodMate`；时区 `Asia/Shanghai` |
+| 脚本版本 | `migration/V41__m2_2_tool_sql_invocation_control.sql` |
+| 执行命令 | `Get-Content -Raw script/sql/FoodMate/migration/V41__m2_2_tool_sql_invocation_control.sql \| docker exec -i foodmate-postgres psql -v ON_ERROR_STOP=1 -U postgres -d FoodMate` |
+| 执行结果 | 成功；新增字段、索引和约束为增量结构，历史数据未删除；`tool_calls` 保留 `29` 行，`sql_query_audits` 保留 `128` 行。 |
+| Validation | `validation/V41__m2_2_tool_sql_invocation_control_validation.sql` 通过：26 个字段、6 个索引、4 个约束存在；`tool_calls` 和 `sql_query_audits` 的 leased invocation 均为 `0`。 |
+| Rollback 前置检查 | `rollback/R41__m2_2_tool_sql_invocation_control_precheck.sql` 通过：当前没有 invocation lease，也没有可重放的临时 invocation 记录。 |
+| 备份 | 迁移完成后立即创建 custom-format 备份 `backups/codex_local_foodmate_v41_20261112.dump`；`1,985,031` bytes；SHA-256 `57f91f39bed1551f7cd2fb24184328ead89aaea46a1dcc6aaca52ff41e360562`。本轮未执行回滚。 |
+| 数据边界 | 仅执行 V41 增量 DDL、历史状态回填和只读 validation；未执行 `TRUNCATE`、宽泛删除、硬删除或业务数据清理。 |
+| 后续门禁 | 迁移后继续执行真实 Tool/SQL Docker E2E；其他环境启用新 Java 镜像前必须单独完成备份、V41 和 validation。 |

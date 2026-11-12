@@ -676,7 +676,7 @@ docker compose --env-file .env -f docker/compose.yml config --quiet
 - infra 新增 PostgreSQL adapter。claim 使用独立 `REQUIRES_NEW` 事务锁定 `agent_runs`，复制 `admission_epoch`、`cancellation_epoch` 和 active dispatch fence；同一 Run 的 `invocation_id` 或业务 `idempotency_key` 只能命中一条事实。
 - 已完成事实只按同一 `request_hash` 重放；摘要冲突返回 `SQL_IDEMPOTENCY_CONFLICT` 或 `TOOL_IDEMPOTENCY_CONFLICT`。运行中的 lease 返回 `RUNTIME_UNAVAILABLE`，过期 lease 只有同时满足工具 `retryable && idempotent` 才允许接管。
 - completion 使用 owner token、Run epoch 和 dispatch fence 做 CAS。Run 取消、旧 dispatch supersede 或 fence 变化时，结果不能覆盖新执行者；SQL 执行复用 claim 生成的 `sql_query_audits` 行，避免重复审计。工具结果只回写安全摘要，完整可重放结果存入受控 `result_json`。
-- 新增 `V41__m2_2_tool_sql_invocation_control.sql`、validation 和 rollback 前置检查，为 `tool_calls`/`sql_query_audits` 追加唯一幂等键、请求/结果摘要、lease、deadline、epoch 和 fence 字段；迁移只增量加结构，不删除历史记录。Docker/人工数据库不会自动执行该迁移，发布前必须先在目标库完成备份、执行和 V41 validation，再启用新镜像。
+- 新增 `V41__m2_2_tool_sql_invocation_control.sql`、validation 和 rollback 前置检查，为 `tool_calls`/`sql_query_audits` 追加唯一幂等键、请求/结果摘要、lease、deadline、epoch 和 fence 字段；迁移只增量加结构，不删除历史记录。Docker/人工数据库不会自动执行该迁移，发布前必须先在目标库完成备份、执行和 V41 validation，再启用新镜像。本轮已在本地 `foodmate-postgres` 的 `FoodMate` 数据库执行 V41，并保留迁移后 custom-format 备份。
 
 本轮验证：
 
@@ -686,7 +686,7 @@ docker compose --env-file .env -f docker/compose.yml config --quiet
 git diff --check
 ```
 
-结果：Application Tool Gateway 定向测试 `32/32`、V41 migration 契约测试 `2/2` 通过；编译、Spotless 和工作区空白检查通过。V41 只完成脚本和代码验证，本轮未对当前 Docker PostgreSQL 数据卷执行迁移；真实依赖 E2E 必须在迁移执行并通过 validation 后补跑。
+结果：Application Tool Gateway 定向测试 `32/32`、V41 migration 契约测试 `2/2` 通过；编译、Spotless 和工作区空白检查通过。2026-11-12 已对当前 Docker PostgreSQL 数据卷执行 V41，validation 确认 26 个新增字段、6 个索引、4 个约束存在，`tool_calls=29`、`sql_query_audits=128` 历史记录保留，leased invocation 为 `0`；真实 Tool/SQL Docker E2E 在迁移后继续执行。
 
 本次门禁复核（2026-11-12）：
 
