@@ -12,11 +12,13 @@
 
 当前事实：[当前实现审计与完善计划](./当前实现审计与完善计划.md)
 
-文档定位：本文记录 M1-3 HTTP Runtime Client 的实现边界，并作为后续兼容/契约测试适配器说明。M1-4 目标正式异步主通道已经改为 RocketMQ；Java MQ Producer/Consumer、PostgreSQL Outbox Relay、Inbox 和 DLQ Reconciler 应在 `foodmate-infra/foodmate-worker` 按 ADR-0005 实现，不把 MQ 逻辑塞进 HTTP Client。本文不新增消息类型、字段、摘要算法、状态或错误码。
+文档定位：本文记录 M1-3 HTTP Runtime Client 的实现边界，并作为后续兼容/契约测试适配器说明。当前生产链路已经是 Java-only：Java Runtime、Java MQ Producer/Consumer、PostgreSQL Outbox Relay、Inbox 和 DLQ Reconciler 均在 Java 服务内运行，前端继续使用既有 API/SSE。下文出现的 Java -> Python、Service JWT 和 HTTP client 细节属于迁移前兼容蓝图或契约测试边界，不是当前 Compose 的运行时依赖。本文不新增消息类型、字段、摘要算法、状态或错误码。
 
 ## 1. 模块边界与目标包
 
-`foodmate-gateway-client` 只负责 HTTP 兼容模式下 Java 到 Python Runtime 的单次出站通信，不迁移 `AgentRun` 状态，不直接访问数据库，也不承载前端 SSE。RocketMQ 正式模式由独立 transport adapter 消费同一 envelope；HTTP 与 MQ 不得在一次业务派发中同时启用或自动互相回退。
+`foodmate-gateway-client` 只负责历史 HTTP 兼容模式下 Java 到 Python Runtime 的单次出站通信，不迁移 `AgentRun` 状态，不直接访问数据库，也不承载前端 SSE。当前 Java-only 正式链路由 Java Runtime 与 RocketMQ transport adapter 承担；HTTP 与 MQ 不得在一次业务派发中同时启用或自动互相回退。该客户端蓝图保留用于协议兼容、回滚审计和契约测试，不代表当前必须部署 Python Runtime。
+
+当前真实 provider 验证（2026-11-12）：Java 容器内 Chat `standard` 和 Embedding `qwen3-embedding-0.6b` smoke 均已通过，具体 provider、模型、token 和延迟记录在 [Java Agent Runtime 改造实施方案](../架构/Java-Agent-Runtime改造实施方案.md) 中。
 
 ```text
 com.foodmate.agentclient

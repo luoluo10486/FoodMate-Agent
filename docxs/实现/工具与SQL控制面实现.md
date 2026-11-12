@@ -14,7 +14,9 @@
 
 当前事实：[当前实现审计与完善计划](./当前实现审计与完善计划.md)
 
-文档定位：本文是 Java Tool 与 SQL 权威执行面的目标实现蓝图，不是完成证明。当前尚无完整 SQL Guard、只读执行器或 Tool/SQL invocation 主链路。Proposal/Result 的目标正式传输改为 RocketMQ `agent.proposal.v1/agent.result.v1`；HTTP + Service JWT 入口仅保留兼容与契约测试。本文不新增 wire 字段、状态、digest 或错误码。
+文档定位：本文是 Java Tool 与 SQL 权威执行面的目标实现蓝图，不是完整功能完成证明。当前生产运行时已经是 Java-only；Proposal/Result 的正式传输边界按 RocketMQ `agent.proposal.v1/agent.result.v1` 设计，HTTP + Service JWT 入口仅保留兼容与契约测试。文中 Python/LLM 提案方、Python Service JWT 和双运行时描述属于历史协议边界，不表示当前需要部署 Python Runtime。本文不新增 wire 字段、状态、digest 或错误码。
+
+当前验证口径（2026-11-12）：Java Runtime、Java Worker、RocketMQ、PostgreSQL Outbox/Inbox、工具执行适配器和模型 provider 均从 Java Compose 服务装配；真实 Chat/Embedding provider smoke 已通过。完整 SQL Guard、只读执行器和更广泛 Tool/SQL invocation 仍按本文测试矩阵推进，不能以 Java-only 切换结果替代这些功能验收。
 
 ## 1. 所有权与模块边界
 

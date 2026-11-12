@@ -5,8 +5,8 @@
 - Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
 - Phase 2 状态机和工具链：已完成三个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`，可靠性迭代提交 `ec5d923b`（`feat(runtime): 完善等待超时与预算恢复`），并补充 checkpoint 形状修复（`fix(runtime): 拒绝损坏的模型预算快照`）。恢复任务计划、依赖串行推进、确认拒绝、确认后跨 dispatch 提案回放、等待用户超时和失败重试上限均已接入；预算扩展确认、快照追加、新 dispatch 入口及其专项契约测试均已落地，由既有 `BudgetExtensionService` 提供，本阶段未改变其业务约束。
-- Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均有契约测试；deterministic Runtime 节点及用量事件也已通过 HTTP/RocketMQ 持久化闭环。真实 provider 只完成 Java 容器配置预检，实际请求仍需获得外部调用授权后执行。
-- Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke、memory backend 和 Milvus backend 下的管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；真实 Embedding/Chat provider 只完成配置预检，实际请求仍待授权执行。
+- Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均有契约测试；deterministic Runtime 节点及用量事件也已通过 HTTP/RocketMQ 持久化闭环。2026-11-12 已获授权并完成 Chat、Embedding 真实 provider smoke。
+- Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke、memory backend 和 Milvus backend 下的管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；2026-11-12 已完成 `qwen3-embedding-0.6b` 真实 Embedding provider smoke，Chat 真实 smoke 同步通过。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
@@ -442,7 +442,7 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 - [x] Knowledge Index/Visibility Outbox 写入和索引失败重投使用与 RocketMQ consumer 相同的 topic 配置；SQL 契约与 Repository 配置覆盖测试通过。
 - [x] 管理端 HTTP 上传、PostgreSQL Outbox、隔离 RocketMQ Knowledge Worker、索引结果回写、公开检索和禁用可见性的 deterministic E2E 已通过；使用 38 份 baseline/migration SQL 初始化临时 PostgreSQL，向量 backend 为 memory，模型费用为 0。
 - [x] Knowledge Milvus backend 下的完整业务闭环已通过 deterministic E2E；临时 Milvus collection 删除并通过 REST 确认不存在。
-- [ ] 真实模型 provider smoke 仍待验证；本轮未调用云模型。
+- [x] 真实模型 provider smoke 已完成：Chat `standard` 路由为 `cloud_primary / deepseek-ai/DeepSeek-V4-Flash`，返回 `total_tokens=24`；Embedding 使用 `Qwen/Qwen3-Embedding-0.6B`，返回 `embedding_dimension=1024`、`prompt_tokens=6`。两条请求均通过 Java readiness 和容器内实际调用，结果由 `script/local/siliconflow-docker-*.ps1 -ExecuteRequest` 记录。
 
 本次文档口径收口验证：
 
@@ -451,7 +451,7 @@ git diff --check
 rg -n "当前.*Python Runtime|Python Agent Runtime 是唯一|Java/Python 目标正式" docxs/架构 docxs/项目/路线图.md docxs/测试/测试策略.md
 ```
 
-结果：文档变更无空白错误；旧 Python/LangGraph 内容均明确标记为历史或迁移基线，当前入口指向 Java 改造方案。2026-11-10 全量 `verify -Palibaba-code-style` 和 deterministic E2E 均通过；Milvus、知识文档 MinIO 和真实模型 provider smoke 仍待验证。
+结果：文档变更无空白错误；旧 Python/LangGraph 内容均明确标记为历史或迁移基线，当前入口指向 Java 改造方案。2026-11-10 全量 `verify -Palibaba-code-style` 和 deterministic E2E 均通过；Milvus、知识文档 MinIO 和真实模型 provider smoke 当时仍待验证，后续已分别完成。
 
 本次补充：Runtime 事件标识长度修复与确定性端到端验证
 
@@ -634,7 +634,7 @@ pwsh -NoProfile -File script/security/security-scan.tests.ps1
 docker compose --env-file .env -f docker/compose.yml config --quiet
 ```
 
-结果：上述 deterministic Runtime、Knowledge memory/Milvus E2E、Java provider 预检、PowerShell 契约检查、Security Scan 和 Compose 配置检查均通过；当前 Docker、脚本和 Maven 可执行链路不再引用 Python Runtime，剩余 Python/LangGraph 文本仅位于迁移基线或历史执行记录。真实模型 provider 请求未执行，仍是完成标准中的唯一外部依赖门禁。
+结果：上述 deterministic Runtime、Knowledge memory/Milvus E2E、Java provider 预检、PowerShell 契约检查、Security Scan 和 Compose 配置检查均通过；当前 Docker、脚本和 Maven 可执行链路不再引用 Python Runtime，剩余 Python/LangGraph 文本仅位于迁移基线或历史执行记录。真实模型 provider 请求在本节记录后的 2026-11-12 补充验证中已完成。
 
 本次继续迭代：收口部署与回滚文档的 Java-only 口径
 
@@ -642,7 +642,7 @@ docker compose --env-file .env -f docker/compose.yml config --quiet
 - `m1-6-traffic-recovery.ps1` 的 Java readiness/metrics 预检通过；入口默认不发业务流量、不重启容器，执行流量或 Redis 故障注入必须显式传入开关。
 - `m1-6-fault-matrix.tests.ps1`、`m1-6-traffic-recovery.tests.ps1` 契约检查通过；`m1-6-fault-matrix.ps1 -Scenario all -WhatIf` 读取 Java readiness、PostgreSQL 队列和审计基线，未执行重启、消息重放或数据破坏操作。
 
-结果：部署运维文档不再把 Python/LangGraph 描述为当前运行时；Java-only 故障预检和安全边界有现场输出，真实模型 provider 请求仍未执行，继续作为唯一外部依赖门禁。
+结果：部署运维文档不再把 Python/LangGraph 描述为当前运行时；Java-only 故障预检和安全边界有现场输出，真实模型 provider 请求在后续授权 smoke 中已完成。
 
 本次继续迭代：同步业务现状文档的 Java-only 迁移口径
 
@@ -650,14 +650,23 @@ docker compose --env-file .env -f docker/compose.yml config --quiet
 - 业务契约、历史测试计数和执行记录不删除；当前可执行 Runtime、模型、RAG、Tool/SQL 与 RocketMQ 入口统一指向 Java 五模块和本方案。
 - `OpenAiCompatibleModelClientTest` 通过 `7/7`，覆盖 Java Chat/Embedding OpenAI-compatible 请求字段、独立凭据、响应解析、重试、认证失败和熔断；该本地 HTTP stub 证据不替代真实 provider smoke。
 
-结果：开发者从 README、架构、实现、M1-4/M2 方案入口进入时，均能区分当前 Java-only 实现与历史 Python/LangGraph 记录；Java 模型适配器本地协议闭环有新鲜测试证据，未改变业务协议、数据库数据或运行时配置。真实模型 provider smoke 仍未执行。
+结果：开发者从 README、架构、实现、M1-4/M2 方案入口进入时，均能区分当前 Java-only 实现与历史 Python/LangGraph 记录；Java 模型适配器本地协议闭环有新鲜测试证据，未改变业务协议、数据库数据或运行时配置。真实模型 provider smoke 已在后续授权验证中完成。
 
 本次门禁复核（2026-11-12）：
 
 - `mvnw.cmd -B -ntp verify -Palibaba-code-style` 返回 `0`；Shared `15` 项、Application、Infrastructure、API、Bootstrap 全量测试通过，Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。
 - 工作区提交后保持干净，Docker Compose 配置、安全扫描和 Java-only provider 预检继续通过。
 
-结果：Java-only 代码和构建规范门禁取得当前时间点的直接证据；真实模型 provider smoke 仍需明确外部调用授权。
+结果：Java-only 代码和构建规范门禁取得当前时间点的直接证据；真实模型 provider smoke 已获得明确授权并通过，Phase 3/4 的外部依赖门禁全部闭合。
+
+本次补充验证：真实模型 provider smoke（2026-11-12）
+
+```powershell
+pwsh -NoProfile -File script/local/siliconflow-docker-chat-smoke.ps1 -Tier standard -ExecuteRequest
+pwsh -NoProfile -File script/local/siliconflow-docker-embedding-smoke.ps1 -EmbeddingProfile qwen3-embedding-0.6b -ExecuteRequest
+```
+
+结果：两条请求均通过 Java readiness、Docker 容器内 Java provider 和响应解析。Chat 使用 `cloud_primary / deepseek-ai/DeepSeek-V4-Flash`，`total_tokens=24`，耗时 `4398.42ms`；Embedding 使用 `Qwen/Qwen3-Embedding-0.6B`，维度 `1024`、`prompt_tokens=6`，耗时 `4825.06ms`。本次真实调用已获用户明确授权，产生的供应商用量已纳入本阶段验证记录。
 
 ## 6. 配置和部署改造
 
