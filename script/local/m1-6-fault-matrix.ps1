@@ -152,6 +152,42 @@ SELECT json_build_object(
     return Invoke-PsqlJson $query
 }
 
+function Get-QueueDelta([object]$before, [object]$after) {
+    if ($null -eq $before -or $null -eq $after) { return $null }
+    return [pscustomobject]@{
+        pending = [int64]$after.pending - [int64]$before.pending
+        delivery_pending = [int64]$after.delivery_pending - [int64]$before.delivery_pending
+        knowledge_pending = [int64]$after.knowledge_pending - [int64]$before.knowledge_pending
+        proposal_inbox_pending =
+            [int64]$after.proposal_inbox_pending - [int64]$before.proposal_inbox_pending
+        runtime_inbox_pending =
+            [int64]$after.runtime_inbox_pending - [int64]$before.runtime_inbox_pending
+    }
+}
+
+function Test-QueueBaseline([object]$before, [object]$after) {
+    if ($null -eq $before -or $null -eq $after) { return $false }
+    foreach ($field in @(
+            "pending",
+            "delivery_pending",
+            "knowledge_pending",
+            "proposal_inbox_pending",
+            "runtime_inbox_pending"
+        )) {
+        if ([int64](Get-FieldValue $after $field) -gt [int64](Get-FieldValue $before $field)) {
+            return $false
+        }
+    }
+    return $true
+}
+
+function Get-FieldValue([object]$object, [string]$name) {
+    if ($null -eq $object) { return 0L }
+    $property = $object.PSObject.Properties[$name]
+    if ($null -eq $property -or $null -eq $property.Value) { return 0L }
+    return [int64]$property.Value
+}
+
 function New-HttpContext {
     Add-Type -AssemblyName System.Net.Http
     $handler = New-Object System.Net.Http.HttpClientHandler
@@ -556,6 +592,8 @@ function New-ScenarioResult([string]$name, [object]$before) {
         final_status = "not_executed"
         queue_peak = $null
         queue_drained = $null
+        queue_baseline_unchanged = $null
+        queue_delta = $null
         business_writes = [int64]$before.business_writes
         audit_count = [int64]$before.audit_count
         duplicate_deliveries = 0
@@ -675,7 +713,9 @@ try {
             $result.retry_attempts = [int64]$after.retry_attempts - [int64]$before.retry_attempts
             $result.business_writes = [int64]$after.business_writes
             $result.audit_count = [int64]$after.audit_count
-            $result.queue_drained = ([int64]$after.pending -eq 0)
+            $result.queue_delta = Get-QueueDelta $before $after
+            $result.queue_baseline_unchanged = Test-QueueBaseline $before $after
+            $result.queue_drained = $result.queue_baseline_unchanged
             $report.scenarios += [pscustomobject]$result
         }
     }

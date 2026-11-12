@@ -8,7 +8,7 @@
 - Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均有契约测试；deterministic Runtime 节点及用量事件也已通过 HTTP/RocketMQ 持久化闭环。2026-11-12 已获授权并完成 Chat、Embedding 真实 provider smoke；本轮继续收敛模型节点 deadline 与失败终态事件顺序，并补充失败用量契约测试。
 - Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke、memory backend 和 Milvus backend 下的管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；2026-11-12 已完成 `qwen3-embedding-0.6b` 真实 Embedding provider smoke，Chat 真实 smoke 同步通过。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
-- Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；Redis admission 已补齐过期租约恢复、深度快照、终态竞态补偿和可复核的多实例/长压门禁；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。生产级故障注入、跨节点长稳和 staging/production 参数验收仍需独立执行。
+- Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；Redis admission 已补齐过期租约恢复、深度快照、终态竞态补偿和可复核的多实例/长压门禁；M1-6 本地 Redis 重启故障矩阵已验证 Java readiness、业务会话和队列基线恢复；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。生产级故障注入、跨节点长稳和 staging/production 参数验收仍需独立执行。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -978,3 +978,18 @@ git diff --check
 ```
 
 结果：真实 Docker Redis `M14AdmissionConcurrencyE2ETest` `12/12` 通过，包含优先级加速窗口后的普通请求提升场景；Spotless 检查和 `git diff --check` 通过。该门禁仍只覆盖本机 Redis，生产 Redis 主从切换、网络分区、进程强杀后的跨节点长稳和长期防饥饿需在 staging/production 故障矩阵中继续验收。
+
+## 23. M1-6 Redis 重启故障矩阵与队列基线迭代（2026-11-13）
+
+本轮修正 `m1-6-fault-matrix.ps1` 的队列证据口径：故障场景不再要求全局待处理队列绝对为零，而是记录场景前后的 `queue_delta`，并以 `queue_baseline_unchanged` 判断本场景是否新增积压；`queue_drained` 保留为兼容字段并与该基线判断一致。这样可以区分既有 Inbox 积压和 Redis 重启造成的新积压，避免把环境历史数据误报为故障恢复失败。
+
+本轮实际执行：
+
+```powershell
+pwsh -NoProfile -File script/local/m1-6-fault-matrix.tests.ps1
+pwsh -NoProfile -Command '$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile(''script/local/m1-6-fault-matrix.ps1'',[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count -gt 0){$errors | ForEach-Object { $_.Message }; exit 1}; Write-Output ''m1_6_fault_matrix_ast=passed'''
+pwsh -NoProfile -File script/local/m1-6-fault-matrix.ps1 -Scenario redis-restart -Execute -Confirm:$false
+docker compose --env-file .env -f docker/compose.yml ps
+```
+
+结果：契约测试和 PowerShell AST 检查通过；真实 `foodmate-redis` 重启后 Java readiness HTTP `200`，容器恢复为 `healthy`，恢复耗时 `12.48s`；临时业务会话可继续读取，`queue_baseline_unchanged=true`、`queue_drained=true`、五类可排空队列增量均为 `0`，重复副作用为 `0`，测试账号按脚本完成软删除清理。该证据覆盖本机单 Redis 重启，不等同于生产主从切换、网络分区、进程强杀、跨节点长稳或 staging/production 参数验收。

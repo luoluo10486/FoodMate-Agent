@@ -54,6 +54,8 @@ foreach ($field in @(
         'final_status',
         'queue_peak',
         'queue_drained',
+        'queue_baseline_unchanged',
+        'queue_delta',
         'business_writes',
         'audit_count',
         'duplicate_deliveries',
@@ -97,6 +99,15 @@ if ($scriptText -notmatch 'runtime_dispatch_outbox') {
 }
 if ($scriptText -notmatch 'runtime_event_inbox_v2') {
     throw "Fault matrix must inspect Inbox state"
+}
+if ($scriptText -notmatch 'function Get-QueueDelta') {
+    throw "Fault matrix must report queue changes relative to the scenario baseline"
+}
+if ($scriptText -notmatch 'function Test-QueueBaseline') {
+    throw "Fault matrix must distinguish an unchanged pre-existing backlog from new queue growth"
+}
+if ($scriptText -notmatch '\$result\.queue_baseline_unchanged\s*=\s*Test-QueueBaseline') {
+    throw "Fault matrix must record the queue baseline comparison"
 }
 if ($scriptText -notmatch 'function Invoke-OutboxAckLost') {
     throw "Fault matrix must execute a real Outbox ACK-loss replay probe"
