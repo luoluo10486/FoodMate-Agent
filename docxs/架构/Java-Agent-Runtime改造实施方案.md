@@ -262,7 +262,23 @@ Worker 使用 RocketMQ 消息触发，使用数据库 outbox/inbox 和 item vers
 后续演进项：
 
 - 持久化 checkpoint 读取、版本校验和恢复入队已由 `RuntimeRecoveryRepository` 承担；当前不重复引入只为形式分层的 `RuntimeCheckpointPort`，未来切换存储介质时再按真实边界评估独立端口。
-- planner/composer/eval 已接入受预算约束的 ChatModel port；真实供应商 smoke 仍按 Phase 3 门禁执行。
+- planner/composer/eval 已接入受预算约束的 ChatModel port；真实供应商 smoke 已在 2026-11-12 完成，详见 Phase 3 收口记录。
+
+本次继续迭代：补齐 Java `knowledge_search` 工具执行器（2026-11-12）
+
+- `ToolGatewayServiceImpl` 接入 `KnowledgeSearchService`，注册表中的七个工具不再出现 `knowledge_search` 注册但执行器不可用的断层。
+- Proposal 仍必须经过 Java 注册表、输入 Schema、Run 存在性和统一 ToolCall 审计；检索固定走 `public_published`，只返回经过 PostgreSQL 可见性复核的 `document_id/citation_id/title/version/section_path/snippet`，不返回对象键、原文或凭据。
+- `limit` 由 Java 约束在 `1..12`，检索依赖缺失返回稳定 `TOOL_EXECUTOR_UNAVAILABLE`，执行异常返回 `TOOL_EXECUTION_FAILED`，不会回退到 SQL、内存伪造数据或其它工具。
+- 新增 `ToolGatewayServiceTest` 覆盖成功引用裁剪、无 SQL 越权和执行器缺失边界；既有 `KnowledgeSearchServiceImplTest` 继续验证公共可见性二次校验。
+
+本次验证：
+
+```powershell
+.\mvnw.cmd -pl foodmate-application -am "-Dtest=ToolGatewayServiceTest,KnowledgeSearchServiceImplTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -pl foodmate-application -am spotless:apply
+```
+
+结果：Application 受影响定向测试 `20/20` 通过（Tool Gateway `18`、Knowledge Search `2`），Spotless 通过；全量门禁在本阶段提交前继续执行。
 
 本次预算扩展契约测试验证：
 

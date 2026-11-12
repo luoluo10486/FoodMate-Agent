@@ -1,8 +1,8 @@
 # M2-2 Java Tool Gateway 与 SQL Agent 实施方案
 
-> 迁移收口（2026-11-12）：本文业务契约和历史 SQL/Tool 验收继续有效；原文中的 Python Planner、Python Runtime 和跨运行时联调只属于迁移前记录。当前 Tool Gateway、SQL Planner、模型路由、Proposal/Result 消费和审计均由 Java 五模块承载，新增实现与部署必须遵循《Java-Agent-Runtime 改造实施方案》。
+> 迁移收口（2026-11-12）：本文业务契约和历史 SQL/Tool 验收继续有效；原文中的 Python Planner、Python Runtime 和跨运行时联调只属于迁移前记录。当前 Tool Gateway、`knowledge_search`/SQL Planner、模型路由、Proposal/Result 消费和审计均由 Java 五模块承载，新增实现与部署必须遵循《Java-Agent-Runtime 改造实施方案》。
 
-更新时间：2026-09-04
+更新时间：2026-11-12
 状态：核心代码、业务测试和本地真实数据库/运行时联调已完成；性能与故障门禁后置
 上位计划：[M2剩余功能执行计划.md](M2剩余功能执行计划.md)
 
@@ -10,7 +10,7 @@
 
 | 范围 | 状态 | 证据边界 |
 |---|---|---|
-| Tool Registry/Policy | 已实现 | 七个工具的注册目录、版本解析、风险/确认策略和统一入口已接入 |
+| Tool Registry/Policy | 已实现 | 七个工具的注册目录、版本解析、风险/确认策略和统一入口已接入；`knowledge_search` 已由 Java Gateway 执行 |
 | Schema Catalog/SQL Guard | 已实现 | 授权 Catalog、JSqlParser AST 只读校验、用户范围、字段/表白名单和执行边界已有 Java 定向测试 |
 | 双模式 Planner | 已实现 | `local-stub` 使用 deterministic Planner；`local` 复用共享 `ModelRouter` 的 OpenAI-compatible structured planner，共用 QueryPlan/Proposal 契约，配置失败不回退 |
 | 共享模型路由 | 已接入 | SQL Planner 使用既有 `FOODMATE_MODEL_TIER_*`、provider、价格审计和 ProviderAttempt；请求场景标记为 `sql_planner`，不再读取独立 SQL API Key/Base URL/Model |
@@ -44,7 +44,7 @@
 |---|---|---|---|---|
 | `calculator` | Java | low | 否 | 安全数值表达式与单位计算 |
 | `time_parser` | Java/Python 纯规则 | low | 否 | 服务端时间与时区归一化 |
-| `knowledge_search` | Python 检索，Java 授权 | low | 否 | 固定公共知识 scope |
+| `knowledge_search` | Java | low | 否 | 固定公共已发布知识 scope，仅返回安全引用 |
 | `database_query` | Java | medium | 否 | 只读、用户范围内的数据查询 |
 | `food_log_writer` | Java | high | 是 | 复用现有饮食记录用例 |
 | `plan_validator` | Java | low | 否 | 规则化计划约束校验 |

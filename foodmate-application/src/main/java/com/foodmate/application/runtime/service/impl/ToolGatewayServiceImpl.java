@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.foodmate.application.common.service.OperationAuditService;
 import com.foodmate.application.food.service.ApprovalService;
+import com.foodmate.application.knowledge.service.KnowledgeSearchService;
 import com.foodmate.application.runtime.port.out.ToolGatewayPort;
 import com.foodmate.application.runtime.service.CalculatorEvaluator;
 import com.foodmate.application.runtime.service.PlanValidator;
@@ -46,6 +47,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
     private final ToolRegistryService registry;
     private final SqlQueryGuard sqlGuard;
     private final SqlSchemaCatalogService catalogService;
+    private final KnowledgeSearchService knowledgeSearch;
     private final OperationAuditService operationAudit;
 
     public ToolGatewayServiceImpl(ToolGatewayPort store, IdGenerator ids) {
@@ -54,6 +56,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                 ids,
                 (ApprovalService) null,
                 new ObjectMapper().findAndRegisterModules(),
+                null,
                 null,
                 null,
                 null,
@@ -69,6 +72,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
             ToolRegistryService registry,
             SqlQueryGuard sqlGuard,
             SqlSchemaCatalogService catalogService,
+            ObjectProvider<KnowledgeSearchService> knowledgeSearch,
             ObjectProvider<OperationAuditService> operationAudit) {
         this(
                 store,
@@ -78,6 +82,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                 registry,
                 sqlGuard,
                 catalogService,
+                knowledgeSearch == null ? null : knowledgeSearch.getIfAvailable(),
                 operationAudit == null ? null : operationAudit.getIfAvailable());
     }
 
@@ -106,7 +111,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
             ToolRegistryService registry,
             SqlQueryGuard sqlGuard,
             SqlSchemaCatalogService catalogService) {
-        this(store, ids, approvals, mapper, registry, sqlGuard, catalogService, null);
+        this(store, ids, approvals, mapper, registry, sqlGuard, catalogService, null, null);
     }
 
     public ToolGatewayServiceImpl(
@@ -118,6 +123,28 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
             SqlQueryGuard sqlGuard,
             SqlSchemaCatalogService catalogService,
             OperationAuditService operationAudit) {
+        this(
+                store,
+                ids,
+                approvals,
+                mapper,
+                registry,
+                sqlGuard,
+                catalogService,
+                null,
+                operationAudit);
+    }
+
+    public ToolGatewayServiceImpl(
+            ToolGatewayPort store,
+            IdGenerator ids,
+            ApprovalService approvals,
+            ObjectMapper mapper,
+            ToolRegistryService registry,
+            SqlQueryGuard sqlGuard,
+            SqlSchemaCatalogService catalogService,
+            KnowledgeSearchService knowledgeSearch,
+            OperationAuditService operationAudit) {
         this.store = store;
         this.ids = ids;
         this.approvals = approvals;
@@ -125,6 +152,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
         this.registry = registry;
         this.sqlGuard = sqlGuard;
         this.catalogService = catalogService;
+        this.knowledgeSearch = knowledgeSearch;
         this.operationAudit = operationAudit;
     }
 
@@ -205,6 +233,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
             if ("tool".equals(type)
                     && !"database_query".equals(tool.name())
                     && !"time_parser".equals(tool.name())
+                    && !"knowledge_search".equals(tool.name())
                     && !"food_log_writer".equals(tool.name())
                     && !"meal_plan.save_plan".equals(tool.name())
                     && !"calculator".equals(tool.name())
@@ -217,6 +246,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
             if ("tool".equals(type)
                     && !"database_query".equals(proposal.toolName())
                     && !"time_parser".equals(proposal.toolName())
+                    && !"knowledge_search".equals(proposal.toolName())
                     && !"food_log_writer".equals(proposal.toolName())
                     && !"calculator".equals(proposal.toolName())
                     && !"plan_validator".equals(proposal.toolName())
@@ -235,6 +265,8 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                     proposal, proposalId, runId, invocationId, "meal_plan.save_plan");
         if ("tool".equals(type) && "time_parser".equals(proposal.toolName()))
             return executeTimeParser(proposalId, runId, invocationId, proposal.input());
+        if ("tool".equals(type) && "knowledge_search".equals(proposal.toolName()))
+            return executeKnowledgeSearch(proposalId, runId, invocationId, proposal.input());
         if ("tool".equals(type) && "calculator".equals(proposal.toolName()))
             return executeCalculator(proposalId, runId, invocationId, proposal.input());
         if ("tool".equals(type) && "plan_validator".equals(proposal.toolName()))
@@ -622,6 +654,77 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                         "proposal:" + proposalId));
         return toolResult(
                 proposalId, runId, "succeeded", null, List.of(row), Long.toString(auditId));
+    }
+
+    /** 执行公共已发布知识检索，只返回经过可见性校验的引用元数据。 */
+    private ProposalResult executeKnowledgeSearch(
+            String proposalId, String runId, String invocationId, JsonNode input) {
+        String query = input == null ? null : text(input.path("query").asText(null));
+        int limit =
+                input == null || !input.path("limit").isIntegralNumber()
+                        ? 4
+                        : input.path("limit").asInt();
+        if (query == null || query.isBlank() || query.length() > 512 || limit < 1 || limit > 12)
+            return toolResult(
+                    proposalId,
+                    runId,
+                    "failed",
+                    "TOOL_INPUT_INVALID",
+                    List.of(),
+                    null,
+                    "knowledge_search");
+        if (knowledgeSearch == null)
+            return toolResult(
+                    proposalId,
+                    runId,
+                    "failed",
+                    "TOOL_EXECUTOR_UNAVAILABLE",
+                    List.of(),
+                    null,
+                    "knowledge_search");
+
+        long numericRunId;
+        try {
+            numericRunId = Long.parseLong(runId);
+        } catch (NumberFormatException exception) {
+            return reject(proposalId, "RUN_ID_INVALID");
+        }
+        if (!store.runExists(numericRunId)) return reject(proposalId, "RUN_NOT_FOUND");
+
+        try {
+            KnowledgeSearchService.SearchResult searchResult = knowledgeSearch.search(query.trim());
+            List<JsonNode> rows =
+                    searchResult.citations().stream().limit(limit).map(this::citationRow).toList();
+            auditTool(numericRunId, invocationId, "knowledge_search", "success", null, query);
+            return toolResult(proposalId, runId, "succeeded", null, rows, null, "knowledge_search");
+        } catch (java.lang.RuntimeException exception) {
+            auditTool(
+                    numericRunId,
+                    invocationId,
+                    "knowledge_search",
+                    "failed",
+                    "TOOL_EXECUTION_FAILED",
+                    query);
+            return toolResult(
+                    proposalId,
+                    runId,
+                    "failed",
+                    "TOOL_EXECUTION_FAILED",
+                    List.of(),
+                    null,
+                    "knowledge_search");
+        }
+    }
+
+    private JsonNode citationRow(KnowledgeSearchService.Citation citation) {
+        ObjectNode row = mapper.createObjectNode();
+        row.put("document_id", citation.documentId());
+        row.put("citation_id", citation.citationId());
+        row.put("title", citation.title());
+        row.put("version", citation.version());
+        row.put("section_path", citation.sectionPath());
+        row.put("snippet", citation.snippet());
+        return row;
     }
 
     private ProposalResult toolResult(

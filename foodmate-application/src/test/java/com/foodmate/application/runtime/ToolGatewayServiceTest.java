@@ -14,6 +14,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.foodmate.application.common.service.OperationAuditService;
 import com.foodmate.application.food.service.ApprovalService;
+import com.foodmate.application.knowledge.service.KnowledgeSearchService;
+import com.foodmate.application.knowledge.service.KnowledgeSearchService.Citation;
 import com.foodmate.application.runtime.port.out.ToolGatewayPort;
 import com.foodmate.application.runtime.service.ToolGatewayService;
 import com.foodmate.application.runtime.service.impl.ToolGatewayServiceImpl;
@@ -128,6 +130,75 @@ class ToolGatewayServiceTest {
         assertEquals("time_parser", result.toolName());
         assertEquals("7", result.rows().getFirst().path("days").asText());
         verify(store).audit(any(ToolGatewayPort.Audit.class));
+    }
+
+    @Test
+    void executesKnowledgeSearchWithPublishedCitationMetadataOnly() {
+        KnowledgeSearchService knowledgeSearch = mock(KnowledgeSearchService.class);
+        when(store.runExists(42L)).thenReturn(true);
+        when(knowledgeSearch.search("蛋白质"))
+                .thenReturn(
+                        new KnowledgeSearchService.SearchResult(
+                                List.of(
+                                        new Citation(7L, "chunk-7", "健康饮食", "v1", "蛋白质", "优质蛋白来源"),
+                                        new Citation(8L, "chunk-8", "第二条", "v1", "", "第二条摘要"))));
+        ToolGatewayService service =
+                new ToolGatewayServiceImpl(
+                        store,
+                        () -> 99L,
+                        null,
+                        new com.fasterxml.jackson.databind.ObjectMapper(),
+                        null,
+                        null,
+                        null,
+                        knowledgeSearch,
+                        null);
+        var input = JsonNodeFactory.instance.objectNode();
+        input.put("query", "蛋白质");
+        input.put("limit", 1);
+
+        var result =
+                service.execute(
+                        new ToolGatewayService.ProposalCommand(
+                                "proposal-knowledge",
+                                "42",
+                                "tool",
+                                "v1",
+                                "knowledge_search",
+                                null,
+                                input,
+                                new ToolGatewayService.ProposalPayload(
+                                        "", "inv-knowledge", "knowledge-key")));
+
+        assertEquals("succeeded", result.status());
+        assertEquals("knowledge_search", result.toolName());
+        assertEquals(1, result.rows().size());
+        assertEquals("chunk-7", result.rows().getFirst().path("citation_id").asText());
+        verify(knowledgeSearch).search("蛋白质");
+        verify(store, org.mockito.Mockito.never()).executeRead(anyString());
+    }
+
+    @Test
+    void reportsKnowledgeSearchExecutorUnavailableWithoutFallbackData() {
+        when(store.runExists(42L)).thenReturn(true);
+        var input = JsonNodeFactory.instance.objectNode().put("query", "蛋白质");
+
+        var result =
+                gateway.execute(
+                        new ToolGatewayService.ProposalCommand(
+                                "proposal-knowledge-unavailable",
+                                "42",
+                                "tool",
+                                "v1",
+                                "knowledge_search",
+                                null,
+                                input,
+                                new ToolGatewayService.ProposalPayload(
+                                        "", "inv-knowledge-unavailable", "knowledge-key")));
+
+        assertEquals("failed", result.status());
+        assertEquals("TOOL_EXECUTOR_UNAVAILABLE", result.errorCode());
+        verify(store, org.mockito.Mockito.never()).executeRead(anyString());
     }
 
     @Test
