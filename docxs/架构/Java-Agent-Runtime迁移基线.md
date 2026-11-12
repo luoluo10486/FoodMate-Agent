@@ -356,5 +356,5 @@ Phase 5 验证边界：
 
 `V41__m2_2_tool_sql_invocation_control.sql` 为 `tool_calls` 和 `sql_query_audits` 追加请求/结果摘要、唯一幂等索引、pending/leased/terminal 执行状态、owner token、deadline 和 fence 快照。历史终态按已有 status 回填；`unknown` 不作为可重放终态，必须人工对账。V41 validation 和 rollback 文件只读，不执行删除或回滚结构。
 
-本轮 application 定向测试覆盖 SQL 审计 claim 复用、完成事实重放、lease 竞争错误码；infra migration 契约测试覆盖新增列、索引、约束和只读 companion。2026-11-12 已在本地 Docker PostgreSQL `FoodMate` 数据卷执行 V41 并通过 validation：新增字段、索引和约束全部存在，历史 `tool_calls=29`、`sql_query_audits=128` 保留，当前 leased invocation 为 `0`。任何其他启用新 Java 镜像的环境仍必须先执行 V41 并通过 validation。
+本轮 application 定向测试覆盖 SQL 审计 claim 复用、完成事实重放、lease 竞争错误码；infra migration 契约测试覆盖新增列、索引、约束和只读 companion。2026-11-12 已在本地 Docker PostgreSQL `FoodMate` 数据卷执行 V41 并通过 validation：新增字段、索引和约束全部存在，历史 `tool_calls=29`、`sql_query_audits=128` 保留，当前 leased invocation 为 `0`。迁移后的 Java `cloud_primary / deepseek-ai/DeepSeek-V4-Flash` 配置预检和 SQL Agent 脚本契约检查通过，但真实业务请求需要管理员会话，当前未执行付费 E2E；容器已恢复 `.env` 默认的付费关闭状态。任何其他启用新 Java 镜像的环境仍必须先执行 V41 并通过 validation。
 

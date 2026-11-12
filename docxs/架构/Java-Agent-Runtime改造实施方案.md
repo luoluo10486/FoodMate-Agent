@@ -686,7 +686,7 @@ docker compose --env-file .env -f docker/compose.yml config --quiet
 git diff --check
 ```
 
-结果：Application Tool Gateway 定向测试 `32/32`、V41 migration 契约测试 `2/2` 通过；编译、Spotless 和工作区空白检查通过。2026-11-12 已对当前 Docker PostgreSQL 数据卷执行 V41，validation 确认 26 个新增字段、6 个索引、4 个约束存在，`tool_calls=29`、`sql_query_audits=128` 历史记录保留，leased invocation 为 `0`；真实 Tool/SQL Docker E2E 在迁移后继续执行。
+结果：Application Tool Gateway 定向测试 `32/32`、V41 migration 契约测试 `2/2` 通过；编译、Spotless 和工作区空白检查通过。2026-11-12 已对当前 Docker PostgreSQL 数据卷执行 V41，validation 确认 26 个新增字段、6 个索引、4 个约束存在，`tool_calls=29`、`sql_query_audits=128` 历史记录保留，leased invocation 为 `0`。迁移后临时切换 Java 容器到 `cloud_primary / deepseek-ai/DeepSeek-V4-Flash` 并通过 SQL Agent 配置预检、PowerShell 契约检查；由于当前 PowerShell 未提供管理员凭据，真实付费 Tool/SQL Docker E2E 尚未执行，容器已恢复 `.env` 默认的付费关闭状态。
 
 本次门禁复核（2026-11-12）：
 

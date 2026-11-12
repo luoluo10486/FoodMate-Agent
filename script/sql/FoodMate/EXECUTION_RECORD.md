@@ -2805,3 +2805,14 @@
 | 备份 | 迁移完成后立即创建 custom-format 备份 `backups/codex_local_foodmate_v41_20261112.dump`；`1,985,031` bytes；SHA-256 `57f91f39bed1551f7cd2fb24184328ead89aaea46a1dcc6aaca52ff41e360562`。本轮未执行回滚。 |
 | 数据边界 | 仅执行 V41 增量 DDL、历史状态回填和只读 validation；未执行 `TRUNCATE`、宽泛删除、硬删除或业务数据清理。 |
 | 后续门禁 | 迁移后继续执行真实 Tool/SQL Docker E2E；其他环境启用新 Java 镜像前必须单独完成备份、V41 和 validation。 |
+
+## D191 V41 迁移后真实 Tool/SQL 门禁预检（2026-11-12）
+
+| 项目 | 结果 |
+|---|---|
+| Docker 配置 | 临时以 `cloud_primary / deepseek-ai/DeepSeek-V4-Flash`、Java Model HTTP 和 Runtime Model 开关执行容器重建；Java readiness 和 Docker health 均通过。旧 `foodmate-agent-runtime`、`foodmate-rocketmq-proxy` 仅作为 Compose 孤儿容器保留，未启动或修改。 |
+| SQL Agent 预检 | `pwsh -NoProfile -File script/local/real-sql-agent-e2e.ps1` 返回 `preflight_passed`；Chat/Planner/Composer 路由为 `cloud_primary`，价格审计开启，fallback 关闭。 |
+| 脚本契约 | `pwsh -NoProfile -File script/local/real-sql-agent-e2e.tests.ps1` 返回 `real_sql_agent_e2e_contract=passed`。 |
+| 真实请求 | 未执行 `-ExecutePaid`：当前 PowerShell 未提供 `FOODMATE_E2E_ADMIN_USERNAME`/`FOODMATE_E2E_ADMIN_PASSWORD`，无法创建隔离管理员会话；没有产生新增供应商费用或 SQL Agent 业务数据。 |
+| 环境恢复 | 预检后执行 `docker compose --env-file .env -f docker/compose.yml up -d --force-recreate foodmate`；当前 `foodmate` healthy，付费开关为 `false`，模型 HTTP/Runtime 开关恢复 `.env` 默认值。 |
+| 后续动作 | 提供管理员凭据后，显式执行 `real-sql-agent-e2e.ps1 -ExecutePaid`，并将 `time_parser`、`database_query`、SQL 审计、`run.completed` 和 Last-Event-ID 回放结果追加到本台账；不得把本次预检写成真实业务闭环。 |
