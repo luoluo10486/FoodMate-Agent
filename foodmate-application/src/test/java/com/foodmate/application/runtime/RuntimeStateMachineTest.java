@@ -1,6 +1,7 @@
 package com.foodmate.application.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -9,8 +10,13 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.foodmate.application.runtime.engine.RuntimeModelNodeService;
 import com.foodmate.application.runtime.model.DeterministicChatModelPort;
+import com.foodmate.application.runtime.model.ModelBudgetGuard;
+import com.foodmate.application.runtime.port.out.ChatModelPort;
 import com.foodmate.application.runtime.port.out.MessagePublisherPort;
+import com.foodmate.application.runtime.port.out.ModelProviderException;
+import com.foodmate.application.runtime.port.out.ModelUsage;
 import com.foodmate.application.runtime.service.ModelGovernanceService;
 import com.foodmate.application.runtime.service.ModelInvocationService;
 import com.foodmate.application.runtime.service.impl.JavaRuntimeCommandServiceImpl;
@@ -20,6 +26,7 @@ import com.foodmate.shared.runtime.V1SkipCommand;
 import com.foodmate.shared.runtime.V1ToolProposal;
 import com.foodmate.shared.runtime.V1ToolResult;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -377,14 +384,102 @@ class RuntimeStateMachineTest {
         assertEquals("已完成请求处理。", completed().path("payload").path("answer").asText());
     }
 
+    @Test
+    void modelNodeUsesBudgetSnapshotAsIndependentDeadline() {
+        CapturingChatModelPort port = new CapturingChatModelPort(false);
+        ModelInvocationService models = modelService(port);
+        RuntimeModelNodeService nodes = new RuntimeModelNodeService(models);
+        V1RunCommand command = command("hello", null, 1);
+
+        RuntimeModelNodeService.ModelResult<String> result =
+                nodes.compose(command, "fallback", List.of(), ModelBudgetGuard.Totals.empty());
+
+        assertEquals("ok", result.value());
+        ChatModelPort.ChatRequest request = port.requests.getFirst();
+        assertTrue(request.timeout().compareTo(Duration.ofSeconds(1)) <= 0);
+        assertTrue(request.deadlineAt().isBefore(command.deadlineAt()));
+    }
+
+    @Test
+    void modelNodeTimeoutPublishesFailureUsageBeforeRunFailure() throws Exception {
+        CapturingChatModelPort port = new CapturingChatModelPort(true);
+        ModelInvocationService models = modelService(port);
+        MessagePublisherPort publisher = mock(MessagePublisherPort.class);
+        when(publisher.publish(any()))
+                .thenAnswer(
+                        invocation -> {
+                            published.add(invocation.getArgument(0));
+                            return new MessagePublisherPort.PublishResult("message-1");
+                        });
+        JavaRuntimeCommandServiceImpl modeled =
+                new JavaRuntimeCommandServiceImpl(
+                        provider(publisher),
+                        provider(null),
+                        "event-topic",
+                        "proposal-topic",
+                        provider(models),
+                        true);
+
+        assertEquals("failed", modeled.dispatch(command("hello", null, 1)).status());
+        assertEquals(List.of("run.accepted", "run.model_usage", "run.failed"), eventTypes());
+        JsonNode usage = eventPayload("run.model_usage");
+        assertEquals("timeout", usage.path("status").asText());
+        assertEquals("MODEL_TIMEOUT", usage.path("error_code").asText());
+        assertTrue(usage.path("cost").path("amount").isNull());
+        assertTrue(usage.path("cost").path("currency").isNull());
+        JsonNode failed = eventPayload("run.failed");
+        assertEquals("MODEL_TIMEOUT", failed.path("error_code").asText());
+        assertFalse(failed.path("retryable").asBoolean());
+    }
+
+    @Test
+    void retryableModelProviderFailurePublishesRetryableRunFailure() throws Exception {
+        CapturingChatModelPort port =
+                new CapturingChatModelPort(true, "MODEL_PROVIDER_UNAVAILABLE", true);
+        ModelInvocationService models = modelService(port);
+        MessagePublisherPort publisher = mock(MessagePublisherPort.class);
+        when(publisher.publish(any()))
+                .thenAnswer(
+                        invocation -> {
+                            published.add(invocation.getArgument(0));
+                            return new MessagePublisherPort.PublishResult("message-1");
+                        });
+        JavaRuntimeCommandServiceImpl modeled =
+                new JavaRuntimeCommandServiceImpl(
+                        provider(publisher),
+                        provider(null),
+                        "event-topic",
+                        "proposal-topic",
+                        provider(models),
+                        true);
+
+        assertEquals("failed", modeled.dispatch(command("hello", null, 1)).status());
+        assertEquals(List.of("run.accepted", "run.model_usage", "run.failed"), eventTypes());
+        assertEquals("failed", eventPayload("run.model_usage").path("status").asText());
+        assertTrue(eventPayload("run.failed").path("retryable").asBoolean());
+    }
+
     private V1RunCommand command(String content, JsonNode calculatorRequest) {
-        return command(content, calculatorRequest, null);
+        return command(content, calculatorRequest, null, 30);
     }
 
     private V1RunCommand command(
             String content,
             JsonNode calculatorRequest,
             V1RunCommand.RecoveryContext recoveryContext) {
+        return command(content, calculatorRequest, recoveryContext, 30);
+    }
+
+    private V1RunCommand command(
+            String content, JsonNode calculatorRequest, int nodeTimeoutSeconds) {
+        return command(content, calculatorRequest, null, nodeTimeoutSeconds);
+    }
+
+    private V1RunCommand command(
+            String content,
+            JsonNode calculatorRequest,
+            V1RunCommand.RecoveryContext recoveryContext,
+            int nodeTimeoutSeconds) {
         return new V1RunCommand(
                 "v1",
                 "1001",
@@ -426,11 +521,30 @@ class RuntimeStateMachineTest {
                                 12,
                                 30,
                                 120,
-                                30,
+                                nodeTimeoutSeconds,
                                 900,
                                 1,
                                 "fixture-v1")),
                 recoveryContext);
+    }
+
+    private ModelInvocationService modelService(CapturingChatModelPort port) {
+        ModelGovernanceService governance =
+                new ModelGovernanceService(
+                        null,
+                        "deterministic",
+                        "stub-chat-v1",
+                        "route-v1",
+                        "price-v1",
+                        "budget-v1",
+                        1000,
+                        new BigDecimal("0.50"),
+                        8,
+                        1,
+                        1000,
+                        BigDecimal.ZERO,
+                        BigDecimal.ZERO);
+        return new ModelInvocationService(governance, List.of(port), List.of());
     }
 
     private ObjectNode task(
@@ -559,6 +673,37 @@ class RuntimeStateMachineTest {
                 .map(node -> node.path("payload"))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    private static final class CapturingChatModelPort implements ChatModelPort {
+        private final boolean fail;
+        private final String failureCode;
+        private final boolean failureRetryable;
+        private final List<ChatRequest> requests = new ArrayList<>();
+
+        private CapturingChatModelPort(boolean fail) {
+            this(fail, "MODEL_TIMEOUT", false);
+        }
+
+        private CapturingChatModelPort(boolean fail, String failureCode, boolean failureRetryable) {
+            this.fail = fail;
+            this.failureCode = failureCode;
+            this.failureRetryable = failureRetryable;
+        }
+
+        @Override
+        public boolean supports(String providerCode) {
+            return "deterministic".equals(providerCode);
+        }
+
+        @Override
+        public ChatResponse complete(ChatRequest request) {
+            requests.add(request);
+            if (fail)
+                throw new ModelProviderException(failureCode, "model failed", failureRetryable);
+            return new ChatResponse(
+                    "{\"answer\":\"ok\"}", new ModelUsage(1, 1, 0), "test-provider-request");
+        }
     }
 
     private static <T> ObjectProvider<T> provider(T value) {

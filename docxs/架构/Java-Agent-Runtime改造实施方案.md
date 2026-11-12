@@ -5,7 +5,7 @@
 - Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
 - Phase 2 状态机和工具链：已完成三个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`，可靠性迭代提交 `ec5d923b`（`feat(runtime): 完善等待超时与预算恢复`），并补充 checkpoint 形状修复（`fix(runtime): 拒绝损坏的模型预算快照`）。恢复任务计划、依赖串行推进、确认拒绝、确认后跨 dispatch 提案回放、等待用户超时和失败重试上限均已接入；预算扩展确认、快照追加、新 dispatch 入口及其专项契约测试均已落地，由既有 `BudgetExtensionService` 提供，本阶段未改变其业务约束。
-- Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均有契约测试；deterministic Runtime 节点及用量事件也已通过 HTTP/RocketMQ 持久化闭环。2026-11-12 已获授权并完成 Chat、Embedding 真实 provider smoke。
+- Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均有契约测试；deterministic Runtime 节点及用量事件也已通过 HTTP/RocketMQ 持久化闭环。2026-11-12 已获授权并完成 Chat、Embedding 真实 provider smoke；本轮继续收敛模型节点 deadline 与失败终态事件顺序，并补充失败用量契约测试。
 - Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke、memory backend 和 Milvus backend 下的管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；2026-11-12 已完成 `qwen3-embedding-0.6b` 真实 Embedding provider smoke，Chat 真实 smoke 同步通过。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
 - Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。
@@ -740,6 +740,32 @@ git diff --check
 ```
 
 结果：定向竞态测试 `1/1` 通过；全量 verify 的 shared `15`、application `347`、infra `140`（其中 `23` 个环境依赖测试按开关跳过）、api `100`、bootstrap `64`（其中 `42` 个环境依赖测试按开关跳过）均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。Docker Engine 可用，Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus 容器均为 healthy。
+
+## 20. 模型节点 deadline 与失败终态收敛迭代（2026-11-12）
+
+本轮提交说明：`feat(runtime): 收敛模型节点超时与失败终态`。
+
+本轮将模型调用的时间边界和失败事实收敛到 application 层，避免 HTTP provider、deterministic provider 和 fallback 各自重新计算完整超时，也避免模型异常冒泡到 RocketMQ 消费者形成未分类重试：
+
+- `RuntimeModelNodeService` 从 Run 的 `BudgetSnapshot.node_timeout_seconds`、`ModelSnapshot.model_timeout_ms` 和 `deadline_at` 计算本次节点的最早 deadline，并将同一 timeout 传给所有 provider attempt；未提供旧版模型快照时使用 15 秒兼容默认值。
+- Provider 失败统一转换为脱敏的 `NodeInvocationException`，保留 provider attempt、用量、成本、延迟和 retryable 语义；响应在节点 deadline 之后返回时按 timeout 记录，保留已知用量和成本，不把密钥、Prompt 或原始响应带入事件。
+- `RuntimeStateMachine` 在 planner、composer、eval 任一节点失败时按 `run.model_usage -> run.failed` 顺序发布事件并结束 dispatch。`MODEL_TIMEOUT`/Run deadline 失败不允许自动重试；供应商暂时不可用仍保留 `retryable=true`，由 Java 恢复入口按既有重试上限裁决，消息消费者不会因未捕获异常重复投递。
+- 失败 `run.model_usage` 遵循 V1 字段约束：未知 token/cost 使用 `null`，成本未知时 `currency` 同样为 `null`；已完成但超时的 provider attempt 使用稳定的本地 attempt ID，并将已知 token/cost 纳入审计摘要。
+
+本轮新增 `RuntimeStateMachineTest` 覆盖独立节点 deadline、模型超时事件顺序、未知成本字段和可重试 provider 不可用路径。
+
+本轮验证：
+
+```powershell
+.\mvnw.cmd -pl foodmate-application -am spotless:apply
+.\mvnw.cmd -pl foodmate-application -am '-Dtest=RuntimeStateMachineTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+pwsh -NoProfile -File script/local/real-sql-agent-e2e.ps1 -ExecutePaid
+docker compose --env-file .env -f docker/compose.yml ps
+```
+
+定向状态机测试 `10/10` 通过，Spotless 已应用；全量 `verify -Palibaba-code-style` 成功，Shared `15/15`、Application `354/354`、Infrastructure `144`（其中 `24` 个环境依赖测试按开关跳过）、API `100/100`、Bootstrap `64`（其中 `42` 个环境依赖测试按开关跳过）通过，Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。`real-sql-agent-e2e.ps1` 无凭据预检成功，确认 Java `cloud_primary / deepseek-ai/DeepSeek-V4-Flash`、Chat Key、价格审计和 fallback 关闭；付费 SQL Agent E2E 尚未执行，因为 Codex 启动的 PowerShell 进程看不到用户当前 PowerShell 中的 `FOODMATE_E2E_ADMIN_USERNAME/PASSWORD`，因此没有创建 Run，也没有发起 Chat/Tool/SQL 请求。Docker Engine、Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus 均保持 healthy。需要在已设置这两个环境变量的同一 PowerShell 进程中重新执行付费脚本，才能闭合真实 SQL Agent 门禁。
 
 本次继续迭代：Runtime 自动恢复低基数指标（2026-11-12）
 

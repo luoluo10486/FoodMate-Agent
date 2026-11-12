@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.foodmate.application.runtime.messaging.MessageProperties;
 import com.foodmate.application.runtime.model.ModelBudgetGuard;
 import com.foodmate.application.runtime.port.out.MessagePublisherPort;
+import com.foodmate.application.runtime.port.out.ModelUsage;
 import com.foodmate.application.runtime.service.JavaRuntimeCommandService;
 import com.foodmate.application.runtime.service.ModelInvocationService;
 import com.foodmate.application.runtime.service.V1RuntimeEventService;
@@ -19,9 +20,11 @@ import com.foodmate.shared.runtime.V1RunEvent;
 import com.foodmate.shared.runtime.V1SkipCommand;
 import com.foodmate.shared.runtime.V1ToolProposal;
 import com.foodmate.shared.runtime.V1ToolResult;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -97,7 +100,11 @@ public final class RuntimeStateMachine {
         router.execute(context);
         planner.execute(context);
         restoreRecovery(context);
-        applyModelPlan(context);
+        try {
+            applyModelPlan(context);
+        } catch (RuntimeModelNodeService.NodeInvocationException failure) {
+            return failModelNode(context, failure);
+        }
         prepareTaskRoutes(context);
         if (context.tasks().isEmpty() && !context.route().requiresTool())
             return finishSimple(context);
@@ -423,10 +430,14 @@ public final class RuntimeStateMachine {
     }
 
     private JavaRuntimeCommandService.Result finishCompleted(RuntimeExecutionContext context) {
-        String answer = answer(context, null);
-        emit(context, "run.eval_decided", evalPayload(context));
-        emit(context, "run.completed", completedPayload(context, null, answer));
-        return finish(context, "completed");
+        try {
+            String answer = answer(context, null);
+            emit(context, "run.eval_decided", evalPayload(context));
+            emit(context, "run.completed", completedPayload(context, null, answer));
+            return finish(context, "completed");
+        } catch (RuntimeModelNodeService.NodeInvocationException failure) {
+            return failModelNode(context, failure);
+        }
     }
 
     private String nextReadyTask(RuntimeExecutionContext context) {
@@ -488,16 +499,140 @@ public final class RuntimeStateMachine {
     }
 
     private JavaRuntimeCommandService.Result finishSimple(RuntimeExecutionContext context) {
-        String answer = answer(context, null);
-        emit(context, "run.routed", object().put("route", "deterministic-java-runtime"));
-        emit(context, "run.context_assembled", contextAssembler.execute(context).value());
+        try {
+            String answer = answer(context, null);
+            emit(context, "run.routed", object().put("route", "deterministic-java-runtime"));
+            emit(context, "run.context_assembled", contextAssembler.execute(context).value());
+            emit(
+                    context,
+                    "run.completed",
+                    object().put("answer", answer)
+                            .put("status", "completed")
+                            .put("result_type", "normal"));
+            return finish(context, "completed");
+        } catch (RuntimeModelNodeService.NodeInvocationException failure) {
+            return failModelNode(context, failure);
+        }
+    }
+
+    private JavaRuntimeCommandService.Result failModelNode(
+            RuntimeExecutionContext context,
+            RuntimeModelNodeService.NodeInvocationException failure) {
+        emitModelFailure(context, failure);
         emit(
                 context,
-                "run.completed",
-                object().put("answer", answer)
-                        .put("status", "completed")
-                        .put("result_type", "normal"));
-        return finish(context, "completed");
+                "run.failed",
+                object().put("status", "failed")
+                        .put("result_type", "failed")
+                        .put("error_code", failure.code())
+                        .put("node", failure.node())
+                        .put("retryable", failure.retryable()));
+        return finish(context, "failed");
+    }
+
+    private void emitModelFailure(
+            RuntimeExecutionContext context,
+            RuntimeModelNodeService.NodeInvocationException failure) {
+        String modelCallId =
+                "model-" + context.command().dispatchId() + "-" + (context.lastEventSequence() + 1);
+        ObjectNode payload = object();
+        payload.put("model_call_id", modelCallId);
+        payload.put("scene", "agent_run");
+        payload.put("node", failure.node());
+        payload.put("provider_code", modelProvider(context, failure));
+        payload.put("model_name", modelName(context, failure));
+        payload.put("status", "MODEL_TIMEOUT".equals(failure.code()) ? "timeout" : "failed");
+        payload.put("error_code", failure.code());
+        payload.put("latency_ms", latency(failure));
+        payload.put("started_at", failure.startedAt().toString());
+        payload.put("finished_at", failure.finishedAt().toString());
+        payload.putNull("provider_request_id");
+        if (failure.attempts().size() == 1)
+            payload.put("provider_attempt_id", modelCallId + "-attempt-1");
+        else payload.putNull("provider_attempt_id");
+        emitFailureUsage(payload, failure);
+        ArrayNode attempts = payload.putArray("provider_attempts");
+        for (int index = 0; index < failure.attempts().size(); index++) {
+            var attempt = failure.attempts().get(index);
+            ObjectNode value = attempts.addObject();
+            value.put("provider_attempt_id", modelCallId + "-attempt-" + (index + 1));
+            value.put("provider_code", attempt.providerCode());
+            value.put("model_name", attempt.modelName());
+            value.put("status", attempt.status());
+            value.put("latency_ms", attempt.latencyMs());
+            value.put("error_code", attempt.errorCode());
+            if (attempt.providerRequestId() != null)
+                value.put("provider_request_id", attempt.providerRequestId());
+        }
+        emit(context, "run.model_usage", payload);
+    }
+
+    private void emitFailureUsage(
+            ObjectNode payload, RuntimeModelNodeService.NodeInvocationException failure) {
+        long inputTokens = 0;
+        long outputTokens = 0;
+        long cachedInputTokens = 0;
+        long totalTokens = 0;
+        boolean tokensKnown = false;
+        BigDecimal cost = BigDecimal.ZERO;
+        boolean costKnown = false;
+        for (var attempt : failure.attempts()) {
+            ModelUsage usage = attempt.usage();
+            if (usage != null) {
+                inputTokens += usage.inputTokens();
+                outputTokens += usage.outputTokens();
+                cachedInputTokens += usage.cachedInputTokens();
+                totalTokens += usage.totalTokens();
+                tokensKnown = true;
+            }
+            if (attempt.costCny() != null) {
+                cost = cost.add(attempt.costCny());
+                costKnown = true;
+            }
+        }
+        ObjectNode usage = payload.putObject("usage");
+        putNullableTokens(usage, "input_tokens", inputTokens, tokensKnown);
+        putNullableTokens(usage, "output_tokens", outputTokens, tokensKnown);
+        putNullableTokens(usage, "cached_input_tokens", cachedInputTokens, tokensKnown);
+        putNullableTokens(usage, "total_tokens", totalTokens, tokensKnown);
+        ObjectNode costPayload = payload.putObject("cost");
+        if (costKnown) {
+            costPayload.put("amount", cost);
+            costPayload.put("currency", "CNY");
+        } else {
+            costPayload.putNull("amount");
+            costPayload.putNull("currency");
+        }
+    }
+
+    private void putNullableTokens(ObjectNode payload, String field, long value, boolean known) {
+        if (known) payload.put(field, Math.min(Integer.MAX_VALUE, value));
+        else payload.putNull(field);
+    }
+
+    private String modelProvider(
+            RuntimeExecutionContext context,
+            RuntimeModelNodeService.NodeInvocationException failure) {
+        if (!failure.attempts().isEmpty()) return failure.attempts().getFirst().providerCode();
+        V1RunCommand.ModelSnapshot snapshot = context.command().runtimeOptions().modelSnapshot();
+        return snapshot == null || snapshot.providerCode() == null
+                ? "unknown"
+                : snapshot.providerCode();
+    }
+
+    private String modelName(
+            RuntimeExecutionContext context,
+            RuntimeModelNodeService.NodeInvocationException failure) {
+        if (!failure.attempts().isEmpty()) return failure.attempts().getFirst().modelName();
+        V1RunCommand.ModelSnapshot snapshot = context.command().runtimeOptions().modelSnapshot();
+        return snapshot == null || snapshot.modelName() == null ? "unknown" : snapshot.modelName();
+    }
+
+    private int latency(RuntimeModelNodeService.NodeInvocationException failure) {
+        long attempts = failure.attempts().stream().mapToLong(item -> item.latencyMs()).sum();
+        long elapsed = Duration.between(failure.startedAt(), failure.finishedAt()).toMillis();
+        long value = Math.max(attempts, elapsed);
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(0, value));
     }
 
     private JavaRuntimeCommandService.Result finish(

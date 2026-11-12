@@ -6,19 +6,22 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.foodmate.application.runtime.model.ModelBudgetGuard;
 import com.foodmate.application.runtime.port.out.ChatModelPort;
+import com.foodmate.application.runtime.port.out.ModelProviderException;
 import com.foodmate.application.runtime.service.ModelInvocationService;
 import com.foodmate.shared.runtime.V1IntentTask;
 import com.foodmate.shared.runtime.V1RunCommand;
 import com.foodmate.shared.runtime.V1ToolResult;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
 /** 受预算约束的模型节点；模型只能返回经过现有 Runtime 契约校验的候选结果。 */
 public final class RuntimeModelNodeService {
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
+    private static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(15);
     private static final BigDecimal DETERMINISTIC_TEMPERATURE = BigDecimal.ZERO;
+    private static final String MODEL_TIMEOUT = "MODEL_TIMEOUT";
 
     private final ModelInvocationService models;
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
@@ -93,6 +96,7 @@ public final class RuntimeModelNodeService {
             String prompt,
             int maxOutputTokens,
             ModelBudgetGuard.Totals totals) {
+        NodeBudget budget = nodeBudget(command);
         ChatModelPort.ChatRequest request =
                 new ChatModelPort.ChatRequest(
                         scene,
@@ -101,10 +105,106 @@ public final class RuntimeModelNodeService {
                         prompt,
                         maxOutputTokens,
                         DETERMINISTIC_TEMPERATURE,
-                        command.deadlineAt(),
-                        REQUEST_TIMEOUT,
+                        budget.deadlineAt(),
+                        budget.timeout(),
                         command.traceId());
-        return models.completeChat("agent_run", scene, request, totals);
+        try {
+            ModelInvocationService.ChatInvocation invocation =
+                    models.completeChat("agent_run", scene, request, totals);
+            if (!Instant.now().isBefore(budget.deadlineAt()))
+                throw new NodeInvocationException(
+                        scene,
+                        timeoutCode(budget),
+                        budget.startedAt(),
+                        Instant.now(),
+                        false,
+                        timeoutAttempts(invocation));
+            return invocation;
+        } catch (NodeInvocationException exception) {
+            throw exception;
+        } catch (ModelProviderException exception) {
+            throw new NodeInvocationException(
+                    scene,
+                    timeoutCode(budget, exception),
+                    budget.startedAt(),
+                    Instant.now(),
+                    exception.retryable(),
+                    exception.attempts());
+        }
+    }
+
+    private NodeBudget nodeBudget(V1RunCommand command) {
+        Instant startedAt = Instant.now();
+        int seconds = command.runtimeOptions().budgetSnapshot().nodeTimeoutSeconds();
+        if (seconds <= 0)
+            throw new NodeInvocationException(
+                    "unknown", "RUNTIME_CONTRACT_INVALID", startedAt, startedAt, false, List.of());
+        Instant deadlineAt = command.deadlineAt();
+        boolean modelBound = false;
+        Instant nodeDeadline = startedAt.plusSeconds(seconds);
+        if (nodeDeadline.isBefore(deadlineAt)) {
+            deadlineAt = nodeDeadline;
+            modelBound = true;
+        }
+        Instant modelDeadline = startedAt.plus(modelTimeout(command));
+        if (modelDeadline.isBefore(deadlineAt)) {
+            deadlineAt = modelDeadline;
+            modelBound = true;
+        }
+        Duration remaining = Duration.between(startedAt, deadlineAt);
+        if (remaining.isZero() || remaining.isNegative())
+            throw new NodeInvocationException(
+                    "unknown", "RUNTIME_DEADLINE_EXCEEDED", startedAt, startedAt, false, List.of());
+        return new NodeBudget(startedAt, deadlineAt, remaining, modelBound);
+    }
+
+    private Duration modelTimeout(V1RunCommand command) {
+        V1RunCommand.ModelSnapshot snapshot = command.runtimeOptions().modelSnapshot();
+        long timeoutMs =
+                snapshot == null ? DEFAULT_REQUEST_TIMEOUT.toMillis() : snapshot.modelTimeoutMs();
+        if (timeoutMs <= 0)
+            throw new NodeInvocationException(
+                    "unknown",
+                    "RUNTIME_CONTRACT_INVALID",
+                    Instant.now(),
+                    Instant.now(),
+                    false,
+                    List.of());
+        return Duration.ofMillis(timeoutMs);
+    }
+
+    private String timeoutCode(NodeBudget budget) {
+        return budget.modelBound() ? MODEL_TIMEOUT : "RUNTIME_DEADLINE_EXCEEDED";
+    }
+
+    private String timeoutCode(NodeBudget budget, ModelProviderException exception) {
+        if (budget.modelBound() && !Instant.now().isBefore(budget.deadlineAt()))
+            return MODEL_TIMEOUT;
+        if (budget.modelBound() && "RUNTIME_DEADLINE_EXCEEDED".equals(exception.code()))
+            return MODEL_TIMEOUT;
+        if (MODEL_TIMEOUT.equals(exception.code())
+                || (!exception.attempts().isEmpty()
+                        && exception.attempts().stream()
+                                .allMatch(attempt -> "timeout".equals(attempt.status()))))
+            return MODEL_TIMEOUT;
+        return exception.code();
+    }
+
+    private List<ModelProviderException.ProviderAttempt> timeoutAttempts(
+            ModelInvocationService.ChatInvocation invocation) {
+        return invocation.attempts().stream()
+                .map(
+                        attempt ->
+                                new ModelProviderException.ProviderAttempt(
+                                        attempt.providerCode(),
+                                        attempt.modelName(),
+                                        "timeout",
+                                        attempt.usage(),
+                                        attempt.costCny(),
+                                        attempt.latencyMs(),
+                                        attempt.providerRequestId(),
+                                        MODEL_TIMEOUT))
+                .toList();
     }
 
     private List<V1IntentTask> parsePlan(String content) {
@@ -181,4 +281,57 @@ public final class RuntimeModelNodeService {
             T value, ModelInvocationService.ChatInvocation invocation, boolean applied) {}
 
     public record EvalDecision(String result, String reason) {}
+
+    private record NodeBudget(
+            Instant startedAt, Instant deadlineAt, Duration timeout, boolean modelBound) {}
+
+    /** 模型节点失败的脱敏事实，交由 Runtime 状态机按序写入失败事件。 */
+    public static final class NodeInvocationException extends RuntimeException {
+        private final String node;
+        private final String code;
+        private final Instant startedAt;
+        private final Instant finishedAt;
+        private final boolean retryable;
+        private final List<ModelProviderException.ProviderAttempt> attempts;
+
+        public NodeInvocationException(
+                String node,
+                String code,
+                Instant startedAt,
+                Instant finishedAt,
+                boolean retryable,
+                List<ModelProviderException.ProviderAttempt> attempts) {
+            super("runtime model node failed: " + code);
+            this.node = node;
+            this.code = code;
+            this.startedAt = startedAt;
+            this.finishedAt = finishedAt;
+            this.retryable = retryable;
+            this.attempts = attempts == null ? List.of() : List.copyOf(attempts);
+        }
+
+        public String node() {
+            return node;
+        }
+
+        public String code() {
+            return code;
+        }
+
+        public Instant startedAt() {
+            return startedAt;
+        }
+
+        public Instant finishedAt() {
+            return finishedAt;
+        }
+
+        public boolean retryable() {
+            return retryable;
+        }
+
+        public List<ModelProviderException.ProviderAttempt> attempts() {
+            return attempts;
+        }
+    }
 }
