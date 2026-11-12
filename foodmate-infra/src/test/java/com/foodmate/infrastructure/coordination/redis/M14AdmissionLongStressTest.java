@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
@@ -58,7 +59,8 @@ class M14AdmissionLongStressTest {
         int seconds = Integer.getInteger("foodmate.stress.seconds", 30);
         int workers = Integer.getInteger("foodmate.stress.workers", 32);
         int users = Integer.getInteger("foodmate.stress.users", 24);
-        assertTrue(seconds > 0 && workers > 0 && users > 0);
+        int holdMillis = Integer.getInteger("foodmate.stress.hold-ms", 0);
+        assertTrue(seconds > 0 && workers > 0 && users > 0 && holdMillis >= 0);
 
         AgentAdmissionService instanceA = service();
         AgentAdmissionService instanceB = service();
@@ -79,7 +81,8 @@ class M14AdmissionLongStressTest {
         CountDownLatch start = new CountDownLatch(1);
         long endNanos = System.nanoTime() + Duration.ofSeconds(seconds).toNanos();
         ConcurrentLinkedQueue<Long> latencies = new ConcurrentLinkedQueue<>();
-        ConcurrentHashMap<String, String> owned = new ConcurrentHashMap<>();
+        Set<String> activeRuns = ConcurrentHashMap.newKeySet();
+        Set<String> queuedRuns = ConcurrentHashMap.newKeySet();
         AtomicInteger submitted = new AtomicInteger();
         AtomicInteger active = new AtomicInteger();
         AtomicInteger maxActive = new AtomicInteger();
@@ -115,22 +118,24 @@ class M14AdmissionLongStressTest {
                                                     System.nanoTime() - started));
                                     operations.increment();
                                     if (admission.state() == AgentAdmissionService.State.ACTIVE) {
-                                        owned.put(runId, workerId % 2 == 0 ? "A" : "B");
+                                        activeRuns.add(runId);
                                         int current = active.incrementAndGet();
                                         maxActive.accumulateAndGet(current, Math::max);
-                                        for (String promoted : admission.promotedRunIds()) {
-                                            if (owned.remove(promoted) != null) {
-                                                active.decrementAndGet();
-                                                service.releaseAndPromote(promoted);
-                                            }
-                                        }
-                                        Thread.yield();
-                                        if (owned.remove(runId) != null) {
+                                        if (holdMillis > 0) Thread.sleep(holdMillis);
+                                        if (activeRuns.remove(runId)) {
                                             active.decrementAndGet();
-                                            service.releaseAndPromote(runId);
+                                            releaseAndDrain(
+                                                    service,
+                                                    runId,
+                                                    activeRuns,
+                                                    queuedRuns,
+                                                    active,
+                                                    maxActive,
+                                                    lastCompletedAt);
                                             lastCompletedAt.set(System.nanoTime());
                                         }
                                     } else {
+                                        queuedRuns.add(runId);
                                         queued.incrementAndGet();
                                     }
                                 } catch (com.foodmate.shared.runtime.RuntimeException exception) {
@@ -154,11 +159,40 @@ class M14AdmissionLongStressTest {
         executor.shutdown();
         assertTrue(executor.awaitTermination(seconds + 15L, TimeUnit.SECONDS));
 
-        for (String runId : new ArrayList<>(owned.keySet())) {
-            instanceA.releaseAndPromote(runId);
-            instanceB.releaseAndPromote(runId);
+        for (String runId : new ArrayList<>(activeRuns)) {
+            if (activeRuns.remove(runId)) {
+                active.decrementAndGet();
+                releaseAndDrain(
+                        instanceA,
+                        runId,
+                        activeRuns,
+                        queuedRuns,
+                        active,
+                        maxActive,
+                        lastCompletedAt);
+            }
         }
+        drainPromoted(
+                instanceA,
+                instanceA.promoteQueued(),
+                activeRuns,
+                queuedRuns,
+                active,
+                maxActive,
+                lastCompletedAt);
+        AgentAdmissionService.AdmissionSnapshot snapshot = instanceA.snapshot();
         assertTrue(maxActive.get() <= 20, "Redis global active limit exceeded: " + maxActive.get());
+        assertTrue(activeRuns.isEmpty(), "stress active run tracker is not empty");
+        assertTrue(queuedRuns.isEmpty(), "stress queued run tracker is not empty");
+        assertTrue(
+                snapshot.active() <= 20,
+                "Redis snapshot global limit exceeded: " + snapshot.active());
+        assertTrue(
+                snapshot.active() == 0,
+                "Redis active permits were not drained: " + snapshot.active());
+        assertTrue(
+                snapshot.queued() == 0,
+                "Redis queued permits were not drained: " + snapshot.queued());
         assertTrue(
                 coordinationErrors.get() == 0,
                 "Redis coordination errors: " + coordinationErrors.get());
@@ -166,9 +200,10 @@ class M14AdmissionLongStressTest {
         List<Long> ordered = new ArrayList<>(latencies);
         Collections.sort(ordered);
         LOGGER.info(
-                "M14_STRESS seconds={} workers={} operations={} active_max={} queued={} capacity_rejected={} p50_us={} p95_us={} p99_us={} last_completion_age_ms={}",
+                "M14_STRESS seconds={} workers={} hold_ms={} operations={} active_max={} queued={} capacity_rejected={} p50_us={} p95_us={} p99_us={} last_completion_age_ms={}",
                 seconds,
                 workers,
+                holdMillis,
                 operations.sum(),
                 maxActive.get(),
                 queued.get(),
@@ -177,6 +212,46 @@ class M14AdmissionLongStressTest {
                 percentile(ordered, 0.95),
                 percentile(ordered, 0.99),
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastCompletedAt.get()));
+    }
+
+    private void releaseAndDrain(
+            AgentAdmissionService service,
+            String runId,
+            Set<String> activeRuns,
+            Set<String> queuedRuns,
+            AtomicInteger active,
+            AtomicInteger maxActive,
+            AtomicLong lastCompletedAt) {
+        drainPromoted(
+                service,
+                service.releaseAndPromote(runId),
+                activeRuns,
+                queuedRuns,
+                active,
+                maxActive,
+                lastCompletedAt);
+    }
+
+    private void drainPromoted(
+            AgentAdmissionService service,
+            List<String> promotedRuns,
+            Set<String> activeRuns,
+            Set<String> queuedRuns,
+            AtomicInteger active,
+            AtomicInteger maxActive,
+            AtomicLong lastCompletedAt) {
+        List<String> pending = new ArrayList<>(promotedRuns);
+        while (!pending.isEmpty()) {
+            String promotedRun = pending.removeFirst();
+            queuedRuns.remove(promotedRun);
+            if (!activeRuns.add(promotedRun)) continue;
+            int current = active.incrementAndGet();
+            maxActive.accumulateAndGet(current, Math::max);
+            activeRuns.remove(promotedRun);
+            active.decrementAndGet();
+            pending.addAll(service.releaseAndPromote(promotedRun));
+            lastCompletedAt.set(System.nanoTime());
+        }
     }
 
     private AgentAdmissionService service() {
