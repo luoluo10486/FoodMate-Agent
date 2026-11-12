@@ -2839,3 +2839,14 @@
 | 定向验证 | `mvnw.cmd -B -ntp -pl foodmate-application -am '-Dtest=RuntimeAdmissionReconcilerTest' '-Dsurefire.failIfNoSpecifiedTests=false' test`；`1/1` 通过。 |
 | 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style`；shared `15`、application `347`、infra `140`（`23` 个环境依赖测试跳过）、api `100`、bootstrap `64`（`42` 个环境依赖测试跳过），Spotless、Alibaba Checkstyle、ArchUnit 均通过。 |
 | Docker 状态 | `docker compose --env-file .env -f docker/compose.yml ps` 显示 Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus healthy；Docker Engine 已恢复。 |
+
+## D194 Runtime 自动恢复低基数指标（2026-11-12）
+
+| 项目 | 结果 |
+|---|---|
+| 代码范围 | `AgentOperationMetrics` 增加 `recovery` 操作和固定原因标签；`RuntimeCheckpointRecoveryReconciler` 记录 stale checkpoint 队列深度、候选、成功、可预期拒绝和耗时。 |
+| 安全边界 | `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 仍默认关闭；关闭或无持久化端口时不读取候选，不改变 checkpoint 校验、恢复授权、数据库结构和消息字段。 |
+| 指标标签 | 仅使用 `transport=local`、`operation=recovery`、固定 result/reason 值；不写入 `run_id`、digest、异常正文等动态或敏感值。 |
+| 定向验证 | `mvnw.cmd -B -ntp -pl foodmate-application -am '-Dtest=RuntimeCheckpointRecoveryReconcilerTest,AgentOperationMetricsTest' '-Dsurefire.failIfNoSpecifiedTests=false' test`；`5/5` 通过。 |
+| 规范门禁 | `mvnw.cmd -B -ntp -pl foodmate-application -am test`：application `349/349`；`mvnw.cmd -B -ntp verify -Palibaba-code-style`：shared `15`、infra `140`（`23` 个环境依赖测试跳过）、api `100`、bootstrap `64`（`42` 个环境依赖测试跳过），Spotless、Alibaba Checkstyle、ArchUnit 均通过。 |
+| 后续边界 | 生产启用开关、告警阈值、staging/production 长时间重复恢复和完整故障矩阵仍需单独验收。 |

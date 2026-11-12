@@ -208,7 +208,7 @@ M1-4 前置门禁已完成：Python pytest 通过，Java 全模块 Maven 测试�
 - [x] Python 已接入供应商无关的受控模型适配器，支持逻辑层级路由、兼容云端点、超时/限流 fallback、用量采集与失败归因；真实云单次调用已验证，默认仍是 `deterministic:local`。
 - [x] 完成 Token/成本预算快照、70%/85%/100% 分级降级和用户显式追加预算；每次追加生成新 revision 和 dispatch attempt。生产成本告警和账单对账仍待完成。
 - [x] 完成 Redis checkpoint 的 AOF 配置、CAS、TTL、加密和 Java 对账；`tool_wait/execution` 关键恢复点、Java 恢复入口和本地跨进程恢复已验证。
-- [x] 完成任务恢复执行器：Python 校验旧 dispatch、checkpoint version/digest、预算 revision、deadline 与已完成 invocation；Java 完成所有权/终态/取消/fencing 对账和跨进程本地 E2E。生产自动触发器和恢复指标仍待完成，详见[Python 智能体运行时设计](../架构/Python智能体运行时设计.md)。
+- [x] 完成任务恢复执行器：Java 校验旧 dispatch、checkpoint version/digest、预算 revision、deadline 与已完成 invocation，完成所有权/终态/取消/fencing 对账和跨进程本地 E2E；已有 stale checkpoint 定时触发器现在补齐低基数 recovery 指标。生产开关启用、告警阈值和长时间故障恢复仍待完成，详见[Java Agent Runtime 改造实施方案](../架构/Java-Agent-Runtime改造实施方案.md)。
 - [x] 建立确定性硬规则、LLM Judge、Prompt/评测版本、离线 golden 样例、回归评测和安全策略测试；Eval 通过前不得发送候选答案正文。
 - [x] 实现可配置 150ms 时间触发的回答分片：Eval 通过后按 UTF-8 字节上限切片，并按 `FOODMATE_AGENT_STREAM_CHUNK_INTERVAL_MS`（默认 150ms）调度 `run.answer_stream`；不逐 Token 发布 RocketMQ。
 - [x] 当前无人审核时，`request_review` 返回安全降级答案并记录原因，不新增虚假的 `waiting_review`。

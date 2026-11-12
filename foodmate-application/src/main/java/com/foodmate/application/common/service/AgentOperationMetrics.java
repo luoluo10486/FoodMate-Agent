@@ -20,6 +20,7 @@ public class AgentOperationMetrics {
                     "proposal",
                     "result",
                     "event",
+                    "recovery",
                     "sse_replay",
                     "knowledge_index",
                     "visibility",
@@ -71,7 +72,10 @@ public class AgentOperationMetrics {
                     "object_storage",
                     "vector_index",
                     "relay",
-                    "queue_depth");
+                    "queue_depth",
+                    "candidate",
+                    "recovered",
+                    "recovery_error");
     private final MeterRegistry registry;
     private final Map<String, AtomicLong> queueDepths = new ConcurrentHashMap<>();
 

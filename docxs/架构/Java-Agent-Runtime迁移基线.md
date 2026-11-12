@@ -372,3 +372,9 @@ Redis promotion 完成后，Reconciler 以幂等方式调用 PostgreSQL `promote
 
 新增 `RuntimeAdmissionReconcilerTest.terminalRaceStillPublishesPromotedOutbox` 覆盖该竞态。2026-11-12 定向测试 `1/1`、application 全量 `347/347`、全量 `verify -Palibaba-code-style` 和 Docker Compose healthy 检查均通过。
 
+## 17. Runtime 自动恢复低基数指标
+
+`RuntimeCheckpointRecoveryReconciler` 继续使用 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 作为显式开关。本轮为 stale `tool_wait` checkpoint 扫描增加 `AgentOperationMetrics`：批次当前深度写入 `foodmate.agent.queue.depth`，每个候选以固定标签记录 `accepted/candidate`，恢复成功记录 `success/recovered`，校验拒绝记录 `failed/recovery_error`，并对单候选恢复记录耗时百分位。标签不包含 `run_id`、digest、异常正文或其它动态业务值。
+
+新增 `RuntimeCheckpointRecoveryReconcilerTest` 覆盖两候选一成功一拒绝的指标计数、队列深度和关闭开关不读取存储；2026-11-12 定向测试 `5/5`、application 全量 `349/349`、全量 `verify -Palibaba-code-style` 均通过。生产启用开关、告警阈值和长时间故障恢复仍需单独验收。
+

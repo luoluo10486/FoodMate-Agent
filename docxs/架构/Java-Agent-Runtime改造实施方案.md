@@ -8,6 +8,7 @@
 - Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均有契约测试；deterministic Runtime 节点及用量事件也已通过 HTTP/RocketMQ 持久化闭环。2026-11-12 已获授权并完成 Chat、Embedding 真实 provider smoke。
 - Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke、memory backend 和 Milvus backend 下的管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；2026-11-12 已完成 `qwen3-embedding-0.6b` 真实 Embedding provider smoke，Chat 真实 smoke 同步通过。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
+- Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -739,6 +740,28 @@ git diff --check
 ```
 
 结果：定向竞态测试 `1/1` 通过；全量 verify 的 shared `15`、application `347`、infra `140`（其中 `23` 个环境依赖测试按开关跳过）、api `100`、bootstrap `64`（其中 `42` 个环境依赖测试按开关跳过）均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。Docker Engine 可用，Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus 容器均为 healthy。
+
+本次继续迭代：Runtime 自动恢复低基数指标（2026-11-12）
+
+提交说明：`feat(runtime): 增加自动恢复指标`。
+
+本轮为已有 `RuntimeCheckpointRecoveryReconciler` 增加恢复观测契约：
+
+- `AgentOperationMetrics` 增加 `recovery` 操作，并只允许固定的 `candidate`、`recovered`、`recovery_error` 原因标签；不把 `run_id`、checkpoint digest 或异常正文写入指标标签。
+- 每轮 stale checkpoint 扫描发布 `foodmate.agent.queue.depth{transport=local,operation=recovery,result=pending,reason=queue_depth}`；每个候选记录 `accepted/candidate`，成功记录 `success/recovered`，可预期的恢复拒绝记录 `failed/recovery_error`，并记录恢复耗时百分位。
+- 自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 控制，关闭或未装配持久化端口时不读取候选，不产生重放；本轮没有改变恢复授权、checkpoint 校验、数据库结构或消息字段。
+
+本轮验证：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-application -am '-Dtest=RuntimeCheckpointRecoveryReconcilerTest,AgentOperationMetricsTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp -pl foodmate-application -am test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+```
+
+结果：恢复指标定向测试与既有指标测试共 `5/5` 通过；application 全量 `349/349` 通过；全量 verify 的 shared `15`、infra `140`（其中 `23` 个环境依赖测试按开关跳过）、api `100`、bootstrap `64`（其中 `42` 个环境依赖测试按开关跳过）均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。生产环境的自动恢复开关启用、告警阈值和长时间故障矩阵仍需在 staging/production 单独验收。
 
 ## 6. 配置和部署改造
 
