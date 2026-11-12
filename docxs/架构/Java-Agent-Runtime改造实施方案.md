@@ -5,8 +5,8 @@
 - Phase 0 基线冻结：已完成，见 [Java Agent Runtime 迁移基线](./Java-Agent-Runtime迁移基线.md)，提交 `docs(架构): 固化Java运行时迁移基线`。
 - Phase 1 Java Runtime 协议壳：已完成，提交说明为 `feat(runtime): 增加Java运行时协议壳`；已通过全量 reactor 验证和阿里代码规范门禁。
 - Phase 2 状态机和工具链：已完成三个可运行迭代；首个迭代提交 `feat(runtime): 建立Agent状态机与工具回环`，恢复调度迭代提交 `feat(runtime): 完善Agent恢复调度`，可靠性迭代提交 `ec5d923b`（`feat(runtime): 完善等待超时与预算恢复`），并补充 checkpoint 形状修复（`fix(runtime): 拒绝损坏的模型预算快照`）。恢复任务计划、依赖串行推进、确认拒绝、确认后跨 dispatch 提案回放、等待用户超时和失败重试上限均已接入；预算扩展确认、快照追加、新 dispatch 入口及其专项契约测试均已落地，由既有 `BudgetExtensionService` 提供，本阶段未改变其业务约束。
-- Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均有契约测试；deterministic Runtime 节点及用量事件也已通过 HTTP/RocketMQ 持久化闭环。真实 provider 默认关闭，生产启用前仍需完成真实供应商 smoke。
-- Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke、memory backend 和 Milvus backend 下的管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；真实模型 provider smoke 仍待补验。
+- Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均有契约测试；deterministic Runtime 节点及用量事件也已通过 HTTP/RocketMQ 持久化闭环。真实 provider 只完成 Java 容器配置预检，实际请求仍需获得外部调用授权后执行。
+- Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke、memory backend 和 Milvus backend 下的管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；真实 Embedding/Chat provider 只完成配置预检，实际请求仍待授权执行。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
@@ -596,7 +596,7 @@ git diff --check
 - 发现同一 Run 的 planner、composer、eval 事件沿用同一个 envelope `request_id`；V1 `model_usage_logs.request_id` 的唯一索引因此只保留第一条用量记录，后续模型节点被 `ON CONFLICT DO NOTHING` 吸收。
 - 按 V2 数据契约修正 Java 写入边界：兼容期仍使用 V1 `request_id` 列，但写入稳定的 `model_call_id`；绝不把 `V1RunEvent.request_id` 作为模型用量唯一键。旧事件缺少 `model_call_id` 时使用稳定 `event_id` 回退，并把最终幂等键写回 `usage_json.model_call_id`。
 - `RuntimeEventRepository`、`V1RuntimeEventMapper` 和事件服务已改为显式传递审计键与 trace ID；新增应用单元测试覆盖同一 Run 多模型调用和旧事件回退，新增 Mapper 注解契约测试防止回归。
-- deterministic Agent E2E 增加 PostgreSQL `model_usage_logs` 查询，按三条 `model_call_id` 断言各一条记录、provider/status 正确且成本为零；Docker Engine 恢复后需重新执行该 E2E，当前本地只完成脚本契约检查和定向 Java 测试。
+- deterministic Agent E2E 增加 PostgreSQL `model_usage_logs` 查询，按三条 `model_call_id` 断言各一条记录、provider/status 正确且成本为零；Docker Engine 恢复后已使用重建的 Java 镜像重新执行并通过。
 
 本次验证：
 
@@ -607,7 +607,33 @@ pwsh -NoProfile -File script/local/deterministic-agent-e2e.tests.ps1
 git diff --check
 ```
 
-结果：E2E PowerShell 契约检查、应用模型用量审计测试 2 项、Mapper 契约测试 1 项和 Spotless 定向检查通过；真实 HTTP/RocketMQ E2E 及数据库查询因 Docker Engine 当前不可用，保留为恢复 Docker 后的必做门禁。
+结果：该组历史定向检查通过；Docker Engine 不可用导致的真实 HTTP/RocketMQ E2E 缺口已在后续补充验证中完成。
+
+本次补充验证：Docker 恢复后的 Java-only 端到端闭环（2026-11-12）
+
+- Docker Desktop 重启并隔离损坏的 `dockerInference` 重解析点后，Engine 28.5.1 恢复；重建 `foodmate-foodmate:latest` 镜像，确保运行内容包含 `70d61a85` 的模型用量审计幂等键修复。
+- deterministic Runtime 模型开启模式通过：planner、composer、eval 产生 3 条 `run.model_usage` 事件，SSE/数据库均持久化 15 条事件，`model_usage_logs` 产生 3 条记录，费用为 0，终态为 `run.completed`，`Last-Event-ID` 回放返回 1 条终态事件，会话软删除成功。
+- deterministic Runtime 默认模式通过：模型用量事件和审计记录均为 0，SSE/数据库持久化 12 条事件，终态为 `run.completed`，回放和清理均成功。
+- Knowledge deterministic E2E 的 memory backend 和隔离 Milvus backend 均通过：38 份迁移 SQL、管理端上传、PostgreSQL Outbox、RocketMQ Worker、索引结果回写、公开检索、禁用可见性和清理全部成功；Milvus 隔离 collection 已确认删除，费用均为 0。
+- Java Chat `standard` 和 Java Embedding `qwen3-embedding-0.6b` provider 预检通过，未发起外部请求；`bge-m3` 与当前容器配置不匹配，脚本按预期拒绝。真实 provider 请求仍需明确授权后执行。
+
+本次验证命令：
+
+```powershell
+docker compose --env-file .env -f docker/compose.yml build foodmate
+pwsh -NoProfile -File script/local/deterministic-agent-e2e.ps1 -EnableDeterministicModel -RunTimeoutSeconds 180
+pwsh -NoProfile -File script/local/deterministic-agent-e2e.ps1 -RunTimeoutSeconds 180
+docker compose --env-file .env -f docker/compose.yml up -d milvus
+pwsh -NoProfile -File script/local/deterministic-knowledge-e2e.ps1 -Execute -SkipBuild -VectorBackend memory -TimeoutSeconds 300
+pwsh -NoProfile -File script/local/deterministic-knowledge-e2e.ps1 -Execute -SkipBuild -VectorBackend milvus -TimeoutSeconds 300
+pwsh -NoProfile -File script/local/siliconflow-docker-chat-smoke.ps1 -Tier standard
+pwsh -NoProfile -File script/local/siliconflow-docker-embedding-smoke.ps1 -EmbeddingProfile qwen3-embedding-0.6b
+pwsh -NoProfile -File script/local/deterministic-agent-e2e.tests.ps1
+pwsh -NoProfile -File script/local/deterministic-knowledge-e2e.tests.ps1
+docker compose --env-file .env -f docker/compose.yml config --quiet
+```
+
+结果：上述 deterministic Runtime、Knowledge memory/Milvus E2E、Java provider 预检、PowerShell 契约检查和 Compose 配置检查均通过；真实模型 provider 请求未执行，仍是完成标准中的唯一外部依赖门禁。
 
 ## 6. 配置和部署改造
 
