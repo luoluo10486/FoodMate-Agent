@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 @Component
 public final class RedisAdmissionCoordinationAdapter implements AdmissionCoordinationPort {
     private static final String PREFIX = "foodmate:agent:admission:";
+    private static final int MAX_PRIORITY_BOOST_SECONDS = 30;
     private static final String GLOBAL_KEY = PREFIX + "active:global";
     private static final String QUEUE_KEY = PREFIX + "queue";
     private static final String USER_PREFIX = PREFIX + "active:user:";
@@ -62,7 +63,8 @@ public final class RedisAdmissionCoordinationAdapter implements AdmissionCoordin
               return 'active'
             end
             if redis.call('ZCARD', KEYS[4]) >= queue_limit then return 'capacity' end
-            redis.call('ZADD', KEYS[4], now - (tonumber(ARGV[10]) * 5), ARGV[1])
+            local priority_boost = math.min(tonumber(ARGV[10]) * 5, tonumber(ARGV[11]))
+            redis.call('ZADD', KEYS[4], now - priority_boost, ARGV[1])
             redis.call('HSET', KEYS[3], 'state', 'queued', 'user_id', ARGV[3], 'session_id', ARGV[2], 'run_id', ARGV[1], 'queue_until', (now * 1000) + tonumber(ARGV[9]))
             redis.call('PEXPIRE', KEYS[3], tonumber(ARGV[9]))
             return 'queued'
@@ -206,7 +208,8 @@ public final class RedisAdmissionCoordinationAdapter implements AdmissionCoordin
                             Integer.toString(request.userLimit()),
                             Integer.toString(request.queueLimit()),
                             Long.toString(request.queueLease().toMillis()),
-                            Integer.toString(request.priority()));
+                            Integer.toString(Math.max(0, request.priority())),
+                            Integer.toString(MAX_PRIORITY_BOOST_SECONDS));
             return new AdmissionCoordinationPort.AcquireResult(
                     switch (result) {
                         case "active" -> AdmissionCoordinationPort.AcquireResult.State.ACTIVE;

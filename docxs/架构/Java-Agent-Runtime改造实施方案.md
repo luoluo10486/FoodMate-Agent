@@ -964,3 +964,17 @@ docker compose --env-file .env -f docker/compose.yml ps
 结果：真实 Docker Redis 长压 `1/1` 通过，30 秒、32 worker、24 用户、20 ms 持有时长下 `operations=128826`、`active_max=20`、协调错误 `0`，p50 `2370us`、p95 `4628us`、p99 `6785us`，收尾 active/queued permit 均为 `0`；多实例/过期租约/优先级/Redis 不可用矩阵 `11/11` 通过。全量 verify 的 shared `15`、application `354`、infra `144`（跳过 `24` 个环境依赖测试）、api `100`、bootstrap `64`（跳过 `42` 个环境依赖测试）通过，Spotless、Alibaba Checkstyle、ArchUnit 通过，Docker Compose 服务保持 healthy。
 
 该证据覆盖本机 Docker Redis 的容量上限、排队提升和测试夹具收尾，不等同于生产 Redis 主从切换、网络分区、进程强杀后的跨节点长稳或长期防饥饿；这些仍需 staging/production 故障矩阵验收。
+
+## 22. Redis 准入优先级防饥饿收敛迭代（2026-11-13）
+
+本轮修正排队准入的优先级老化边界：优先级只在有限窗口内提供加速，Redis Lua 入队脚本将优先级偏移限制为 30 秒；普通请求在等待足够时间后可以超过持续高优先级请求，避免低优先级任务永久饥饿。新增真实 Redis E2E 场景覆盖老化普通请求的提升顺序，并保留跨实例、过期租约、队列容量和 Redis 不可用矩阵。
+
+本轮验证：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-infra -am '-Dfoodmate.redis-e2e=true' '-Dtest=M14AdmissionConcurrencyE2ETest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp -pl foodmate-infra -am spotless:check
+git diff --check
+```
+
+结果：真实 Docker Redis `M14AdmissionConcurrencyE2ETest` `12/12` 通过，包含优先级加速窗口后的普通请求提升场景；Spotless 检查和 `git diff --check` 通过。该门禁仍只覆盖本机 Redis，生产 Redis 主从切换、网络分区、进程强杀后的跨节点长稳和长期防饥饿需在 staging/production 故障矩阵中继续验收。

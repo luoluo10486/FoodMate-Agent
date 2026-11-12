@@ -176,6 +176,27 @@ class M14AdmissionConcurrencyE2ETest {
     }
 
     @Test
+    void agedNormalRunOvertakesPriorityRunAfterBoostWindow() {
+        AgentAdmissionService priority = service(1, 1, 3, 30, 5);
+        priority.admit("m14-aging-holder", 9320, 320);
+        assertEquals(
+                AgentAdmissionService.State.QUEUED,
+                priority.admit("m14-aging-normal", 9321, 321, 0).state());
+        assertEquals(
+                AgentAdmissionService.State.QUEUED,
+                priority.admit("m14-aging-priority", 9322, 322, 20).state());
+
+        redis.opsForZSet()
+                .add(
+                        "foodmate:agent:admission:queue",
+                        "m14-aging-normal",
+                        (System.currentTimeMillis() / 1000) - 31);
+
+        assertEquals(List.of("m14-aging-normal"), priority.releaseAndPromote("m14-aging-holder"));
+        assertEquals(new AgentAdmissionService.AdmissionSnapshot(1, 1), priority.snapshot());
+    }
+
+    @Test
     void concurrentInstancesNeverExceedGlobalLimit() throws Exception {
         AgentAdmissionService first = service(3, 10, 20, 30, 5);
         AgentAdmissionService second = service(3, 10, 20, 30, 5);
