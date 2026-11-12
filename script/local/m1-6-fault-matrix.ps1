@@ -575,7 +575,6 @@ function Invoke-ContainerRestart([string]$component, [string[]]$containers) {
         docker restart $container | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "failed to restart $container" }
         if ($container -eq "foodmate") { $recovery += Wait-HttpReady "java_readiness_after_restart" "$JavaBaseUrl/actuator/health/readiness" }
-        elseif ($container -eq "foodmate") { $recovery += Wait-HttpReady "java_readiness_after_restart" "$JavaBaseUrl/actuator/health/readiness" }
         else { $recovery += Wait-ContainerReady $container }
     }
     return [pscustomobject]@{ fault_injected_at = $started; component = ($containers -join ","); readiness_recovered_at = (Get-Date).ToUniversalTime().ToString("o"); recovery = @($recovery) }
