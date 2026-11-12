@@ -763,6 +763,27 @@ git diff --check
 
 结果：恢复指标定向测试与既有指标测试共 `5/5` 通过；application 全量 `349/349` 通过；全量 verify 的 shared `15`、infra `140`（其中 `23` 个环境依赖测试按开关跳过）、api `100`、bootstrap `64`（其中 `42` 个环境依赖测试按开关跳过）均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。生产环境的自动恢复开关启用、告警阈值和长时间故障矩阵仍需在 staging/production 单独验收。
 
+本次继续迭代：Redis admission 深度快照与低基数指标（2026-11-12）
+
+本轮为已有 Redis 准入协调增加只读快照和运行时观测：
+
+- `AdmissionCoordinationPort`、`AgentAdmissionService` 增加 `snapshot` 契约，只返回 global active 和 queued 的数量，不暴露 Run、用户或 Session 标识。
+- Redis adapter 使用单个 Lua 脚本原子清理过期 global active 成员和过期 queued permit，再返回 active/queued 深度；不新增数据库结构、不改变现有 permit key 和消息字段。
+- `RuntimeAdmissionReconciler` 每轮在 promotion 对账后写入 `foodmate.agent.queue.depth` 的 `operation=admission` 指标，状态固定为 `leased` 和 `pending`，协调不可用时沿用已有容错路径。
+- `AgentOperationMetrics` 将 `admission` 纳入允许的操作标签集合，指标不写入 `run_id`、用户 ID、Session ID 或 Redis key。
+- 真实 Redis E2E 新增过期 active/queued 清理快照场景；生产级长压、多实例容量、Redis 故障注入和长期防饥饿仍需后续门禁。
+
+本轮验证：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application -am '-Dtest=RuntimeAdmissionReconcilerTest,AgentOperationMetricsTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp -pl foodmate-infra -am '-Dfoodmate.redis-e2e=true' '-Dtest=M14AdmissionConcurrencyE2ETest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+```
+
+结果：应用定向测试 `5/5`、application 全量 `350/350`、真实 Redis `M14AdmissionConcurrencyE2ETest` `11/11` 通过；全量 verify 的 shared `15`、infra `141`（其中 `24` 个环境依赖测试按开关跳过）、api `100`、bootstrap `64`（其中 `42` 个环境依赖测试按开关跳过）均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过，Docker Compose 依赖保持 healthy。生产级长压、多实例容量、Redis 故障注入和长期防饥饿仍需单独验收。
+
 ## 6. 配置和部署改造
 
 配置迁移采用一对一映射，先保留环境变量名称以降低切换风险：

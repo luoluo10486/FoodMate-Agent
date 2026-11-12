@@ -378,3 +378,13 @@ Redis promotion 完成后，Reconciler 以幂等方式调用 PostgreSQL `promote
 
 新增 `RuntimeCheckpointRecoveryReconcilerTest` 覆盖两候选一成功一拒绝的指标计数、队列深度和关闭开关不读取存储；2026-11-12 定向测试 `5/5`、application 全量 `349/349`、全量 `verify -Palibaba-code-style` 均通过。生产启用开关、告警阈值和长时间故障恢复仍需单独验收。
 
+## 18. Redis admission 深度快照与低基数指标
+
+`AdmissionCoordinationPort.snapshot` 和 `AgentAdmissionService.snapshot` 只返回 Redis global active 与 queued 的数量。Redis adapter 使用原子 Lua 脚本清理过期 active 成员和过期 queued permit 后计算深度，避免 Reconciler 读取到已过期租约或排队许可。
+
+`RuntimeAdmissionReconciler` 在 promotion 对账后写入 `foodmate.agent.queue.depth`：`transport=local`、`operation=admission`、`result=leased|pending`、`reason=queue_depth`。指标标签不包含 Run、用户、Session 或 Redis key 等动态业务标识；协调不可用时沿用已有忽略并继续数据库超时扫描的路径。本轮没有新增 migration，也没有改变 permit key、Run 状态或 V1 消息字段。
+
+新增应用测试覆盖 active/queued 快照指标，真实 Redis `M14AdmissionConcurrencyE2ETest` 新增过期清理快照场景。生产级长压、多实例容量、Redis 故障注入和长期防饥饿仍未由本轮证据覆盖。
+
+2026-11-12 验证：应用定向测试 `5/5`、application 全量 `350/350`、真实 Redis `M14AdmissionConcurrencyE2ETest` `11/11` 通过；全量 `verify -Palibaba-code-style` 的 shared `15`、infra `141`（跳过 `24` 个环境依赖测试）、api `100`、bootstrap `64`（跳过 `42` 个环境依赖测试）均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。Docker Compose 依赖保持 healthy。
+

@@ -20,6 +20,7 @@ public class AgentOperationMetrics {
                     "proposal",
                     "result",
                     "event",
+                    "admission",
                     "recovery",
                     "sse_replay",
                     "knowledge_index",
@@ -131,16 +132,26 @@ public class AgentOperationMetrics {
                         + normalizedResult
                         + ":"
                         + normalizedReason;
-        AtomicLong depth = queueDepths.computeIfAbsent(key, ignored -> new AtomicLong());
+        AtomicLong depth =
+                queueDepths.computeIfAbsent(
+                        key,
+                        ignored -> {
+                            AtomicLong gaugeValue = new AtomicLong();
+                            registry.gauge(
+                                    "foodmate.agent.queue.depth",
+                                    java.util.List.of(
+                                            io.micrometer.core.instrument.Tag.of(
+                                                    "transport", normalizedTransport),
+                                            io.micrometer.core.instrument.Tag.of(
+                                                    "operation", normalizedOperation),
+                                            io.micrometer.core.instrument.Tag.of(
+                                                    "result", normalizedResult),
+                                            io.micrometer.core.instrument.Tag.of(
+                                                    "reason", normalizedReason)),
+                                    gaugeValue);
+                            return gaugeValue;
+                        });
         depth.set(Math.max(0, value));
-        registry.gauge(
-                "foodmate.agent.queue.depth",
-                java.util.List.of(
-                        io.micrometer.core.instrument.Tag.of("transport", normalizedTransport),
-                        io.micrometer.core.instrument.Tag.of("operation", normalizedOperation),
-                        io.micrometer.core.instrument.Tag.of("result", normalizedResult),
-                        io.micrometer.core.instrument.Tag.of("reason", normalizedReason)),
-                depth);
     }
 
     public Timer.Sample start() {

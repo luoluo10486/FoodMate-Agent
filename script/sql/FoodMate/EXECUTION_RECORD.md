@@ -2850,3 +2850,17 @@
 | 定向验证 | `mvnw.cmd -B -ntp -pl foodmate-application -am '-Dtest=RuntimeCheckpointRecoveryReconcilerTest,AgentOperationMetricsTest' '-Dsurefire.failIfNoSpecifiedTests=false' test`；`5/5` 通过。 |
 | 规范门禁 | `mvnw.cmd -B -ntp -pl foodmate-application -am test`：application `349/349`；`mvnw.cmd -B -ntp verify -Palibaba-code-style`：shared `15`、infra `140`（`23` 个环境依赖测试跳过）、api `100`、bootstrap `64`（`42` 个环境依赖测试跳过），Spotless、Alibaba Checkstyle、ArchUnit 均通过。 |
 | 后续边界 | 生产启用开关、告警阈值、staging/production 长时间重复恢复和完整故障矩阵仍需单独验收。 |
+
+## D195 Redis admission 深度快照与低基数指标（2026-11-12）
+
+| 项目 | 结果 |
+|---|---|
+| 代码范围 | `AdmissionCoordinationPort`、`AgentAdmissionService`、`AgentAdmissionServiceImpl`、`RuntimeAdmissionReconciler`、`RedisAdmissionCoordinationAdapter`、`AgentOperationMetrics`；新增 active/queued snapshot 和 admission queue depth metrics。 |
+| Redis 事实 | 单个 Lua 脚本原子清理过期 global active 成员及 queued permit，并返回 active/queued 数量；未改变 permit key、Run 状态或消息字段。 |
+| 指标边界 | `foodmate.agent.queue.depth{transport=local,operation=admission,result=leased|pending,reason=queue_depth}`；不写入 Run、用户、Session 或 Redis key。 |
+| 应用验证 | `RuntimeAdmissionReconcilerTest` 与 `AgentOperationMetricsTest` 定向合计 `5/5` 通过，覆盖快照状态和固定标签。 |
+| Redis E2E | `M14AdmissionConcurrencyE2ETest` `11/11` 通过，新增过期 active/queued 快照清理场景。 |
+| 全量门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：shared `15`、application `350`、infra `141`（`24` 个环境依赖测试跳过）、api `100`、bootstrap `64`（`42` 个环境依赖测试跳过）；Spotless、Alibaba Checkstyle、ArchUnit 均通过。 |
+| Docker 状态 | `docker compose --env-file .env -f docker/compose.yml ps` 显示 Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus healthy；Docker Engine 可用。 |
+| 数据库变更 | 无新增 migration；未执行 DDL、删除、TRUNCATE 或业务数据清理。 |
+| 后续边界 | 生产级长压、多实例容量、Redis 故障注入和长期防饥饿仍需单独验收。 |

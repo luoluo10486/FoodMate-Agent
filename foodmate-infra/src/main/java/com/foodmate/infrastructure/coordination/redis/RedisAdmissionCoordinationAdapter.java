@@ -162,6 +162,23 @@ public final class RedisAdmissionCoordinationAdapter implements AdmissionCoordin
             """,
                     Long.class);
 
+    private static final DefaultRedisScript<String> SNAPSHOT =
+            new DefaultRedisScript<>(
+                    """
+            local now = tonumber(ARGV[1])
+            redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+            for _, queued_run in ipairs(redis.call('ZRANGE', KEYS[2], 0, -1)) do
+              local queued_permit = 'foodmate:agent:admission:permit:' .. queued_run
+              local queued_until = redis.call('HGET', queued_permit, 'queue_until')
+              if queued_until == false or tonumber(queued_until) <= (now * 1000) then
+                redis.call('ZREM', KEYS[2], queued_run)
+                redis.call('DEL', queued_permit)
+              end
+            end
+            return tostring(redis.call('ZCARD', KEYS[1])) .. ':' .. tostring(redis.call('ZCARD', KEYS[2]))
+            """,
+                    String.class);
+
     private final StringRedisTemplate redis;
 
     public RedisAdmissionCoordinationAdapter(StringRedisTemplate redis) {
@@ -240,6 +257,24 @@ public final class RedisAdmissionCoordinationAdapter implements AdmissionCoordin
                     request.lease(),
                     request.now(),
                     request.maxCandidates());
+        } catch (RuntimeException exception) {
+            throw coordinationFailure(exception);
+        }
+    }
+
+    @Override
+    public AdmissionCoordinationPort.Snapshot snapshot() {
+        try {
+            String result =
+                    redis.execute(
+                            SNAPSHOT,
+                            List.of(GLOBAL_KEY, QUEUE_KEY),
+                            Long.toString(System.currentTimeMillis() / 1000));
+            if (result == null) throw coordinationUnavailable();
+            String[] values = result.split(":", -1);
+            if (values.length != 2) throw coordinationUnavailable();
+            return new AdmissionCoordinationPort.Snapshot(
+                    Integer.parseInt(values[0]), Integer.parseInt(values[1]));
         } catch (RuntimeException exception) {
             throw coordinationFailure(exception);
         }

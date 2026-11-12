@@ -110,6 +110,22 @@ public class AgentAdmissionServiceImpl implements AgentAdmissionService {
     }
 
     @Override
+    public AdmissionSnapshot snapshot() {
+        if (!enabled) return new AdmissionSnapshot(0, 0);
+        requireCoordination();
+        try {
+            AdmissionCoordinationPort.Snapshot snapshot = coordination.snapshot();
+            if (snapshot == null)
+                throw runtime(
+                        "RUNTIME_COORDINATION_UNAVAILABLE", "Agent admission snapshot failed");
+            return new AdmissionSnapshot(
+                    Math.max(0, snapshot.active()), Math.max(0, snapshot.queued()));
+        } catch (RuntimeException exception) {
+            throw coordinationFailure(exception);
+        }
+    }
+
+    @Override
     public void renewActiveLeases() {
         if (!enabled) return;
         requireCoordination();

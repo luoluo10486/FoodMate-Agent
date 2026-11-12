@@ -1,8 +1,11 @@
 package com.foodmate.application.runtime.admission;
 
+import com.foodmate.application.common.service.AgentOperationMetrics;
 import com.foodmate.application.runtime.port.out.AdmissionReconciliationRepository;
 import com.foodmate.shared.id.IdGenerator;
 import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -20,16 +23,37 @@ public class RuntimeAdmissionReconciler {
     private final AgentAdmissionService admission;
     private final IdGenerator ids;
     private final int queueTimeoutSeconds;
+    private final AgentOperationMetrics metrics;
 
     public RuntimeAdmissionReconciler(
             AdmissionReconciliationRepository store,
             AgentAdmissionService admission,
             IdGenerator ids,
             @Value("${FOODMATE_AGENT_QUEUE_TIMEOUT_SECONDS:30}") int queueTimeoutSeconds) {
+        this(store, admission, ids, queueTimeoutSeconds, (AgentOperationMetrics) null);
+    }
+
+    @Autowired
+    public RuntimeAdmissionReconciler(
+            AdmissionReconciliationRepository store,
+            AgentAdmissionService admission,
+            IdGenerator ids,
+            @Value("${FOODMATE_AGENT_QUEUE_TIMEOUT_SECONDS:30}") int queueTimeoutSeconds,
+            ObjectProvider<AgentOperationMetrics> metricsProvider) {
+        this(store, admission, ids, queueTimeoutSeconds, metricsProvider.getIfAvailable());
+    }
+
+    private RuntimeAdmissionReconciler(
+            AdmissionReconciliationRepository store,
+            AgentAdmissionService admission,
+            IdGenerator ids,
+            int queueTimeoutSeconds,
+            AgentOperationMetrics metrics) {
         this.store = store;
         this.admission = admission;
         this.ids = ids;
         this.queueTimeoutSeconds = Math.max(1, queueTimeoutSeconds);
+        this.metrics = metrics;
     }
 
     @Scheduled(fixedDelayString = "${foodmate.runtime.admission.reconcile-ms:1000}")
@@ -42,6 +66,7 @@ public class RuntimeAdmissionReconciler {
         }
         promoteQueuedRuns();
         reconcilePromotedQueueRows();
+        recordAdmissionSnapshot();
         List<AdmissionReconciliationRepository.RunRef> queued =
                 store.findQueueExpired(queueTimeoutSeconds, 20);
         queued.forEach(run -> fail(run, "RUNTIME_QUEUE_TIMEOUT", "Agent 排队超时"));
@@ -52,6 +77,19 @@ public class RuntimeAdmissionReconciler {
         List<AdmissionReconciliationRepository.RunRef> waitingUserExpired =
                 store.findWaitingUserExpired(20);
         waitingUserExpired.forEach(run -> fail(run, "RUNTIME_WAITING_USER_TIMEOUT", "等待用户响应超时"));
+    }
+
+    /** 将 Redis admission 的当前深度写入固定标签指标，便于识别容量和积压趋势。 */
+    private void recordAdmissionSnapshot() {
+        if (metrics == null) return;
+        try {
+            AgentAdmissionService.AdmissionSnapshot snapshot = admission.snapshot();
+            if (snapshot == null) return;
+            metrics.queueDepth("local", "admission", "leased", snapshot.active());
+            metrics.queueDepth("local", "admission", "pending", snapshot.queued());
+        } catch (com.foodmate.shared.runtime.RuntimeException failure) {
+            if (!"RUNTIME_COORDINATION_UNAVAILABLE".equals(failure.code())) throw failure;
+        }
     }
 
     /** JVM 崩溃后不会发送 Redis release 事件；每轮对账回收过期租约，避免排队 Run 依赖无关的后续 release。 */

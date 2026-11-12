@@ -13,6 +13,9 @@ public interface AgentAdmissionService {
     /** 回收过期 Redis 租约，并在没有 release 事件时提升排队 Run。 */
     List<String> promoteQueued();
 
+    /** 返回当前 Redis 准入 active 和 queued 深度，不包含业务标识。 */
+    AdmissionSnapshot snapshot();
+
     void renewActiveLeases();
 
     void requireCoordination();
@@ -23,6 +26,8 @@ public interface AgentAdmissionService {
         ACTIVE,
         QUEUED
     }
+
+    record AdmissionSnapshot(int active, int queued) {}
 
     record Admission(State state, List<String> promotedRunIds) {}
 }

@@ -71,6 +71,24 @@ class M14AdmissionConcurrencyE2ETest {
     }
 
     @Test
+    void snapshotReportsActiveAndQueuedDepthsAfterExpiredEntryCleanup()
+            throws InterruptedException {
+        AgentAdmissionService service = service(1, 1, 2, 1, 1);
+        assertEquals(
+                AgentAdmissionService.State.ACTIVE,
+                service.admit("m14-snapshot-holder", 9110, 10).state());
+        assertEquals(
+                AgentAdmissionService.State.QUEUED,
+                service.admit("m14-snapshot-queued", 9111, 11).state());
+
+        assertEquals(new AgentAdmissionService.AdmissionSnapshot(1, 1), service.snapshot());
+
+        Thread.sleep(Duration.ofMillis(2200));
+
+        assertEquals(new AgentAdmissionService.AdmissionSnapshot(0, 0), service.snapshot());
+    }
+
+    @Test
     void userLimitCountsRunsWhenRunsShareOneSession() {
         AgentAdmissionService service = service(3, 2, 2, 30, 5);
         assertEquals(
