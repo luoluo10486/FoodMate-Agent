@@ -2,6 +2,7 @@ package com.foodmate.application.runtime.admission;
 
 import com.foodmate.application.common.service.AgentOperationMetrics;
 import com.foodmate.application.runtime.port.out.AdmissionReconciliationRepository;
+import com.foodmate.application.runtime.port.out.CancellationRepository;
 import com.foodmate.shared.id.IdGenerator;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
@@ -23,6 +24,8 @@ public class RuntimeAdmissionReconciler {
     private final AgentAdmissionService admission;
     private final IdGenerator ids;
     private final int queueTimeoutSeconds;
+    private final int cancelDrainTimeoutSeconds;
+    private final CancellationRepository cancellations;
     private final AgentOperationMetrics metrics;
 
     public RuntimeAdmissionReconciler(
@@ -30,7 +33,23 @@ public class RuntimeAdmissionReconciler {
             AgentAdmissionService admission,
             IdGenerator ids,
             @Value("${FOODMATE_AGENT_QUEUE_TIMEOUT_SECONDS:30}") int queueTimeoutSeconds) {
-        this(store, admission, ids, queueTimeoutSeconds, (AgentOperationMetrics) null);
+        this(store, admission, ids, queueTimeoutSeconds, 10, null, null);
+    }
+
+    public RuntimeAdmissionReconciler(
+            AdmissionReconciliationRepository store,
+            AgentAdmissionService admission,
+            IdGenerator ids,
+            int queueTimeoutSeconds,
+            ObjectProvider<AgentOperationMetrics> metricsProvider) {
+        this(
+                store,
+                admission,
+                ids,
+                queueTimeoutSeconds,
+                10,
+                null,
+                metricsProvider.getIfAvailable());
     }
 
     @Autowired
@@ -39,8 +58,18 @@ public class RuntimeAdmissionReconciler {
             AgentAdmissionService admission,
             IdGenerator ids,
             @Value("${FOODMATE_AGENT_QUEUE_TIMEOUT_SECONDS:30}") int queueTimeoutSeconds,
-            ObjectProvider<AgentOperationMetrics> metricsProvider) {
-        this(store, admission, ids, queueTimeoutSeconds, metricsProvider.getIfAvailable());
+            ObjectProvider<AgentOperationMetrics> metricsProvider,
+            ObjectProvider<CancellationRepository> cancellationProvider,
+            @Value("${FOODMATE_AGENT_CANCEL_DRAIN_TIMEOUT_SECONDS:10}")
+                    int cancelDrainTimeoutSeconds) {
+        this(
+                store,
+                admission,
+                ids,
+                queueTimeoutSeconds,
+                cancelDrainTimeoutSeconds,
+                cancellationProvider.getIfAvailable(),
+                metricsProvider.getIfAvailable());
     }
 
     private RuntimeAdmissionReconciler(
@@ -48,12 +77,33 @@ public class RuntimeAdmissionReconciler {
             AgentAdmissionService admission,
             IdGenerator ids,
             int queueTimeoutSeconds,
+            int cancelDrainTimeoutSeconds,
+            CancellationRepository cancellations,
             AgentOperationMetrics metrics) {
         this.store = store;
         this.admission = admission;
         this.ids = ids;
         this.queueTimeoutSeconds = Math.max(1, queueTimeoutSeconds);
+        this.cancelDrainTimeoutSeconds = Math.max(1, cancelDrainTimeoutSeconds);
+        this.cancellations = cancellations;
         this.metrics = metrics;
+    }
+
+    RuntimeAdmissionReconciler(
+            AdmissionReconciliationRepository store,
+            AgentAdmissionService admission,
+            IdGenerator ids,
+            int queueTimeoutSeconds,
+            int cancelDrainTimeoutSeconds,
+            CancellationRepository cancellations) {
+        this(
+                store,
+                admission,
+                ids,
+                queueTimeoutSeconds,
+                cancelDrainTimeoutSeconds,
+                cancellations,
+                null);
     }
 
     @Scheduled(fixedDelayString = "${foodmate.runtime.admission.reconcile-ms:1000}")
@@ -77,6 +127,23 @@ public class RuntimeAdmissionReconciler {
         List<AdmissionReconciliationRepository.RunRef> waitingUserExpired =
                 store.findWaitingUserExpired(20);
         waitingUserExpired.forEach(run -> fail(run, "RUNTIME_WAITING_USER_TIMEOUT", "等待用户响应超时"));
+        reconcileCancellationDrain();
+    }
+
+    /** 取消请求超过 drain 窗口仍未收到 Runtime 终态时，收敛 Run 并释放其准入租约。 */
+    private void reconcileCancellationDrain() {
+        if (cancellations == null) return;
+        List<CancellationRepository.PendingCancellation> expired =
+                cancellations.findDrainExpired(cancelDrainTimeoutSeconds, 20);
+        for (CancellationRepository.PendingCancellation cancellation : expired) {
+            boolean failed =
+                    fail(
+                            new AdmissionReconciliationRepository.RunRef(
+                                    cancellation.agentRunId(), cancellation.runId()),
+                            "RUNTIME_CANCEL_DRAIN_TIMEOUT",
+                            "取消等待 Runtime 收敛超时");
+            if (failed) cancellations.markFailed(cancellation.id());
+        }
     }
 
     /** 将 Redis admission 的当前深度写入固定标签指标，便于识别容量和积压趋势。 */
@@ -116,14 +183,15 @@ public class RuntimeAdmissionReconciler {
         }
     }
 
-    protected void fail(AdmissionReconciliationRepository.RunRef run, String code, String message) {
+    protected boolean fail(
+            AdmissionReconciliationRepository.RunRef run, String code, String message) {
         String result = "{\"error_code\":\"" + code + "\",\"message\":\"" + message + "\"}";
         int updated = store.failRun(run.agentRunId(), code, result);
         if (updated == 0) {
             for (String promotedRunId : releaseBestEffort(run.runId())) {
                 store.promoteOutboxes(List.of(promotedRunId));
             }
-            return;
+            return false;
         }
         store.expireDispatches(run.agentRunId());
         store.failOutboxes(run.agentRunId(), code);
@@ -140,6 +208,7 @@ public class RuntimeAdmissionReconciler {
         for (String promotedRunId : releaseBestEffort(run.runId())) {
             store.promoteOutboxes(List.of(promotedRunId));
         }
+        return true;
     }
 
     private List<String> releaseBestEffort(String runId) {

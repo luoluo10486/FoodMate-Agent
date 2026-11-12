@@ -161,7 +161,15 @@ public class LocalStubPersistenceConfig {
                 return List.of();
             }
 
+            public List<PendingCancellation> findDrainExpired(int timeoutSeconds, int limit) {
+                return List.of();
+            }
+
             public int markDispatched(long cancellationId, String transport, String messageId) {
+                throw unavailable();
+            }
+
+            public int markFailed(long cancellationId) {
                 throw unavailable();
             }
         };

@@ -388,3 +388,14 @@ Redis promotion 完成后，Reconciler 以幂等方式调用 PostgreSQL `promote
 
 2026-11-12 验证：应用定向测试 `5/5`、application 全量 `350/350`、真实 Redis `M14AdmissionConcurrencyE2ETest` `11/11` 通过；全量 `verify -Palibaba-code-style` 的 shared `15`、infra `141`（跳过 `24` 个环境依赖测试）、api `100`、bootstrap `64`（跳过 `42` 个环境依赖测试）均通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。Docker Compose 依赖保持 healthy。
 
+## 19. 取消 drain 超时收敛基线增量
+
+本轮提交在 Java 控制面补齐取消 drain 的最终收敛：
+
+- `CancellationRepository.findDrainExpired` 只读取状态为 `requested`、`dispatched`、`acknowledged` 且 Run 仍为非终态的记录；以 `requested_at` 加环境超时作为扫描边界。
+- `RuntimeAdmissionReconciler` 先执行 `failRun(RUNTIME_CANCEL_DRAIN_TIMEOUT)`、dispatch/outbox 失效、`run.failed` SSE outbox 和 Redis release/promotion，再幂等执行 cancellation `markFailed`。`failRun` 已由 boolean 结果区分“本次事务赢得终态”与“其他事务已先裁决”，避免错误覆盖取消记录。
+- 合法 `run.completed`、`run.failed`、`run.cancelled` 事件都会调用 `resolveCancel`；`run.cancel_acknowledged` 仍保持中间态。
+- 未新增 migration；当前实现复用 V4 已有 `requested_at` 和 `failed` 状态。取消 deadline 没有单独落列，生产切换前必须验证配置漂移、消息延迟、Runtime 异常和多实例竞争。
+
+定向证据：`RuntimeAdmissionReconcilerTest` `3/3`，`CancellationMapperContractTest` 与 `V1RuntimeEventMapperContractTest` 共 `4/4` 通过。生产级长稳、跨实例取消竞态和 Broker/Runtime 故障注入仍属于后续门禁。
+

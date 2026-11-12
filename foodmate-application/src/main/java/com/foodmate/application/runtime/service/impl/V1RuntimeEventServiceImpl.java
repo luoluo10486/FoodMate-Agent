@@ -171,7 +171,8 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
         }
         if ("run.cancel_acknowledged".equals(event.eventType())) {
             store.acknowledgeCancel(runId, event.dispatchId());
-        } else if ("run.cancelled".equals(event.eventType())) {
+        } else if (isTerminal(status)) {
+            // 任一合法终态都结束同一 dispatch 的取消意图，避免完成/失败事件留下悬挂 drain。
             store.resolveCancel(runId, event.dispatchId());
         }
         // AgentRun 行锁保证同一个 run 的 SSE stream_seq 严格递增。

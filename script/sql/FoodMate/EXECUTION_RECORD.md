@@ -2864,3 +2864,15 @@
 | Docker 状态 | `docker compose --env-file .env -f docker/compose.yml ps` 显示 Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus healthy；Docker Engine 可用。 |
 | 数据库变更 | 无新增 migration；未执行 DDL、删除、TRUNCATE 或业务数据清理。 |
 | 后续边界 | 生产级长压、多实例容量、Redis 故障注入和长期防饥饿仍需单独验收。 |
+
+## D196 取消 drain 超时收敛（2026-11-12）
+
+| 项目 | 结果 |
+|---|---|
+| 代码范围 | `CancellationRepository`/`CancellationMapper` 增加活动取消 drain 扫描和幂等 `failed` 转换；`RuntimeAdmissionReconciler` 在 `FOODMATE_AGENT_CANCEL_DRAIN_TIMEOUT_SECONDS` 到期后裁决 Run、写入 `run.failed` SSE、失效 dispatch/outbox、释放 Redis permit，并为 queued promotion 补写 outbox。 |
+| 事件收敛 | `V1RuntimeEventServiceImpl` 对 `run.completed`、`run.failed`、`run.cancelled` 等合法终态统一调用 `resolveCancel`；`run.cancel_acknowledged` 保持 `acknowledged` 中间态。 |
+| 数据库变更 | 无新增 migration；复用 V4 `agent_run_cancellations.requested_at` 和既有 `failed` 状态；未执行 DDL、删除、TRUNCATE 或业务数据清理。 |
+| 定向验证 | `mvnw.cmd -B -ntp -pl foodmate-application -am '-Dtest=RuntimeAdmissionReconcilerTest' '-Dsurefire.failIfNoSpecifiedTests=false' test`：`3/3` 通过；`mvnw.cmd -B -ntp -pl foodmate-infra -am '-Dtest=CancellationMapperContractTest,V1RuntimeEventMapperContractTest' '-Dsurefire.failIfNoSpecifiedTests=false' test`：`4/4` 通过。 |
+| 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：shared `15`、application `351`、infra `144`（`24` 个环境依赖测试跳过）、api `100`、bootstrap `64`（`42` 个环境依赖测试跳过）；Spotless、Alibaba Checkstyle、ArchUnit 均通过；`git diff --check` 无输出。 |
+| Docker 状态 | `docker compose --env-file .env -f docker/compose.yml ps` 显示 Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus（含 etcd/minio）均为 healthy。 |
+| 后续边界 | 取消 deadline 目前以 `requested_at` 加环境超时计算，尚未单独落列；生产消息延迟、Runtime 进程异常、多实例竞态、Broker 故障注入和长稳仍需 staging/production 验收。 |

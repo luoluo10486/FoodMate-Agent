@@ -8,9 +8,11 @@ import static org.mockito.Mockito.when;
 
 import com.foodmate.application.common.service.AgentOperationMetrics;
 import com.foodmate.application.runtime.port.out.AdmissionReconciliationRepository;
+import com.foodmate.application.runtime.port.out.CancellationRepository;
 import com.foodmate.shared.id.IdGenerator;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -86,5 +88,37 @@ class RuntimeAdmissionReconcilerTest {
                                 "queue_depth")
                         .gauge()
                         .value());
+    }
+
+    @Test
+    void cancellationDrainTimeoutFailsRunBeforeMarkingCancellationFailed() {
+        AdmissionReconciliationRepository store = mock(AdmissionReconciliationRepository.class);
+        AgentAdmissionService admission = mock(AgentAdmissionService.class);
+        CancellationRepository cancellations = mock(CancellationRepository.class);
+        IdGenerator ids = mock(IdGenerator.class);
+        when(cancellations.findDrainExpired(10, 20))
+                .thenReturn(
+                        List.of(
+                                new CancellationRepository.PendingCancellation(
+                                        7L,
+                                        "42",
+                                        "cancel-42",
+                                        "dispatch-42",
+                                        1,
+                                        "sha256:cancel",
+                                        "user_requested",
+                                        Instant.now().minusSeconds(11))));
+        when(store.failRun(eq(42L), eq("RUNTIME_CANCEL_DRAIN_TIMEOUT"), anyString())).thenReturn(1);
+        when(store.nextSseSequence(42L)).thenReturn(1L);
+        when(admission.releaseAndPromote("42")).thenReturn(List.of());
+
+        RuntimeAdmissionReconciler reconciler =
+                new RuntimeAdmissionReconciler(store, admission, ids, 30, 10, cancellations);
+
+        reconciler.reconcile();
+
+        verify(store).failRun(eq(42L), eq("RUNTIME_CANCEL_DRAIN_TIMEOUT"), anyString());
+        verify(cancellations).markFailed(7L);
+        verify(admission).releaseAndPromote("42");
     }
 }

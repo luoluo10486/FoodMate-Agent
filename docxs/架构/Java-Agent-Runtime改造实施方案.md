@@ -907,3 +907,14 @@ $env:JAVA_HOME='C:\Program Files\Microsoft\jdk-21.0.9.10-hotspot'
 6. 提交说明中的验证结果与实际命令输出一致。
 
 任何门禁失败都不提交为阶段完成；先修复问题，再重新运行对应门禁。
+
+## 19. 取消 drain 超时收敛迭代（2026-11-12）
+
+本轮针对取消请求长时间停留在 `requested`、`dispatched` 或 `acknowledged` 的缺口，补齐 Java 控制面的 drain 对账：
+
+- `CancellationRepository` 增加活动取消扫描和幂等 `failed` 转换；infra Mapper 以 `requested_at`、`FOODMATE_AGENT_CANCEL_DRAIN_TIMEOUT_SECONDS` 和 Run 非终态过滤候选，不新增表或字段。
+- `RuntimeAdmissionReconciler` 在同一 PostgreSQL 事务中先用 `RUNTIME_CANCEL_DRAIN_TIMEOUT` 裁决 Run 为 `failed`，写入 `run.failed` SSE outbox，失效 active dispatch/outbox，再释放 Redis admission 并补写 queued promotion outbox；只有本事务成功裁决 Run 后才标记 cancellation 为 `failed`，避免与 Runtime 终态事件反向覆盖。
+- `V1RuntimeEventServiceImpl` 对 `run.completed`、`run.failed`、`run.cancelled` 和其它合法终态统一收敛同一 dispatch 的取消记录；`run.cancel_acknowledged` 仍只推进到 `acknowledged`。
+- 取消超时使用现有 `requested_at` 作为起点，避免重复迁移；当前 Run 级 TimeoutSnapshot 尚未把取消 deadline 单独落列，生产配置变更需通过 staging 重启和故障注入验证后再放量。
+
+新增 `RuntimeAdmissionReconcilerTest` 超时裁决顺序测试，以及 Cancellation/V1 Runtime Mapper 契约测试。定向验证：application `RuntimeAdmissionReconcilerTest` `3/3`，infra 取消与事件 Mapper 契约测试 `4/4` 通过；全量 `verify -Palibaba-code-style` 的 shared `15`、application `351`、infra `144`（跳过 `24` 个环境依赖测试）、api `100`、bootstrap `64`（跳过 `42` 个环境依赖测试）通过，Spotless、Alibaba Checkstyle、ArchUnit 通过；Docker Compose 中 Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus 均为 healthy。生产级消息延迟、Runtime 进程异常、多实例竞争和取消 drain 长稳仍需 staging/production 单独验收。
