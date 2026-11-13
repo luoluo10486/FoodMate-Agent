@@ -2934,3 +2934,15 @@
 | Docker/readiness | Java 镜像 Maven `package` 构建成功；重建后 `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus 保持 healthy，`rocketmq-init` 为 `Exited (0)`；`/actuator/health/readiness` 顶层为 `UP`，PostgreSQL、MinIO、Redis、RocketMQ 均为 `UP`。 |
 | 数据与费用边界 | 无新增数据库迁移，未删除 PostgreSQL/Redis 数据卷，未执行 `FLUSHDB`；真实付费 Chat、Embedding、SQL Agent 门禁按授权继续跳过，未产生供应商费用。 |
 | 后续边界 | 生产 Redis 主从切换、网络分区、进程强杀后的跨节点长稳以及 staging/production 容量参数仍需单独验收。 |
+
+## D202 双 Java 实例准入与 AgentRun 恢复门禁（2026-11-13）
+
+| 项目 | 结果 |
+|---|---|
+| 代码范围 | `script/local/m1-6-dual-jvm.ps1` 增加显式 `-EnableAdmission -IncludeAgentRun` 门禁；AgentRun 场景使用 RocketMQ 正式 Topic/Consumer Group，两个宿主 JVM 共享 PostgreSQL、Redis 和 Java Runtime 状态；新增 `script/local/m1-6-dual-jvm.tests.ps1` 契约测试。 |
+| 双 JVM 结果 | `Workers=2`、`RequestsPerWorker=4`：总读取 `8`、成功 `8`、错误率 `0%`、吞吐 `4.646 req/s`、P50/P95/P99 `24.814/210.198/285.401 ms`；跨实例会话读取和 `18080` 重启后 PostgreSQL 回读均通过。 |
+| AgentRun 结果 | `18080`、`18081` 各创建一条 `1 + 1` Run，初始状态均为 `active`，终态均为 `completed`；重启 `18080` 后第一条 Run 回读状态为 `completed`。 |
+| 契约/规范验证 | `m1-6-dual-jvm.tests.ps1` 输出 `m1_6_dual_jvm_contract=passed`；PowerShell AST 解析通过；`mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `355`、Infrastructure `146`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 通过。 |
+| Docker/准入收尾 | Redis `foodmate:agent:admission:active` 和 `foodmate:agent:admission:queue` 均为 `0`；Compose 中 Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus healthy；readiness 顶层为 `UP`，PostgreSQL、MinIO、Redis、RocketMQ 均为 `UP`。 |
+| 数据与费用边界 | 测试账号在脚本 finally 中软删除；无新增数据库迁移，未删除数据卷，未执行 `FLUSHDB`；未发起真实付费 Chat、Embedding 或 SQL Agent 请求，未产生供应商费用。 |
+| 后续边界 | 证据仅覆盖本机单节点 Docker 和有限双 JVM/AgentRun 恢复，不代表生产跨节点容量、Broker 故障切换、网络分区、长时间稳定性或正式发布回滚。 |

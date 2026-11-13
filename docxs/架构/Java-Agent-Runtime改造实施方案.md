@@ -8,7 +8,7 @@
 - Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均有契约测试；deterministic Runtime 节点及用量事件也已通过 HTTP/RocketMQ 持久化闭环。2026-11-12 已获授权并完成 Chat、Embedding 真实 provider smoke；本轮继续收敛模型节点 deadline 与失败终态事件顺序，并补充失败用量契约测试。
 - Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke、memory backend 和 Milvus backend 下的管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；2026-11-12 已完成 `qwen3-embedding-0.6b` 真实 Embedding provider smoke，Chat 真实 smoke 同步通过。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
-- Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；Redis admission 已补齐过期租约恢复、深度快照、终态竞态补偿和可复核的多实例/长压门禁；M1-6 本地 PostgreSQL、Redis、RocketMQ 和 Java Runtime 重启矩阵已验证 Java readiness、业务会话和队列基线恢复；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。当前已完成一次隔离 PostgreSQL 备份恢复演练并通过只读结构校验，并补齐 Java readiness 的 PostgreSQL、Redis、MinIO 和 RocketMQ 依赖门禁；生产级故障注入、跨节点长稳、staging/production 参数验收和生产备份恢复仍需独立执行。
+- Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；Redis admission 已补齐过期租约恢复、深度快照、终态竞态补偿和可复核的多实例/长压门禁；M1-6 本地 PostgreSQL、Redis、RocketMQ 和 Java Runtime 重启矩阵已验证 Java readiness、业务会话和队列基线恢复，并新增双 Java 实例共享 Redis admission、RocketMQ Runtime 状态和重启后 AgentRun 回读门禁；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。当前已完成一次隔离 PostgreSQL 备份恢复演练并通过只读结构校验，并补齐 Java readiness 的 PostgreSQL、Redis、MinIO 和 RocketMQ 依赖门禁；生产级故障注入、跨节点长稳、staging/production 参数验收和生产备份恢复仍需独立执行。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1189,3 +1189,30 @@ curl.exe -fsS http://localhost:8080/actuator/health/readiness
 结果：流量入口契约和 AST 通过；首次使用会触发 `food_log_writer` 确认边界的提示未计入通过，改为 `1 + 1` 后重跑成功，最新采样完成 `155` 次操作（`117` 次 AgentRun、`38` 次 Proposal），`unexpected_errors=0`，业务结果为成功 `122`、拒绝 `4`、失败 `10`、superseded `9`，重复投递 `15`、重复副作用 `0`。可排空队列 `queue_delta=0`，最终 drained，队列峰值较基线增加 `2`；SSE replay 保留量不计入可排空队列。应用层测试 `4/4`、真实 Redis E2E `13/13` 通过；全量 verify 的 Shared `15`、Application `355`、Infrastructure `146`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。Docker 镜像构建的 Maven `package` 成功，重建后的 Docker Compose 服务 healthy，readiness 顶层为 `UP`，PostgreSQL、MinIO、Redis、RocketMQ 均为 `UP`，`rocketmq-init` 以 `Exited (0)` 收敛。
 
 本轮无新增数据库迁移，未删除 PostgreSQL/Redis 数据卷，未执行 `FLUSHDB`，未发起真实付费 Chat、Embedding 或 SQL Agent 请求；真实付费门禁按当前授权继续跳过。生产 Redis 主从切换、网络分区、进程强杀后的跨节点长稳和 staging/production 容量参数仍需单独验收。
+
+## 32. 双 Java 实例准入与 AgentRun 恢复门禁（2026-11-13）
+
+本轮将既有双 JVM 会话读取脚本扩展为可显式开启的 Java Runtime 多实例门禁，验证两个独立宿主 JVM 共享 PostgreSQL、Redis admission、RocketMQ Runtime 消费组和持久化 AgentRun 状态。
+
+本轮提交说明为 `test(ops): 增加双Java实例恢复门禁`，最终提交 ID 以 Git 历史为准。
+
+- `m1-6-dual-jvm.ps1` 默认行为保持为跨实例会话读取和单 JVM 重启回读；只有同时传入 `-EnableAdmission -IncludeAgentRun` 才开启 Redis admission 和 AgentRun 场景，避免普通读基线改变容量状态。
+- AgentRun 场景使用已初始化的 RocketMQ Topic/Consumer Group 和无副作用 `1 + 1` 提示，两个 JVM 分别创建一条 Run，等待两个 Run 进入 `completed`，强杀并重启 `18080` 后重新读取会话和 Run 终态；脚本拒绝接管外部占用端口，并等待自身 JVM 退出后再释放端口。
+- readiness 预检统一解析 UTF-8 响应体，新增 `m1-6-dual-jvm.tests.ps1` 对参数、RocketMQ 传输切换、admission 显式开关、终态断言、端口保护和数据破坏命令进行 AST/契约校验。
+
+本轮验证命令：
+
+```powershell
+pwsh -NoProfile -File script/local/m1-6-dual-jvm.tests.ps1
+pwsh -NoProfile -Command '$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile(''script/local/m1-6-dual-jvm.ps1'',[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count -gt 0){$errors | ForEach-Object { $_.Message }; exit 1}; Write-Output ''m1_6_dual_jvm_ast=passed'''
+pwsh -NoProfile -File script/local/m1-6-dual-jvm.ps1 -Workers 2 -RequestsPerWorker 4 -EnableAdmission -IncludeAgentRun -AgentRunTimeoutSeconds 120
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+docker exec foodmate-redis sh -c "redis-cli --no-auth-warning zcard foodmate:agent:admission:active && redis-cli --no-auth-warning zcard foodmate:agent:admission:queue"
+docker compose --env-file .env -f docker/compose.yml ps
+Invoke-RestMethod http://127.0.0.1:8080/actuator/health/readiness
+```
+
+结果：双 JVM 门禁输出 `8/8` 读取成功、错误率 `0%`、吞吐 `4.646 req/s`、P50/P95/P99 为 `24.814/210.198/285.401 ms`；两个端口创建的 AgentRun 初始状态均为 `active`，终态均为 `completed`，重启 `18080` 后第一条 Run 仍为 `completed`。M1-6 双 JVM 契约和 AST 均通过；全量 verify 的 Shared `15`、Application `355`、Infrastructure `146`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。脚本结束后 Redis active/queue permit 均为 `0`；Docker Compose 服务保持 healthy，readiness 顶层为 `UP`，PostgreSQL、MinIO、Redis、RocketMQ 均为 `UP`。
+
+本轮没有新增数据库迁移，未删除 PostgreSQL/Redis 数据卷，未执行 `FLUSHDB`，未发起真实付费 Chat、Embedding 或 SQL Agent 请求；真实付费门禁按当前授权继续跳过。该结果是本机单节点 Docker、双宿主 JVM、有限读取和两条确定性 AgentRun 的恢复证据，不代表生产跨节点容量、Broker 故障切换或长时间稳定性。
