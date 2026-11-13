@@ -2957,3 +2957,16 @@
 | Docker/准入收尾 | Compose 中 Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus healthy；readiness 顶层为 `UP`，PostgreSQL、MinIO、Redis、RocketMQ 均为 `UP`；Redis `foodmate:agent:admission:active` 和 `foodmate:agent:admission:queue` 均为 `0`。 |
 | 数据与费用边界 | 测试账号按脚本 finally 软删除；无新增数据库迁移，未删除数据卷，未执行 `FLUSHDB`；未发起真实付费 Chat、Embedding 或 SQL Agent 请求。 |
 | 后续边界 | 本轮只验证本机单容器 Java 重启和报告退出码硬门禁，不代表生产网络分区、跨节点 Broker 切换、长时间稳定性或 staging/production 容量参数。 |
+
+## D204 M1-6 完整故障矩阵执行与恢复证据（2026-11-13）
+
+| 项目 | 结果 |
+|---|---|
+| 场景范围 | Java、PostgreSQL、Redis、RocketMQ Broker/NameServer 重启；Outbox ACK 丢失、Inbox 提交后 ACK 丢失、重复 Proposal、重复 Event、SSE `Last-Event-ID` 回放，共 `9` 个场景，AgentRun 使用确定性 `1 + 1` 提示。 |
+| 重启恢复 | Java `21.756s`、PostgreSQL `12.506s`、Redis `12.226s`、RocketMQ `49.431s` 恢复；每个场景业务会话回读成功，五类可排空队列 `queue_delta` 均为 `0`，`queue_baseline_unchanged=true`。 |
+| ACK/幂等 | Outbox 重发 `1` 次，事件和 assistant 消息计数不变；Inbox 重投被识别为 duplicate，`processing_status=applied`、`applied_at` 不变；重复 Proposal/Event 均复用既有事实，重复副作用均为 `0`。 |
+| SSE/硬门禁 | SSE `sse_gap_count=0`、`sse_duplicate_terminal_count=0`、`sse_duplicate_count=0`；完整矩阵报告 `gate_status=passed`、`gate_failures=[]`，脚本退出码 `0`。 |
+| 规范验证 | `m1_6_fault_matrix_contract=passed`、`m1_6_fault_matrix_ast=passed`；全量 `verify -Palibaba-code-style`、Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 通过。 |
+| Docker/准入收尾 | Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus healthy；readiness 顶层为 `UP`，四项依赖均为 `UP`；Redis active/queue permit 均为 `0`。 |
+| 数据与费用边界 | 测试账号按脚本 finally 软删除；未新增迁移、删除数据卷或执行 `FLUSHDB`；未发起真实付费 Chat、Embedding 或 SQL Agent 请求。 |
+| 后续边界 | 证据覆盖本机单节点 Docker 的受控重启和消息事实重放，不代表生产网络分区、跨节点 Broker 切换、长时间稳定性或正式发布回滚。 |
