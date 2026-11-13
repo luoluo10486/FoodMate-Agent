@@ -121,6 +121,9 @@ if ($scriptText -notmatch 'function New-CompletedAgentRun') {
 if ($scriptText -notmatch 'New-CompletedAgentRun\s+\$probe\s+\$JavaBaseUrl') {
     throw "Each AgentRun fault scenario must acquire a fresh completed Run"
 }
+if ($scriptText -notmatch 'prompt\s*=\s*"1 \+ 1"') {
+    throw "AgentRun fault probe must use the automatic calculator prompt"
+}
 if ($scriptText -notmatch 'ack_lost_after_commit') {
     throw "Inbox no-ACK probe must identify the committed-transaction/ack-loss fault model"
 }

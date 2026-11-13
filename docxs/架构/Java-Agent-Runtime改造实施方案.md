@@ -1009,3 +1009,26 @@ pwsh -NoProfile -File script/local/m1-6-traffic-recovery.tests.ps1
 ```
 
 结果：Java Runtime 恢复耗时 `20.17s`，PostgreSQL `12.64s`，RocketMQ broker/name server `38.77s`；三项最终状态均为 `recovered`，readiness 均返回 HTTP `200` 或容器 `healthy`，临时会话均可读取，`queue_baseline_unchanged=true`、`queue_drained=true` 且五类可排空队列增量均为 `0`，重复副作用为 `0`。该矩阵只证明本机单实例重启恢复，不覆盖生产集群切换、网络分区、ACK 丢失长稳、备份恢复或 staging/production 容量参数。
+
+## 25. M1-6 AgentRun ACK/重放故障闭环与 Docker socket 恢复迭代（2026-11-13）
+
+本轮修正 AgentRun 故障探针的 Run 创建提示。已登录 Run 的授权上下文默认带有 food-log 和 meal-plan 写权限，普通自然语言提示会稳定路由到需要确认的 `record` 工具，不能作为自动故障探针；`m1-6-fault-matrix.ps1` 改用 `1 + 1` 计算表达式，固定走无需人工确认的 calculator 路径。契约测试新增该提示约束，`New-CompletedAgentRun` 只有在真实 `completed` 终态后才返回。
+
+本轮执行命令：
+
+```powershell
+pwsh -NoProfile -File script/local/m1-6-fault-matrix.tests.ps1
+pwsh -NoProfile -Command '$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile(''script/local/m1-6-fault-matrix.ps1'',[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count -gt 0){$errors | ForEach-Object { $_.Message }; exit 1}; Write-Output ''m1_6_fault_matrix_ast=passed'''
+pwsh -NoProfile -File script/local/m1-6-fault-matrix.ps1 -Scenario outbox-ack-lost -Execute -IncludeAgentRun -Confirm:$false -RecoveryTimeoutSeconds 180
+pwsh -NoProfile -File script/local/m1-6-fault-matrix.ps1 -Scenario inbox-not-ack -Execute -IncludeAgentRun -Confirm:$false -RecoveryTimeoutSeconds 180
+pwsh -NoProfile -File script/local/m1-6-fault-matrix.ps1 -Scenario duplicate-event -Execute -IncludeAgentRun -Confirm:$false -RecoveryTimeoutSeconds 180
+pwsh -NoProfile -File script/local/m1-6-fault-matrix.ps1 -Scenario sse-last-event-id -Execute -IncludeAgentRun -Confirm:$false -RecoveryTimeoutSeconds 180
+$env:JAVA_HOME='C:\Program Files\Microsoft\jdk-21.0.9.10-hotspot'
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+docker compose --env-file .env -f docker/compose.yml ps
+```
+
+结果：契约测试和 PowerShell AST 检查通过。Outbox ACK 丢失场景在 `3.116s` 内完成重发，`send_attempts` 从 `1` 增至 `2`，事件和 assistant 消息均未重复；Inbox 提交后 ACK 丢失场景在 `2.131s` 内完成重复投递，`processing_status` 始终为 `applied`、`applied_at` 不变，重复副作用为 `0`；重复事件被 Inbox 幂等识别并复用；SSE `Last-Event-ID` 回放 `sse_gap_count=0`、`sse_duplicate_terminal_count=0`、`sse_duplicate_count=0`。四个场景的 `queue_baseline_unchanged=true`、`queue_drained=true`，均未新增可排空队列积压。全量 `verify -Palibaba-code-style` 通过：Shared `15`、Application `354`、Infrastructure `145`（跳过 `25` 个环境依赖测试）、API `100`、Bootstrap `64`（跳过 `42` 个环境依赖测试），Spotless、Alibaba Checkstyle 和 ArchUnit 均通过；Compose 业务服务保持 healthy。本轮按要求未执行真实付费 SQL Agent 门禁。
+
+Docker Desktop 恢复过程中确认故障来自启动残留的 AF_UNIX socket ReparsePoint：`Docker/run/dockerInference`、`docker-secrets-engine/engine.sock` 和 `Docker/run/userAnalyticsOtlpHttp.sock`。在确认 backend 已退出后，通过 WSL 仅解除这些临时 socket，并把旧 `docker-secrets-engine` 目录保留为带时间戳的 `codex-stale` 备份；未删除 `docker_data.vhdx`、命名卷或执行 Factory Reset。Docker Engine `28.5.1` 已恢复为 `running`，FoodMate、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus 均为 healthy。RocketMQ 一次性初始化容器的重复 `mqadmin` 查询仍可能长时间保持 `running`，本轮在依赖健康后使用 `docker compose ... up -d --no-deps foodmate` 恢复 Java 容器；该初始化脚本的退出收敛需单独作为运维改进项验收。

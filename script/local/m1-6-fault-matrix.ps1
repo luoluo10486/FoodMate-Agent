@@ -311,7 +311,9 @@ function Invoke-DuplicateProposal([object]$probe, [string]$baseUrl) {
 
 function New-AgentRun([object]$probe, [string]$baseUrl) {
     $response = Invoke-Json $probe.context "POST" "$baseUrl/api/chat/runs" @{
-        prompt = "M1-6 fault matrix recovery probe"
+        # Authenticated Runs carry food-log authorization; a calculator expression keeps this
+        # infrastructure probe on the automatic, no-confirmation Runtime path.
+        prompt = "1 + 1"
         session_id = $probe.session_id
     } @{ "X-CSRF-Token" = $probe.csrf }
     $runId = [string]$response.data.run_id
