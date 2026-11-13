@@ -30,6 +30,26 @@ class LocalActuatorMetricsConfigurationTest {
     }
 
     @Test
+    void readinessGroupIncludesFoodMateDependencyProbe() throws IOException {
+        List<PropertySource<?>> sources =
+                new YamlPropertySourceLoader()
+                        .load("application", new ClassPathResource("application.yml"));
+
+        assertThat(sources).isNotEmpty();
+        PropertySource<?> properties = sources.get(0);
+        assertThat(properties.getProperty("management.endpoint.health.group.readiness.include"))
+                .isEqualTo("readinessState,foodmateReadiness");
+        assertThat(
+                        properties.getProperty(
+                                "management.endpoint.health.group.readiness.show-components"))
+                .isEqualTo("always");
+        assertThat(
+                        properties.getProperty(
+                                "management.endpoint.health.group.readiness.show-details"))
+                .isEqualTo("always");
+    }
+
+    @Test
     void uploadContainerLimitMatchesKnowledgeBatchContract() throws IOException {
         List<PropertySource<?>> sources =
                 new YamlPropertySourceLoader()

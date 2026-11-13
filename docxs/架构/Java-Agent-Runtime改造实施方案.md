@@ -8,7 +8,7 @@
 - Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均有契约测试；deterministic Runtime 节点及用量事件也已通过 HTTP/RocketMQ 持久化闭环。2026-11-12 已获授权并完成 Chat、Embedding 真实 provider smoke；本轮继续收敛模型节点 deadline 与失败终态事件顺序，并补充失败用量契约测试。
 - Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke、memory backend 和 Milvus backend 下的管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；2026-11-12 已完成 `qwen3-embedding-0.6b` 真实 Embedding provider smoke，Chat 真实 smoke 同步通过。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
-- Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；Redis admission 已补齐过期租约恢复、深度快照、终态竞态补偿和可复核的多实例/长压门禁；M1-6 本地 PostgreSQL、Redis、RocketMQ 和 Java Runtime 重启矩阵已验证 Java readiness、业务会话和队列基线恢复；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。当前已完成一次隔离 PostgreSQL 备份恢复演练并通过只读结构校验；生产级故障注入、跨节点长稳、staging/production 参数验收和生产备份恢复仍需独立执行。
+- Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；Redis admission 已补齐过期租约恢复、深度快照、终态竞态补偿和可复核的多实例/长压门禁；M1-6 本地 PostgreSQL、Redis、RocketMQ 和 Java Runtime 重启矩阵已验证 Java readiness、业务会话和队列基线恢复；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。当前已完成一次隔离 PostgreSQL 备份恢复演练并通过只读结构校验，并补齐 Java readiness 的 PostgreSQL、Redis、MinIO 和 RocketMQ 依赖门禁；生产级故障注入、跨节点长稳、staging/production 参数验收和生产备份恢复仍需独立执行。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1082,3 +1082,37 @@ git diff --check
 ```
 
 结果：备份/恢复契约测试通过；备份创建、隔离库恢复和 `validation.sql` 校验均返回成功，恢复库存在性查询为 `0`，Java `foodmate` 与 PostgreSQL 均为 `healthy`。本轮只证明当前开发机和当前数据库版本的可恢复性，不代表 staging/production 备份策略、跨节点灾备、RPO/RTO 或正式发布回滚已完成。
+
+## 28. Java readiness 依赖门禁迭代（2026-11-13）
+
+本轮补齐 Java-only 运行时的依赖级 readiness 证据，避免 `/actuator/health` 仅返回进程存活状态而掩盖关键基础设施不可用。
+
+本轮提交说明为 `feat(ops): 补齐Java就绪依赖门禁`，最终提交 ID 以 Git 历史为准。
+
+- 新增 `FoodMateReadinessHealthIndicator`，固定检查 PostgreSQL `SELECT 1` 和 MinIO 业务 bucket；当 `foodmate.runtime.admission.enabled=true` 时检查 Redis `PING`，当 transport 为 `rocketmq` 时检查 command Topic 是否存在可发布队列。未启用的 Redis/RocketMQ 依赖明确返回 `SKIPPED`。
+- readiness 组固定包含 `readinessState,foodmateReadiness`，组件详情只允许 `UP`、`DOWN`、`SKIPPED`，不输出异常正文、连接地址、密码或其他 Secret。基础设施 Bean 使用 `ObjectProvider`，生产环境缺失依赖会让 readiness 为 `DOWN`，`local-stub` 上下文仍可加载。
+- `docker/compose.yml` 健康检查改为匹配 readiness JSON 顶层 `{"status":"UP"}`，不会因嵌套组件包含 `UP` 而误判整体健康。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am '-Dtest=FoodMateReadinessHealthIndicatorTest,LocalActuatorMetricsConfigurationTest,FoodMateApplicationTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+$env:JAVA_HOME='C:\Program Files\Microsoft\jdk-21.0.9.10-hotspot'
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+docker compose --env-file .env -f docker/compose.yml build foodmate
+docker compose --env-file .env -f docker/compose.yml up -d --force-recreate foodmate
+docker compose --env-file .env -f docker/compose.yml ps foodmate postgres redis rocketmq-broker minio
+curl.exe -fsS http://localhost:8080/actuator/health/readiness
+curl.exe -fsS http://localhost:8080/actuator/health
+git diff --check
+```
+
+结果：readiness 定向测试 `7/7` 通过；全量 `verify -Palibaba-code-style` 通过，Shared `15`、Infrastructure `145`（跳过 `25` 个环境依赖测试）、API `100`、Bootstrap `68`（跳过 `42` 个环境依赖测试），Spotless、Alibaba Checkstyle 和 ArchUnit 均通过。Docker 镜像构建成功，`foodmate`、PostgreSQL、Redis、RocketMQ Broker 和 MinIO 均为 `healthy`；实际 readiness 返回：
+
+```json
+{"status":"UP","components":{"foodmateReadiness":{"status":"UP","details":{"postgresql":"UP","minio":"UP","redis":"UP","rocketmq":"UP"}},"readinessState":{"status":"UP"}}}
+```
+
+本轮未新增数据库迁移，未修改业务数据、数据卷或 Flyway history；真实付费 SQL Agent 门禁按当前授权继续跳过。

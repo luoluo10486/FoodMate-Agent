@@ -50,6 +50,11 @@ management:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          include: readinessState,foodmateReadiness
+          show-components: always
+          show-details: always
 
 foodmate:
   storage:

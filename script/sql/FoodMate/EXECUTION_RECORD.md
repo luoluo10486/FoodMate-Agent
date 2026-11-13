@@ -2888,3 +2888,14 @@
 | 数据边界 | 未修改源库、Compose 数据卷、Flyway history 或业务表；未执行 TRUNCATE、迁移回滚、真实 Chat/Embedding/SQL Agent 请求。 |
 | 容器状态 | Java `foodmate` 与 PostgreSQL `postgres` 服务均为 `healthy`；真实付费门禁按授权选择继续跳过。 |
 | 后续边界 | 当前证据只覆盖本机单节点逻辑备份恢复；生产备份保管、RPO/RTO、跨节点灾备、staging/production 参数和正式发布回滚仍需单独验收。 |
+
+## D198 Java readiness 依赖门禁（2026-11-13）
+
+| 项目 | 结果 |
+|---|---|
+| 代码范围 | `FoodMateReadinessHealthIndicator`、Actuator readiness 组配置、Compose 健康检查和对应单元/配置测试；无数据库迁移。 |
+| Readiness 契约 | PostgreSQL `SELECT 1`、MinIO bucket 必检；Redis 在 admission 开启时检查 `PING`；RocketMQ transport 开启时检查 command Topic 可发布队列；未启用依赖返回 `SKIPPED`。 |
+| 定向验证 | `FoodMateReadinessHealthIndicatorTest`、`LocalActuatorMetricsConfigurationTest`、`FoodMateApplicationTest` 合计 `7/7` 通过。 |
+| 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 成功；Spotless、Alibaba Checkstyle、ArchUnit 通过；Infrastructure `145`（跳过 `25` 个环境依赖测试），Bootstrap `68`（跳过 `42` 个环境依赖测试）。 |
+| Docker 验证 | 镜像构建成功；`foodmate`、PostgreSQL、Redis、RocketMQ Broker、MinIO 均为 `healthy`；readiness 顶层 `status=UP`，四项依赖详情均为 `UP`。 |
+| 数据与费用边界 | 未修改业务数据、数据卷、Flyway history 或数据库结构；真实付费 SQL Agent 门禁按授权继续跳过。 |

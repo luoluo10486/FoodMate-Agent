@@ -48,6 +48,8 @@ Invoke-WebRequest http://localhost:8080/actuator/health/readiness
 Invoke-WebRequest http://localhost:8080/actuator/health/readiness
 ```
 
+readiness 组包含 `readinessState` 和 `foodmateReadiness`：PostgreSQL 与 MinIO 始终检查；开启 Redis admission 时检查 Redis `PING`；使用 RocketMQ transport 时检查 command Topic 的可发布队列。未启用的依赖显示为 `SKIPPED`，已启用依赖不可用时顶层 `status` 为 `DOWN`。Compose 健康检查只接受响应顶层 `status=UP`。
+
 Java Runtime 的 planner、composer、eval 和 SQL 只复用 Java 模型治理路由；默认使用 deterministic provider。要启用真实 LLM，请在被忽略的根目录 `.env` 中设置 `FOODMATE_DOCKER_MODEL_HTTP_ENABLED=true`、provider/model、端点、API Key 和已审计价格配置。宿主机的同名非 Docker 变量不会自动进入容器，容器也不会从源码或镜像读取凭据。
 
 应用容器不会自动执行数据库迁移。启动前应确认 V16-V29 已按 `script/sql/FoodMate` 的顺序实际执行，启动后检查 Java readiness，以及应用日志中的 Outbox/Runtime/Knowledge Worker 状态。修改 Java 源码后必须重新执行 `up -d --build foodmate`，仅重启不会更新镜像内容。停止时使用 `docker compose ... down` 保留数据卷，除非明确需要销毁本地卷并另行确认。

@@ -341,7 +341,7 @@ services:
     ports:
       - "${FOODMATE_APP_PORT:-8080}:8080"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health/readiness | grep -q 'UP'"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health/readiness | grep -q '^\\{\"status\":\"UP\"'"]
       interval: 10s
       timeout: 5s
       retries: 18
