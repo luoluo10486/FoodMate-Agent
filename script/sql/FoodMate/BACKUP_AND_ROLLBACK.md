@@ -30,3 +30,11 @@
 - V1 基线回滚会删除全部 FoodMate 表及数据，只能用于废弃环境或经确认的灾备恢复，不得用于生产故障处置。
 - 增量变更优先使用对应的、经评审的反向 SQL；禁止手工修改 Flyway history 或直接删除迁移记录。
 - 回滚后重新执行 `validation.sql`，在 `EXECUTION_RECORD.md` 追加回滚人、时间、结果和恢复验证。
+
+## 最近一次本地恢复演练
+
+2026-11-13 在 Docker PostgreSQL 16 上完成隔离恢复演练：源库 `FoodMate` 备份为
+`backups/codex_local_java_only_restore_20261113.dump`，文件大小 `2,011,368` bytes，
+SHA-256 为 `27c7530568d60bf2837e823735fc582bd0159f290011f03302dbe4bf5fdcb425`；恢复到
+`FoodMateRestore_Codex20261113` 后执行 `validation.sql` 成功，随后删除恢复库并确认不存在。
+该记录只证明本机当前版本的逻辑备份恢复，不代表生产 RPO/RTO、跨节点灾备或正式发布回滚已验收。

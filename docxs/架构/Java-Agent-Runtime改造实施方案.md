@@ -8,7 +8,7 @@
 - Phase 3 模型和成本治理：已完成 deterministic 端口、OpenAI-compatible HTTP provider，以及 Runtime planner/composer/eval 模型节点迭代。deterministic 提交说明为 `feat(model): 增加Java模型端口与预算治理`；HTTP 迭代提交说明为 `feat(model): 接入HTTP模型Provider与容错治理`；Runtime 模型节点迭代提交 `7a8ed889`，提交说明为 `feat(runtime): 接入受治理模型节点`；checkpoint 模型累计用量恢复随可靠性迭代提交 `ec5d923b` 固化。Chat/Embedding 端口、价格审计、单 Run 预算、HTTP deadline、重试、fallback、熔断、模型节点输出校验和 `run.model_usage` 发布均有契约测试；deterministic Runtime 节点及用量事件也已通过 HTTP/RocketMQ 持久化闭环。2026-11-12 已获授权并完成 Chat、Embedding 真实 provider smoke；本轮继续收敛模型节点 deadline 与失败终态事件顺序，并补充失败用量契约测试。
 - Phase 4 RAG 和知识 Worker：实现已完成，提交说明为 `feat(rag): 迁移知识索引与检索Worker`。Java Worker 已覆盖 Tika 文档解析、Markdown 分块、Embedding 批处理、MinIO 读取、向量 upsert/search/delete、可见性投影、purge 结果和索引结果回写；默认使用内存索引，Milvus 通过显式 backend 配置启用。真实 MinIO 单 Worker smoke、memory backend 和 Milvus backend 下的管理端 HTTP、PostgreSQL Outbox、RocketMQ Knowledge Worker、索引结果回写、公开检索及禁用可见性的 deterministic 闭环均已通过；2026-11-12 已完成 `qwen3-embedding-0.6b` 真实 Embedding provider smoke，Chat 真实 smoke 同步通过。
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
-- Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；Redis admission 已补齐过期租约恢复、深度快照、终态竞态补偿和可复核的多实例/长压门禁；M1-6 本地 PostgreSQL、Redis、RocketMQ 和 Java Runtime 重启矩阵已验证 Java readiness、业务会话和队列基线恢复；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。生产级故障注入、跨节点长稳和 staging/production 参数验收仍需独立执行。
+- Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；Redis admission 已补齐过期租约恢复、深度快照、终态竞态补偿和可复核的多实例/长压门禁；M1-6 本地 PostgreSQL、Redis、RocketMQ 和 Java Runtime 重启矩阵已验证 Java readiness、业务会话和队列基线恢复；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。当前已完成一次隔离 PostgreSQL 备份恢复演练并通过只读结构校验；生产级故障注入、跨节点长稳、staging/production 参数验收和生产备份恢复仍需独立执行。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1060,3 +1060,25 @@ git diff --check
 ```
 
 结果：Shell/Compose 契约、Shell 语法和 Compose 配置检查通过；RocketMQ 初始化容器连续两次均以退出码 `0` 完成，第二次日志确认 9 个业务 Topic、retry Topic 和 10 个 consumer group 均走已存在跳过路径，最终 Topic 列表非空。隔离的 8 秒截止预检在 `5.51s` 内以预期非零状态退出，未保持容器 running，也未修改业务数据卷。初始化脚本不再因重复 `mqadmin` 查询无限保持 `running`，超时会在总截止时间内失败并阻止 `foodmate` 启动。全量 verify 通过：Shared `15`、Application `354`、Infrastructure `145`（跳过 `25` 个环境依赖测试）、API `100`、Bootstrap `64`（跳过 `42` 个环境依赖测试），Spotless、Alibaba Checkstyle 和 ArchUnit 均通过；Compose 业务服务保持 healthy，`rocketmq-init` 最终为 `Exited (0)`。真实付费 SQL Agent 门禁按当前授权选择继续跳过。
+
+## 27. Java-only 本地备份恢复演练（2026-11-13）
+
+本轮完成 Java-only 本地发布链路的数据库恢复证据补齐。演练只使用当前 Docker PostgreSQL 的隔离恢复库，不修改 `FoodMate` 源库、Compose 数据卷、Flyway history 或业务表数据。
+
+本轮提交说明为 `docs(ops): 补充Java-only备份恢复证据`，最终提交 ID 以 Git 历史为准。
+
+- 使用 `script/sql/FoodMate/backup-restore.ps1` 以 PostgreSQL custom format 创建 `FoodMate` 备份，文件为 `script/sql/FoodMate/backups/codex_local_java_only_restore_20261113.dump`，大小 `2,011,368` bytes，SHA-256 为 `27c7530568d60bf2837e823735fc582bd0159f290011f03302dbe4bf5fdcb425`。备份目录已被 Git 忽略，文件保留为本机恢复证据。
+- 备份恢复到唯一临时库 `FoodMateRestore_Codex20261113`，执行 `validation.sql` 只读校验成功；校验完成后通过 `-DropRestoreDatabaseAfterValidation` 删除临时库，并用 PostgreSQL 查询确认该库不存在。
+- 恢复期间未执行真实 Chat/Embedding/SQL Agent 请求，未产生供应商费用；当前真实付费门禁继续按授权选择跳过。
+
+本轮验证命令：
+
+```powershell
+pwsh -NoProfile -File script/sql/FoodMate/backup-restore.tests.ps1
+pwsh -NoProfile -File script/sql/FoodMate/backup-restore.ps1 -DatabaseName FoodMate -Username postgres -DockerContainer foodmate-postgres -RestoreDatabaseName FoodMateRestore_Codex20261113 -BackupFile codex_local_java_only_restore_20261113.dump -Execute -RunValidation -DropRestoreDatabaseAfterValidation -Confirm:$false
+docker exec foodmate-postgres psql --no-psqlrc --tuples-only --no-align --quiet --username postgres --dbname postgres --command "SELECT COUNT(*) FROM pg_database WHERE datname = 'FoodMateRestore_Codex20261113'"
+docker compose --env-file .env -f docker/compose.yml ps foodmate postgres
+git diff --check
+```
+
+结果：备份/恢复契约测试通过；备份创建、隔离库恢复和 `validation.sql` 校验均返回成功，恢复库存在性查询为 `0`，Java `foodmate` 与 PostgreSQL 均为 `healthy`。本轮只证明当前开发机和当前数据库版本的可恢复性，不代表 staging/production 备份策略、跨节点灾备、RPO/RTO 或正式发布回滚已完成。

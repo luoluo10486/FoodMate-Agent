@@ -2876,3 +2876,15 @@
 | 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：shared `15`、application `351`、infra `144`（`24` 个环境依赖测试跳过）、api `100`、bootstrap `64`（`42` 个环境依赖测试跳过）；Spotless、Alibaba Checkstyle、ArchUnit 均通过；`git diff --check` 无输出。 |
 | Docker 状态 | `docker compose --env-file .env -f docker/compose.yml ps` 显示 Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus（含 etcd/minio）均为 healthy。 |
 | 后续边界 | 取消 deadline 目前以 `requested_at` 加环境超时计算，尚未单独落列；生产消息延迟、Runtime 进程异常、多实例竞态、Broker 故障注入和长稳仍需 staging/production 验收。 |
+
+## D197 Java-only 本地备份恢复演练（2026-11-13）
+
+| 项目 | 结果 |
+|---|---|
+| 执行环境 | Windows 工作区 `D:\develop\FoodMate`；Docker 容器 `foodmate-postgres`；PostgreSQL 16；源库 `FoodMate`。 |
+| 执行入口 | `script/sql/FoodMate/backup-restore.ps1`，使用 Docker 内 `pg_dump`、`createdb`、`pg_restore` 和 `psql`；未使用宿主机 PostgreSQL 客户端。 |
+| 备份 | `backups/codex_local_java_only_restore_20261113.dump`；`2,011,368` bytes；SHA-256 `27c7530568d60bf2837e823735fc582bd0159f290011f03302dbe4bf5fdcb425`。 |
+| 恢复库 | `FoodMateRestore_Codex20261113`；恢复后执行 `validation.sql` 成功，`pg_database` 查询确认恢复库已删除。 |
+| 数据边界 | 未修改源库、Compose 数据卷、Flyway history 或业务表；未执行 TRUNCATE、迁移回滚、真实 Chat/Embedding/SQL Agent 请求。 |
+| 容器状态 | Java `foodmate` 与 PostgreSQL `postgres` 服务均为 `healthy`；真实付费门禁按授权选择继续跳过。 |
+| 后续边界 | 当前证据只覆盖本机单节点逻辑备份恢复；生产备份保管、RPO/RTO、跨节点灾备、staging/production 参数和正式发布回滚仍需单独验收。 |
