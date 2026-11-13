@@ -3,6 +3,7 @@ package com.foodmate.application.runtime.admission.port.out;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 
 /** 短期 Agent 许可的分布式准入协调边界。 */
 public interface AdmissionCoordinationPort {
@@ -15,6 +16,11 @@ public interface AdmissionCoordinationPort {
     Snapshot snapshot();
 
     void renewActiveLeases(RenewRequest request);
+
+    /** 按权威 Run 集合续租，并删除不再存在于该集合中的 active permit。 */
+    default void renewActiveLeases(RenewRequest request, Set<String> validRunIds) {
+        renewActiveLeases(request);
+    }
 
     boolean isActive(String runId);
 

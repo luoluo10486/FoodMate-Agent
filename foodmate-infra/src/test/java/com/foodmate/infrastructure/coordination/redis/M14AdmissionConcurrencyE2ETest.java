@@ -11,6 +11,7 @@ import com.foodmate.application.runtime.admission.port.out.AdmissionCoordination
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
@@ -159,6 +160,22 @@ class M14AdmissionConcurrencyE2ETest {
         assertEquals(
                 AgentAdmissionService.State.QUEUED,
                 shortLease.admit("m14-reacquire-competitor", 9261, 28).state());
+    }
+
+    @Test
+    void reconciliationRemovesStaleActivePermitAndRestoresCapacity() {
+        String staleRun = "m14-reconcile-stale-" + UUID.randomUUID();
+        assertEquals(
+                AgentAdmissionService.State.ACTIVE, instanceA.admit(staleRun, 9270, 70).state());
+        assertEquals(1L, redis.opsForZSet().zCard("foodmate:agent:admission:active:global"));
+
+        instanceA.renewActiveLeases(Set.of());
+
+        assertEquals(0L, redis.opsForZSet().zCard("foodmate:agent:admission:active:global"));
+        assertEquals(0L, redis.opsForZSet().zCard("foodmate:agent:admission:active:user:9270"));
+        assertEquals(
+                AgentAdmissionService.State.ACTIVE,
+                instanceB.admit("m14-reconcile-recovered", 9271, 71).state());
     }
 
     @Test

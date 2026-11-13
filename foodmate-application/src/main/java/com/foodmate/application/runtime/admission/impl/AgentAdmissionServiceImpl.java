@@ -5,6 +5,7 @@ import com.foodmate.application.runtime.admission.port.out.AdmissionCoordination
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -127,11 +128,18 @@ public class AgentAdmissionServiceImpl implements AgentAdmissionService {
 
     @Override
     public void renewActiveLeases() {
+        renewActiveLeases(null);
+    }
+
+    @Override
+    public void renewActiveLeases(Set<String> validRunIds) {
         if (!enabled) return;
         requireCoordination();
         try {
-            coordination.renewActiveLeases(
-                    new AdmissionCoordinationPort.RenewRequest(lease, Instant.now()));
+            AdmissionCoordinationPort.RenewRequest request =
+                    new AdmissionCoordinationPort.RenewRequest(lease, Instant.now());
+            if (validRunIds == null) coordination.renewActiveLeases(request);
+            else coordination.renewActiveLeases(request, Set.copyOf(validRunIds));
         } catch (RuntimeException exception) {
             throw coordinationFailure(exception);
         }

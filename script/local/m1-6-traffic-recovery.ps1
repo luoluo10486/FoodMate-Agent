@@ -489,8 +489,7 @@ try {
 
         function Invoke-Agent($context, [string]$csrf, [int]$index) {
             $started = [Diagnostics.Stopwatch]::StartNew()
-            $token = [guid]::NewGuid().ToString("N")
-            $response = Send-Json $context "POST" "$baseUrl/api/chat/runs" @{ prompt = "M1-6 deterministic agent query $token"; session_id = $workerSessionId } $csrf
+            $response = Send-Json $context "POST" "$baseUrl/api/chat/runs" @{ prompt = "1 + 1"; session_id = $workerSessionId } $csrf
             $runId = [string]$response.data.run_id
             if ([string]::IsNullOrWhiteSpace($runId)) { throw "AgentRun id is missing" }
             $status = Wait-Run $context $runId

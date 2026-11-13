@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -33,6 +34,11 @@ public final class RedisAdmissionCoordinationAdapter implements AdmissionCoordin
               if queued_until == false or tonumber(queued_until) <= (now * 1000) then
                 redis.call('ZREM', KEYS[4], queued_run)
                 redis.call('DEL', queued_permit)
+              end
+            end
+            for _, user_run in ipairs(redis.call('ZRANGE', KEYS[2], 0, -1)) do
+              if not redis.call('ZSCORE', KEYS[1], user_run) then
+                redis.call('ZREM', KEYS[2], user_run)
               end
             end
             local existing = redis.call('HGET', KEYS[3], 'state')
@@ -83,6 +89,11 @@ public final class RedisAdmissionCoordinationAdapter implements AdmissionCoordin
               if queued_until == false or tonumber(queued_until) <= (now * 1000) then
                 redis.call('ZREM', KEYS[4], queued_run)
                 redis.call('DEL', queued_permit)
+              end
+            end
+            for _, user_run in ipairs(redis.call('ZRANGE', KEYS[2], 0, -1)) do
+              if not redis.call('ZSCORE', KEYS[1], user_run) then
+                redis.call('ZREM', KEYS[2], user_run)
               end
             end
             local state = redis.call('HGET', KEYS[3], 'state')
@@ -145,6 +156,51 @@ public final class RedisAdmissionCoordinationAdapter implements AdmissionCoordin
             redis.call('ZADD', KEYS[2], lease_until, ARGV[1])
             redis.call('PEXPIRE', KEYS[3], tonumber(ARGV[4]))
             return 1
+            """,
+                    Long.class);
+
+    private static final DefaultRedisScript<Long> RECONCILE =
+            new DefaultRedisScript<>(
+                    """
+            local now = tonumber(ARGV[1])
+            local lease_seconds = tonumber(ARGV[2])
+            local valid_count = tonumber(ARGV[3])
+            local valid = {}
+            for index = 1, valid_count do
+              valid[ARGV[3 + index]] = true
+            end
+            local function remove_user_member(run_id, user_id)
+              if user_id then
+                redis.call('ZREM', 'foodmate:agent:admission:active:user:' .. user_id, run_id)
+                return
+              end
+              local cursor = '0'
+              repeat
+                local scan = redis.call('SCAN', cursor, 'MATCH', 'foodmate:agent:admission:active:user:*', 'COUNT', 100)
+                cursor = scan[1]
+                for _, user_key in ipairs(scan[2]) do
+                  redis.call('ZREM', user_key, run_id)
+                end
+              until cursor == '0'
+            end
+            for _, run_id in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
+              local permit_key = 'foodmate:agent:admission:permit:' .. run_id
+              local state = redis.call('HGET', permit_key, 'state')
+              local user_id = redis.call('HGET', permit_key, 'user_id')
+              local active_until = redis.call('ZSCORE', KEYS[1], run_id)
+              if valid[run_id] and state == 'active' and user_id and active_until and tonumber(active_until) > now then
+                local lease_until = now + lease_seconds
+                redis.call('ZADD', KEYS[1], lease_until, run_id)
+                redis.call('ZADD', 'foodmate:agent:admission:active:user:' .. user_id, lease_until, run_id)
+                redis.call('PEXPIRE', permit_key, lease_seconds * 1000)
+              else
+                redis.call('ZREM', KEYS[1], run_id)
+                redis.call('ZREM', 'foodmate:agent:admission:queue', run_id)
+                remove_user_member(run_id, user_id)
+                redis.call('DEL', permit_key)
+              end
+            end
+            return redis.call('ZCARD', KEYS[1])
             """,
                     Long.class);
 
@@ -327,6 +383,25 @@ public final class RedisAdmissionCoordinationAdapter implements AdmissionCoordin
                         Long.toString(request.lease().toSeconds()),
                         Long.toString(request.lease().toMillis()));
             }
+        } catch (RuntimeException exception) {
+            throw coordinationFailure(exception);
+        }
+    }
+
+    @Override
+    public void renewActiveLeases(
+            AdmissionCoordinationPort.RenewRequest request, Set<String> validRunIds) {
+        if (validRunIds == null) {
+            renewActiveLeases(request);
+            return;
+        }
+        try {
+            List<String> arguments = new ArrayList<>(3 + validRunIds.size());
+            arguments.add(Long.toString(request.now().toEpochMilli() / 1000));
+            arguments.add(Long.toString(request.lease().toSeconds()));
+            arguments.add(Integer.toString(validRunIds.size()));
+            arguments.addAll(validRunIds);
+            redis.execute(RECONCILE, List.of(GLOBAL_KEY), arguments.toArray());
         } catch (RuntimeException exception) {
             throw coordinationFailure(exception);
         }

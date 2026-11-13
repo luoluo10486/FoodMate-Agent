@@ -5,6 +5,7 @@ import com.foodmate.application.runtime.port.out.AdmissionReconciliationReposito
 import com.foodmate.application.runtime.port.out.CancellationRepository;
 import com.foodmate.shared.id.IdGenerator;
 import java.util.List;
+import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -109,8 +110,9 @@ public class RuntimeAdmissionReconciler {
     @Scheduled(fixedDelayString = "${foodmate.runtime.admission.reconcile-ms:1000}")
     @Transactional
     public void reconcile() {
+        List<String> activeRunIds = store.findActiveAdmissionRunIds();
         try {
-            admission.renewActiveLeases();
+            admission.renewActiveLeases(activeRunIds == null ? Set.of() : Set.copyOf(activeRunIds));
         } catch (com.foodmate.shared.runtime.RuntimeException failure) {
             if (!"RUNTIME_COORDINATION_UNAVAILABLE".equals(failure.code())) throw failure;
         }

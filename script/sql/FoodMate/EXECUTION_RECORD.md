@@ -2920,3 +2920,17 @@
 | 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过；Spotless、Alibaba Checkstyle、ArchUnit 均通过。 |
 | 架构结论 | application 不直接依赖 infra/api/bootstrap；api 不越过 application 合约；bootstrap 只负责正式 Java 模块装配；旧 Python/拆分模块未进入当前 Reactor。 |
 | 数据与费用边界 | 未新增数据库迁移，未修改 PostgreSQL、Redis、RocketMQ、MinIO、Milvus 或业务数据；未发起真实 Chat、Embedding 或 SQL Agent 请求。 |
+
+## D201 Redis 准入权威对账与 M1-6 流量恢复（2026-11-13）
+
+| 项目 | 结果 |
+|---|---|
+| 代码范围 | `AdmissionReconciliationRepository`/MyBatis Mapper 增加 PostgreSQL 权威 active Run 查询；`RuntimeAdmissionReconciler` 按有效 Run 集合续租；Redis Lua 对账清理陈旧 global/user/permit 成员；local-stub、应用层测试和 Redis E2E 同步补齐；M1-6 流量 AgentRun 提示统一为无副作用 `1 + 1`。 |
+| 故障定位 | 首次流量尝试使用记录类提示，Java 正确进入 `food_log_writer` 确认等待态；脚本仅等待 completed/failed/cancelled，导致 Run 超时并占用准入。该次未记为通过，修复入口后重跑。 |
+| M1-6 流量 | 最新重跑 `Warmup=10s`、`Steady=30s`、`Workers=4`；总操作 `155`，AgentRun `117`，Proposal `38`；成功 `122`，业务拒绝 `4`，业务失败 `10`，superseded `9`，unexpected errors `0`；重复投递 `15`，重复副作用 `0`。 |
+| 队列证据 | `queue_before.pending=3`、`queue_after.pending=3`、`queue_delta.pending=0`，最终 `queue_drained=true`，峰值较基线增加 `2`；`runtime_inbox_pending` 增量为 `0`；SSE replay 保留量单独统计，不计入可排空队列。 |
+| 准入验证 | 应用层 `RuntimeAdmissionReconcilerTest` `4/4`；真实 Docker Redis `M14AdmissionConcurrencyE2ETest` `13/13`，覆盖陈旧 active permit 清理后恢复容量。 |
+| 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `355`、Infrastructure `146`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 通过。 |
+| Docker/readiness | Java 镜像 Maven `package` 构建成功；重建后 `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus 保持 healthy，`rocketmq-init` 为 `Exited (0)`；`/actuator/health/readiness` 顶层为 `UP`，PostgreSQL、MinIO、Redis、RocketMQ 均为 `UP`。 |
+| 数据与费用边界 | 无新增数据库迁移，未删除 PostgreSQL/Redis 数据卷，未执行 `FLUSHDB`；真实付费 Chat、Embedding、SQL Agent 门禁按授权继续跳过，未产生供应商费用。 |
+| 后续边界 | 生产 Redis 主从切换、网络分区、进程强杀后的跨节点长稳以及 staging/production 容量参数仍需单独验收。 |

@@ -231,6 +231,10 @@ public class LocalStubPersistenceConfig {
     @Bean
     AdmissionReconciliationRepository localAdmissionReconciliationRepository() {
         return new AdmissionReconciliationRepository() {
+            public List<String> findActiveAdmissionRunIds() {
+                return List.of();
+            }
+
             public List<RunRef> findQueueExpired(int timeoutSeconds, int limit) {
                 return List.of();
             }

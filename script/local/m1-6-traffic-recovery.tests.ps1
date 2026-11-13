@@ -32,6 +32,9 @@ if ($scriptText -notmatch '80') {
 if ($scriptText -notmatch '20') {
     throw "M1-6 traffic entrypoint must define the 20 percent Proposal path"
 }
+if ($scriptText -notmatch 'prompt\s*=\s*"1 \+ 1"') {
+    throw "M1-6 AgentRun traffic must use the non-mutating calculator prompt"
+}
 foreach ($field in @(
         'p50_ms',
         'p95_ms',

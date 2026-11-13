@@ -11,6 +11,14 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface AdmissionReconciliationMapper {
     @Select(
+            "SELECT CAST(r.agent_run_id AS VARCHAR) FROM agent_runs r "
+                    + "JOIN agent_run_dispatches d ON d.agent_run_id=r.agent_run_id "
+                    + "WHERE r.is_deleted=FALSE AND d.dispatch_arbitration_state='active' "
+                    + "AND r.status NOT IN ('completed','failed','cancelled','superseded') "
+                    + "GROUP BY r.agent_run_id ORDER BY r.agent_run_id")
+    List<String> findActiveAdmissionRunIds();
+
+    @Select(
             "SELECT agent_run_id,run_id FROM runtime_dispatch_outbox WHERE status='queued' AND queued_at<=CURRENT_TIMESTAMP-(#{timeoutSeconds}*INTERVAL '1 second') ORDER BY queued_at LIMIT #{limit}")
     List<RunRef> findQueueExpired(
             @Param("timeoutSeconds") int timeoutSeconds, @Param("limit") int limit);

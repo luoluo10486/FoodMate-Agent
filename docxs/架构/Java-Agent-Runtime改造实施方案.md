@@ -1157,3 +1157,35 @@ git diff --check
 ```
 
 结果：Maven 模块边界定向测试 `3/3` 通过；全量 `verify -Palibaba-code-style`、Spotless、Alibaba Checkstyle 和 ArchUnit 通过。未新增数据库迁移、未修改业务数据，也未执行真实付费模型或 SQL Agent 请求。
+
+## 31. Redis 准入权威对账与 M1-6 流量恢复收敛（2026-11-13）
+
+本轮修复 Java Runtime 重启或 Redis 状态残留后，Redis active permit 可能继续占用容量而 PostgreSQL 已无对应有效 Run 的问题，并收敛 M1-6 流量入口的确定性 AgentRun 场景。
+
+本轮提交说明为 `fix(runtime): 对账清理陈旧准入租约`，最终提交 ID 以 Git 历史为准。
+
+- `AdmissionReconciliationRepository` 和 MyBatis Mapper 增加 PostgreSQL 权威 Run 集合查询，只返回未删除、非终态且仍有 active dispatch 的 Run；`RuntimeAdmissionReconciler` 每轮以该集合驱动续租，空集合会清理 Redis 中全部 active permit。
+- `AdmissionCoordinationPort`、`AgentAdmissionService` 增加按有效 Run 集合续租的兼容重载；Redis 适配器使用单次 Lua 对账脚本续租有效且未过期的 permit，并原子删除状态错误、permit 缺失、过期或不在权威集合内的 global/user/queue 成员；acquire/promote 同时清除用户 zset 中不存在于 global zset 的孤儿成员。
+- local-stub 持久化补齐新增查询契约；应用层新增权威集合续租测试，真实 Docker Redis E2E 新增陈旧 active permit 清理后恢复容量测试。
+- `m1-6-traffic-recovery.ps1` 的 AgentRun 流量改用无副作用的 `1 + 1` 计算提示，与故障矩阵保持一致，避免默认 food-log 权限把流量固定带入 `waiting_user` 确认态；入口契约新增提示回归检查。
+
+本轮验证命令：
+
+```powershell
+pwsh -NoProfile -File script/local/m1-6-traffic-recovery.tests.ps1
+pwsh -NoProfile -Command '$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile(''script/local/m1-6-traffic-recovery.ps1'',[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count -gt 0){$errors | ForEach-Object { $_.Message }; exit 1}; Write-Output ''m1_6_traffic_recovery_ast=passed'''
+pwsh -NoProfile -File script/local/m1-6-traffic-recovery.ps1 -WarmupSeconds 10 -SteadySeconds 30 -Workers 4 -DrainTimeoutSeconds 60 -ExecuteTraffic
+.\mvnw.cmd -B -ntp -pl foodmate-application -am '-Dtest=RuntimeAdmissionReconcilerTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp -pl foodmate-infra -am '-Dfoodmate.redis-e2e=true' '-Dtest=M14AdmissionConcurrencyE2ETest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra -am spotless:apply
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+docker compose --env-file .env -f docker/compose.yml build foodmate
+docker compose --env-file .env -f docker/compose.yml up -d --force-recreate foodmate
+docker compose --env-file .env -f docker/compose.yml ps
+curl.exe -fsS http://localhost:8080/actuator/health/readiness
+```
+
+结果：流量入口契约和 AST 通过；首次使用会触发 `food_log_writer` 确认边界的提示未计入通过，改为 `1 + 1` 后重跑成功，最新采样完成 `155` 次操作（`117` 次 AgentRun、`38` 次 Proposal），`unexpected_errors=0`，业务结果为成功 `122`、拒绝 `4`、失败 `10`、superseded `9`，重复投递 `15`、重复副作用 `0`。可排空队列 `queue_delta=0`，最终 drained，队列峰值较基线增加 `2`；SSE replay 保留量不计入可排空队列。应用层测试 `4/4`、真实 Redis E2E `13/13` 通过；全量 verify 的 Shared `15`、Application `355`、Infrastructure `146`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）通过，Spotless、Alibaba Checkstyle 和 ArchUnit 通过。Docker 镜像构建的 Maven `package` 成功，重建后的 Docker Compose 服务 healthy，readiness 顶层为 `UP`，PostgreSQL、MinIO、Redis、RocketMQ 均为 `UP`，`rocketmq-init` 以 `Exited (0)` 收敛。
+
+本轮无新增数据库迁移，未删除 PostgreSQL/Redis 数据卷，未执行 `FLUSHDB`，未发起真实付费 Chat、Embedding 或 SQL Agent 请求；真实付费门禁按当前授权继续跳过。生产 Redis 主从切换、网络分区、进程强杀后的跨节点长稳和 staging/production 容量参数仍需单独验收。

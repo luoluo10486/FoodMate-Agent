@@ -1,6 +1,7 @@
 package com.foodmate.application.runtime.admission;
 
 import java.util.List;
+import java.util.Set;
 
 /** 协调 AgentRun 的短期 Redis 准入租约。 */
 public interface AgentAdmissionService {
@@ -17,6 +18,11 @@ public interface AgentAdmissionService {
     AdmissionSnapshot snapshot();
 
     void renewActiveLeases();
+
+    /** 按 PostgreSQL 权威 Run 集合续租并清理 Redis 中遗留的 active permit。 */
+    default void renewActiveLeases(Set<String> validRunIds) {
+        renewActiveLeases();
+    }
 
     void requireCoordination();
 

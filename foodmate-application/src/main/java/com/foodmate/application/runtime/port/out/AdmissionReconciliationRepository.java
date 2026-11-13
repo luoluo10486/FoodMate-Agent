@@ -3,6 +3,9 @@ package com.foodmate.application.runtime.port.out;
 import java.util.List;
 
 public interface AdmissionReconciliationRepository {
+    /** 返回 PostgreSQL 中仍应持有 active 准入租约的 Run。 */
+    List<String> findActiveAdmissionRunIds();
+
     List<RunRef> findQueueExpired(int timeoutSeconds, int limit);
 
     /** Finds queued rows whose Redis permit was promoted before the database update completed. */

@@ -14,6 +14,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -88,6 +89,25 @@ class RuntimeAdmissionReconcilerTest {
                                 "queue_depth")
                         .gauge()
                         .value());
+    }
+
+    @Test
+    void renewsOnlyRunsStillAuthoritativeInPostgres() {
+        AdmissionReconciliationRepository store = mock(AdmissionReconciliationRepository.class);
+        AgentAdmissionService admission = mock(AgentAdmissionService.class);
+        IdGenerator ids = mock(IdGenerator.class);
+        when(store.findActiveAdmissionRunIds()).thenReturn(List.of("run-1", "run-2"));
+        when(admission.promoteQueued()).thenReturn(List.of());
+        when(store.findQueued(20)).thenReturn(List.of());
+        when(store.findQueueExpired(30, 20)).thenReturn(List.of());
+        when(store.findExecutionExpired(20)).thenReturn(List.of());
+        when(store.findWaitingUserExpired(20)).thenReturn(List.of());
+
+        RuntimeAdmissionReconciler reconciler =
+                new RuntimeAdmissionReconciler(store, admission, ids, 30);
+        reconciler.reconcile();
+
+        verify(admission).renewActiveLeases(Set.of("run-1", "run-2"));
     }
 
     @Test
