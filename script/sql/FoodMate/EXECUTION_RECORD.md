@@ -2899,3 +2899,13 @@
 | 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 成功；Spotless、Alibaba Checkstyle、ArchUnit 通过；Infrastructure `145`（跳过 `25` 个环境依赖测试），Bootstrap `68`（跳过 `42` 个环境依赖测试）。 |
 | Docker 验证 | 镜像构建成功；`foodmate`、PostgreSQL、Redis、RocketMQ Broker、MinIO 均为 `healthy`；readiness 顶层 `status=UP`，四项依赖详情均为 `UP`。 |
 | 数据与费用边界 | 未修改业务数据、数据卷、Flyway history 或数据库结构；真实付费 SQL Agent 门禁按授权继续跳过。 |
+
+## D199 Java-only SQL 门禁辅助入口收敛（2026-11-13）
+
+| 项目 | 结果 |
+|---|---|
+| 代码范围 | `tmp/sql-test.ps1` 删除 `agent-runtime` 重建、Python 内嵌脚本、`paid_execution` 模块和旧 `/foodmate/internal` readiness；改为读取 Java `foodmate` 容器环境并检查 Java readiness。 |
+| 付费门禁 | 保留单场景、5 CNY 上限、`no_retry=true`、`require_cloud=true`、cloud provider、价格审计和 fallback 关闭约束；本轮没有传入 `-ExecutePaid`。 |
+| 契约验证 | `script/local/real-sql-agent-e2e.tests.ps1` 返回 `real_sql_agent_e2e_contract=passed` 和 `java_only_sql_helper_contract=passed`；PowerShell AST 与旧 Runtime 关键字扫描通过。 |
+| 数据与费用边界 | 未启动旧 Runtime、未发起 Chat/Embedding/SQL 请求，未修改 PostgreSQL、Redis、RocketMQ、MinIO、Milvus 或业务数据。 |
+| 结论 | Java-only 约束已覆盖正式 SQL Agent 入口和跟踪的辅助复核脚本；真实付费 SQL Agent 门禁按当前授权继续跳过。 |

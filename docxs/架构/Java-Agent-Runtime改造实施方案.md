@@ -1116,3 +1116,22 @@ git diff --check
 ```
 
 本轮未新增数据库迁移，未修改业务数据、数据卷或 Flyway history；真实付费 SQL Agent 门禁按当前授权继续跳过。
+
+## 29. Java-only SQL 门禁辅助入口收敛（2026-11-13）
+
+本轮清理仓库中仍被跟踪的 `tmp/sql-test.ps1` 遗留 Python Runtime 调用，使 Java-only 约束覆盖正式脚本和辅助复核入口：
+
+- 删除 `agent-runtime` 容器重建、Python 内嵌脚本、`paid_execution` Python 模块和 `/foodmate/internal/health/ready` 检查；辅助脚本统一重建并检查 Java `foodmate` 容器的 readiness。
+- SQL Agent 路由、模型配置和付费门禁从 Java 容器环境与当前 PowerShell 进程读取，保留 `cloud_primary`、价格审计、fallback 关闭、单场景和 5 CNY 上限等 fail-closed 校验；不输出 API Key、Prompt、SQL 文本或完整回答。
+- `real-sql-agent-e2e.tests.ps1` 新增辅助脚本契约，检查 Java 容器入口并拒绝旧 Runtime、Python 命令和 legacy health 路径回归。
+
+本轮验证：
+
+```powershell
+pwsh -NoProfile -File script/local/real-sql-agent-e2e.tests.ps1
+pwsh -NoProfile -Command '$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile(''tmp/sql-test.ps1'',[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count -gt 0){$errors | ForEach-Object { $_.Message }; exit 1}; Write-Output ''tmp_sql_test_ast=passed'''
+pwsh -NoProfile -Command '$text=Get-Content -Raw tmp/sql-test.ps1; if($text -match ''(?i)agent-runtime|python(?:\.exe)?\s+-c|paid_execution import|Invoke-AgentPython|foodmate/internal''){throw ''retired Python Runtime reference found''}; Write-Output ''tmp_java_only_patterns=passed'''
+git diff --check
+```
+
+结果：正式 SQL Agent 脚本契约与 Java-only 辅助入口契约通过，PowerShell AST 通过；本轮未执行 `-ExecutePaid`，未发起 Chat、Embedding 或 SQL 请求，未产生供应商费用，也未修改业务数据。
