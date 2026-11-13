@@ -7,6 +7,21 @@ if (-not (Test-Path -LiteralPath $scan -PathType Leaf)) {
     throw "security scan script does not exist"
 }
 
+$scanText = Get-Content -Raw -LiteralPath $scan
+foreach ($requiredText in @(
+        "MavenDependencyCheckTimeoutSeconds",
+        "Invoke-ProcessTextWithTimeout",
+        "TimedOut",
+        "maven_dependency_check_status"
+    )) {
+    if (-not $scanText.Contains($requiredText)) {
+        throw "security scan is missing dependency-check timeout contract: $requiredText"
+    }
+}
+if ($scanText -match '(?s)&\s+\$maven\b.*?dependency-check-maven') {
+    throw "Maven dependency check must use the bounded process helper"
+}
+
 $output = (& $scan 2>&1 | Out-String)
 if ($LASTEXITCODE -ne 0) {
     throw "security scan must allow secrets in ignored local .env files: $output"

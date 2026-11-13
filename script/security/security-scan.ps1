@@ -2,7 +2,9 @@
 param(
     [switch]$Strict,
     [switch]$RunNpmAudit,
-    [switch]$RunMavenDependencyCheck
+    [switch]$RunMavenDependencyCheck,
+    [ValidateRange(1, 3600)]
+    [int]$MavenDependencyCheckTimeoutSeconds = 180
 )
 
 $ErrorActionPreference = "Stop"
@@ -59,6 +61,53 @@ function Invoke-ProcessText([string]$FilePath, [string[]]$Arguments) {
     $stderr = $process.StandardError.ReadToEnd()
     $process.WaitForExit()
     [pscustomobject]@{ ExitCode = $process.ExitCode; Stdout = $stdout; Stderr = $stderr }
+}
+
+function Invoke-ProcessTextWithTimeout(
+    [string]$FilePath,
+    [string[]]$Arguments,
+    [int]$TimeoutSeconds
+) {
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $FilePath
+    $startInfo.WorkingDirectory = (Get-Location).Path
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    if ($null -ne $startInfo.PSObject.Properties['ArgumentList']) {
+        foreach ($argument in $Arguments) { [void]$startInfo.ArgumentList.Add($argument) }
+    } else {
+        $startInfo.Arguments = (@($Arguments | ForEach-Object { ConvertTo-ProcessArgument $_ }) -join ' ')
+    }
+
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    [void]$process.Start()
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        try {
+            $process.Kill($true)
+        } catch [System.Management.Automation.MethodException] {
+            $process.Kill()
+        }
+        [void]$process.WaitForExit(5000)
+        return [pscustomobject]@{
+            ExitCode = $null
+            TimedOut = $true
+            Stdout = $stdoutTask.GetAwaiter().GetResult()
+            Stderr = $stderrTask.GetAwaiter().GetResult()
+        }
+    }
+
+    [void]$process.WaitForExit()
+    [pscustomobject]@{
+        ExitCode = $process.ExitCode
+        TimedOut = $false
+        Stdout = $stdoutTask.GetAwaiter().GetResult()
+        Stderr = $stderrTask.GetAwaiter().GetResult()
+    }
 }
 
 function Get-ScannableWorktreeFiles([string]$Root, [string[]]$TrackedFiles) {
@@ -170,6 +219,8 @@ try {
         $failures.Add("tracked environment files: $($trackedEnvFiles.Count)")
     }
 
+    $mavenDependencyCheckStatus = "not_requested"
+
     if ($RunNpmAudit) {
         $npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
         if ($null -eq $npm) {
@@ -199,12 +250,27 @@ try {
     if ($RunMavenDependencyCheck) {
         $maven = Join-Path $repoRoot "mvnw.cmd"
         if (-not (Test-Path -LiteralPath $maven)) {
+            $mavenDependencyCheckStatus = "skipped"
             $skipped.Add("OWASP dependency check: mvnw.cmd not found")
         } else {
-            & $maven -B -ntp org.owasp:dependency-check-maven:12.1.0:check `
-                "-DautoUpdate=true" "-DfailBuildOnCVSS=7" "-DskipTests=true" *> $null
-            if ($LASTEXITCODE -ne 0) {
+            $dependencyCheck = Invoke-ProcessTextWithTimeout $maven @(
+                "-B",
+                "-ntp",
+                "org.owasp:dependency-check-maven:12.1.0:check",
+                "-DautoUpdate=true",
+                "-DfailBuildOnCVSS=7",
+                "-DskipTests=true"
+            ) $MavenDependencyCheckTimeoutSeconds
+            if ($dependencyCheck.TimedOut) {
+                $mavenDependencyCheckStatus = "timed_out"
+                $failures.Add(
+                    "OWASP dependency-check timed out after $MavenDependencyCheckTimeoutSeconds seconds"
+                )
+            } elseif ($dependencyCheck.ExitCode -ne 0) {
+                $mavenDependencyCheckStatus = "failed"
                 $failures.Add("OWASP dependency-check reported findings or could not complete")
+            } else {
+                $mavenDependencyCheckStatus = "passed"
             }
         }
     }
@@ -217,6 +283,7 @@ try {
     Write-Output "working_tree_secret_scan_hits=$($workingTreeSecretHits.Count)"
     Write-Output "ignored_local_secret_files=$($ignoredLocalSecretHits.Count)"
     Write-Output "tracked_env_files=$($trackedEnvFiles.Count)"
+    Write-Output "maven_dependency_check_status=$mavenDependencyCheckStatus"
     Write-Output "skipped_checks=$($skipped.Count)"
     foreach ($item in $skipped) { Write-Warning $item }
     if ($failures.Count -gt 0) {

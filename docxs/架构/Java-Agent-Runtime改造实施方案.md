@@ -1315,3 +1315,29 @@ pwsh -NoProfile -File script/security/secret-rotation-check.tests.ps1
 ```
 
 结果：文档空白检查和两项安全契约测试通过；未执行数据库迁移、数据清理、破坏性 Docker 操作或真实付费模型请求。生产依赖漏洞数据库扫描、JWT 重叠轮换、渗透测试、长稳压测和跨节点演练仍需在目标环境按发布审批执行。
+
+## 37. Java-only 依赖扫描超时门禁修复（2026-11-13）
+
+本轮修复 OWASP Maven dependency-check 在漏洞数据库更新无响应或子进程异常终止时可能误报安全扫描通过的问题，并把依赖扫描结果显式写入脚本输出。
+
+本轮提交说明为 `fix(security): 防止依赖扫描超时误报`，最终提交 ID 以 Git 历史为准。
+
+- `security-scan.ps1` 新增 `MavenDependencyCheckTimeoutSeconds` 参数，默认超时为 `180` 秒；dependency-check 通过有界进程执行器运行，超时会主动终止子进程并返回失败。
+- dependency-check 状态现在区分 `not_requested`、`passed`、`failed`、`timed_out` 和 `skipped`；超时或非零退出都会加入失败列表并以退出码 `1` 结束，不再因为 `$LASTEXITCODE` 状态丢失而误报 `security_scan_status=passed`。
+- `security-scan.tests.ps1` 增加静态契约检查，禁止恢复无界的 Maven 调用；实际使用 `-MavenDependencyCheckTimeoutSeconds 1` 验证返回 `maven_dependency_check_status=timed_out` 和非零退出码。
+- 本轮漏洞数据库更新未完成，不能据此宣称依赖无漏洞；普通 Secret 扫描仍通过，tracked/working-tree Secret 命中均为 `0`。
+
+本轮验证命令：
+
+```powershell
+pwsh -NoProfile -File script/security/security-scan.tests.ps1
+pwsh -NoProfile -Command '$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile(''script/security/security-scan.ps1'',[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count -gt 0){$errors | ForEach-Object { $_.Message }; exit 1}; Write-Output ''security_scan_ast=passed'''
+pwsh -NoProfile -File script/security/security-scan.ps1
+pwsh -NoProfile -File script/security/security-scan.ps1 -RunMavenDependencyCheck -MavenDependencyCheckTimeoutSeconds 1
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+```
+
+结果：安全脚本契约、AST、Secret 扫描和超时失败分支均符合预期；全量 Maven `verify -Palibaba-code-style` 通过，Shared `15`、Application `355`、Infrastructure `146`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试），Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。
+
+本轮没有新增数据库迁移、修改业务数据、删除数据卷或发起真实付费模型请求；完整 OWASP 漏洞数据库扫描需在网络和供应商数据库可用的目标环境重新执行。

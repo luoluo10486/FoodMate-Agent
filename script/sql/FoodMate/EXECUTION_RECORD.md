@@ -2992,3 +2992,16 @@
 | 执行命令 | `git diff --check`；`script/security/security-scan.tests.ps1`；`script/security/secret-rotation-check.tests.ps1`。 |
 | 数据与费用边界 | 只修改文档；未执行数据库迁移、业务数据清理、破坏性 Docker 操作或真实付费 Chat、Embedding、SQL Agent 请求。 |
 | 后续边界 | 生产长稳/容量、跨节点故障切换、供应商价格/账单对账、生产 Secret/JWT 轮换、依赖漏洞数据库扫描和发布演练仍需目标环境证据。 |
+
+## D207 Java-only 依赖扫描超时门禁修复（2026-11-13）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(security): 防止依赖扫描超时误报` |
+| 代码范围 | `security-scan.ps1` 增加 `MavenDependencyCheckTimeoutSeconds`（默认 `180` 秒）和有界进程执行器；dependency-check 状态输出区分 `not_requested`、`passed`、`failed`、`timed_out`、`skipped`。 |
+| 契约验证 | `security-scan.tests.ps1` 通过；PowerShell AST 通过；静态检查确认 Maven dependency-check 使用有界执行器，未恢复无界 `& $maven` 调用。 |
+| 超时验证 | `security-scan.ps1 -RunMavenDependencyCheck -MavenDependencyCheckTimeoutSeconds 1` 返回 `maven_dependency_check_status=timed_out`，进程退出码为 `1`，确认超时不会误报安全扫描通过。 |
+| Secret 扫描 | 普通 `security-scan.ps1` 通过：`tracked_secret_scan_hits=0`、`working_tree_secret_scan_hits=0`、`tracked_env_files=0`；依赖检查未请求时状态为 `not_requested`。 |
+| Java 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `355`、Infrastructure `146`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。 |
+| 漏洞数据库边界 | 本轮完整 OWASP 漏洞数据库更新因外部依赖无响应未完成，不能宣称依赖无漏洞；需在网络和漏洞数据库可用的目标环境重新执行。 |
+| 数据与费用边界 | 未新增数据库迁移、修改业务数据、删除数据卷或发起真实付费 Chat、Embedding、SQL Agent 请求。 |
