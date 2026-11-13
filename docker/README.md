@@ -116,7 +116,7 @@ Java `foodmate` 容器 smoke 入口会先检查 Java readiness 和容器内的 R
 
 该入口从 `foodmate` Java 容器环境读取 endpoint、model 和 API Key，不打印密钥，也不接受命令行密钥参数；真实调用前必须使用已轮换的供应商密钥。`-ExecuteRequest` 只验证 OpenAI-compatible `/embeddings` 协议，不绕过 Java Runtime 的模型治理。
 
-当前验证口径（2026-09-02）：D112 使用历史凭据时，BGE 和 Qwen 两个 profile 均返回 1024 维向量；D114 使用当前凭据复验时，两个请求均返回 HTTP 401 `Unauthorized`，响应摘要为 `Api key is invalid`。因此当前 Docker Runtime 的启动、配置、readiness 和 profile 隔离已验证，但当前凭据下的真实 Embedding 调用尚未成功；应在 SiliconFlow 控制台确认或轮换密钥后再复验。历史证据与当前凭据不能混为一个成功结论。
+当前验证口径（2026-11-13）：Java `foodmate` 容器已完成 `Qwen/Qwen3-Embedding-0.6B` 真实 Embedding provider smoke，并在正式公共知识批次中完成 Embedding -> Milvus -> Java 结果回写 -> 发布可见性 -> 公共检索闭环；Chat provider smoke 同步通过。该证据只证明本机单次请求和受控业务闭环，不代表供应商长稳、正式价格/账单对账或生产 RAG 治理完成。D112/D114 的历史凭据和 401 结果保留为历史审计事实，不能与当前成功证据混用。
 
 #### Docker 真实密钥注入与重建
 

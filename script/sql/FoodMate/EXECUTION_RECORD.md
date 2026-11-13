@@ -2981,3 +2981,14 @@
 | 部署文档 | `docxs/运维/部署与回滚.md` 当前 M1-6 入口同时提供 WhatIf 预检和已验证的 9 场景执行命令，明确 Java-only 与生产故障矩阵边界。 |
 | 数据与费用边界 | 未新增迁移、修改业务数据或删除数据卷；未发起真实 Chat、Embedding 或 SQL Agent 请求。 |
 | 后续边界 | 生产 Secret 管理、JWT 重叠轮换和依赖漏洞数据库扫描仍需在目标环境按发布审批执行。 |
+
+## D206 Java-only 当前状态文档收口（2026-11-13）
+
+| 项目 | 结果 |
+|---|---|
+| 当前入口 | `README.md`、`docker/README.md`、`docxs/项目/路线图.md` 和 `docxs/项目/完整功能实施TODO.md` 已同步为 Java-only 当前状态；明确 9 场景故障矩阵、双 JVM 恢复、readiness 和安全门禁证据。 |
+| 历史边界 | 迁移前 Python/LangGraph 和双运行时内容保留为历史审计事实，并在当前入口标注不得作为新增实现、配置或部署依据。 |
+| 当前事实 | Java、PostgreSQL、Redis、RocketMQ、MinIO、Milvus healthy；Maven、Spotless、Alibaba Checkstyle、ArchUnit、安全扫描和密钥预检均有近期通过证据。 |
+| 执行命令 | `git diff --check`；`script/security/security-scan.tests.ps1`；`script/security/secret-rotation-check.tests.ps1`。 |
+| 数据与费用边界 | 只修改文档；未执行数据库迁移、业务数据清理、破坏性 Docker 操作或真实付费 Chat、Embedding、SQL Agent 请求。 |
+| 后续边界 | 生产长稳/容量、跨节点故障切换、供应商价格/账单对账、生产 Secret/JWT 轮换、依赖漏洞数据库扫描和发布演练仍需目标环境证据。 |

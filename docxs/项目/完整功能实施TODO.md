@@ -4,9 +4,11 @@
 
 本文定义 FoodMate 从当前工程状态走向可正式交付产品的总待办清单。它明确产品边界、阶段目标、依赖、风险和完成门槛；具体框架、库、表字段和接口细节以实施时评审为准。
 
-## 当前复核状态（2026-09-11）
+## 当前复核状态（2026-11-13）
 
 > 本节覆盖下方历史复核记录。完成状态必须以实际测试证据判断，不能由设计或单元测试替代。
+
+> **当前架构口径**：Runtime、模型、RAG、Tool/SQL 编排和 RocketMQ 消费均由 Java 五模块承载；下方出现的 Python Runtime、LangGraph 和双运行时链路只保留为迁移前历史证据，不得作为新增实现、配置或部署依据。完整 Java-only 当前状态以 [Java-Agent-Runtime 改造实施方案](../架构/Java-Agent-Runtime改造实施方案.md) 为准。
 
 ### 当前真实云业务证据边界
 
@@ -18,11 +20,11 @@
 - [x] Java PostgreSQL Outbox -> RocketMQ -> Consumer：真实传输、`request_hash`、`dispatch_id`、`run_id` 已验证。
 - [x] Proposal -> Java Tool Gateway -> 只读 SQL / 审计 -> Result：成功、失败 `SQL_EXECUTION_FAILED` 和重复 Proposal 幂等已验证。
 - [x] Proposal Inbox claim lease：超过 5 分钟的 `claimed` 记录可回收，避免旧失败消息造成消费者饥饿。
-- [x] 浏览器真实登录、会话、消息、RocketMQ command/event、Java PostgreSQL Inbox、最终 SSE E2E 已通过；恢复入口也已完成一次 Python 重启后的跨进程验证。
-- [x] Python deterministic Runtime、知识索引 Worker、Eval Gate、Proposal/Result 回注和 Java Tool Gateway 的本地真实跨进程链路已通过；M2-1 公共知识库 RAG、M2-2 只读 SQL Agent 和 M2-3 管理核心业务已取得当前业务证据，生产强化仍后置。
+- [x] 浏览器真实登录、会话、消息、RocketMQ command/event、Java PostgreSQL Inbox、最终 SSE E2E 已通过；Java Runtime 重启后的跨进程回读和恢复入口已完成验证。
+- [x] Java deterministic Runtime、知识索引 Worker、Eval Gate、Proposal/Result 回注和 Java Tool Gateway 的本地真实跨进程链路已通过；M2-1 公共知识库 RAG、M2-2 只读 SQL Agent 和 M2-3 管理核心业务已取得当前业务证据，生产强化仍后置。
 - [x] 本地双 JVM 子项已复验：`script/local/m1-6-dual-jvm.ps1` 启动 `18080/18081` 两个独立 Java JVM，共享 PostgreSQL 完成认证会话读取；最近一次 160/160 成功、错误率 0%、吞吐 51.538 req/s、P50/P95/P99 为 17.107/57.937/94.523 ms，并完成 Java 重启后的 PostgreSQL 回读。
-- [x] 本地依赖恢复子项已验证：Python readiness HTTP 200，Redis checkpoint、Redis、RocketMQ event/proposal producer、command/result consumer 均 ready；Redis AOF 探针在容器重启后保留，RocketMQ NameServer/Broker/Proxy 重启后 healthy 且 Topic/group 初始化成功。
-- [ ] 生产级长压、多实例 Agent 业务吞吐、队列积压/重复执行、PostgreSQL 进程重启，以及 Outbox/Inbox ACK 丢失、租约接管和 SSE 故障恢复仍待执行。
+- [x] 本地依赖恢复子项已验证：Java readiness HTTP 200，Redis checkpoint、Redis、RocketMQ command/event/proposal/result producer/consumer 均 ready；Redis AOF 探针在容器重启后保留，RocketMQ NameServer/Broker 重启后 healthy 且 Topic/group 初始化成功。
+- [x] 本地 M1-6 故障矩阵已通过：Java、PostgreSQL、Redis、RocketMQ 重启，Outbox/Inbox ACK 丢失，重复 Proposal/Event 和 SSE `Last-Event-ID` 回放共 9 个场景的硬门禁通过；生产级长压、多节点切换和容量结论仍待执行。
 - [x] Redis 准入过期租约自动提升已补齐：`RuntimeAdmissionReconciler` 定时回收过期 active lease 并提升 queued Run，Redis `M14AdmissionConcurrencyE2ETest` `11/11` 通过；生产级长稳、故障注入和多实例容量仍待执行。
 - [x] 超时终态竞态已补齐 promotion outbox 补偿：`failRun` 发现 Run 已由其他事务裁决时，释放准入产生的 queued promotion 仍会写入 PostgreSQL outbox；`RuntimeAdmissionReconcilerTest` `1/1` 通过，全量 application `350/350` 通过。
 - [x] Redis 准入深度快照已补齐：Lua 原子清理过期 active/queued 成员并返回 global active/queued 数量，`RuntimeAdmissionReconciler` 以固定 `leased/pending` 标签写入低基数指标；应用定向测试 `5/5`、Redis `M14AdmissionConcurrencyE2ETest` `11/11` 通过。生产级容量、故障注入和长期防饥饿仍待执行。
@@ -69,9 +71,9 @@
 | M1-1 | 已完成 | 账户、授权与个人数据能力已有真实实现和验收记录。 |
 | M1-2 | 已完成 | 真实认证、会话、消息、前端 API 接入和 Cookie/CSRF 已验收。 |
 | M1-3 | 最小真实闭环已完成 | Java -> Python 确定性 stub -> Java -> SSE、取消、续传和越权校验已验证。 |
-| M1-4 | 本地闭环完成，生产收尾中 | 已具备受控模型适配、LangGraph 白名单图、独立 Eval/预算、Redis 准入、摘要 CAS、记忆候选、MQ Transport、Proposal/Result、浏览器 SSE 和跨进程恢复；生产长压、真实云稳定性、价格/账单审计和生产 Eval 治理仍未完成。 |
+| M1-4 | Java-only 本地闭环完成，生产收尾中 | 已具备 Java 固定状态机、受控模型适配、独立 Eval/预算、Redis 准入、摘要 CAS、记忆候选、RocketMQ Transport、Proposal/Result、浏览器 SSE 和跨进程恢复；生产长压、真实云稳定性、价格/账单审计和生产 Eval 治理仍未完成。 |
 | M1-5 | 核心范围已完成，扩展持续 | 饮食记录、营养 seed、分析、餐食计划完整资源生命周期、`meal_plan.save_plan`、1,000 条 USDA 食材、1,518 条官方 foodPortions 换算和 `food_log_writer` 的 HTTP/MQ 各 11/11 回归已验证；营养学人工复核、生产长压和生产治理仍后置。 |
-| M1-6 | 本地子项已验证，整体未完成 | Actuator/metrics、双 JVM 有界 PostgreSQL 读取、Java 重启回读、Python readiness、Redis AOF 探针和 RocketMQ 重启恢复已验证；完整 PostgreSQL/Outbox/Inbox/SSE 故障矩阵、队列统计和生产治理仍后置。 |
+| M1-6 | 本地故障矩阵已完成，生产强化中 | Actuator/metrics、双 JVM 有界 PostgreSQL 读取、Java 重启回读、Java readiness、Redis AOF 探针和 RocketMQ 重启恢复已验证；9 场景 PostgreSQL/Outbox/Inbox/SSE 故障矩阵通过，生产队列容量和治理仍后置。 |
 
 ## 2. 已确认的产品边界
 
@@ -81,7 +83,7 @@
 | 租户模型 | V1 为单租户正式系统；保留 `tenant_id` 扩展位，但不实现多组织隔离。 |
 | 客户端 | V1 以 Web 浏览器为正式入口；原生 App、第三方开放平台和 OAuth2/OIDC 后置。 |
 | 数据权威 | Java 是用户、授权、业务数据、工具执行、SQL 执行和审计的唯一权威。 |
-| Agent 边界 | Python 只负责 Agent 编排、模型调用、检索编排和 proposal 生成，不直连业务数据库。 |
+| Agent 边界 | Java Runtime 负责 Agent 编排、模型调用、检索编排和 proposal 生成，不直连业务数据库；历史 Python 只读边界不再是当前运行时。 |
 | 模型调用 | 允许第三方云模型；必须最小化传输、脱敏、可审计且可替换。 |
 | 写操作 | 默认需用户确认；明确、低风险且参数完整的创建操作可直接执行；修改、删除、批量和覆盖必须二次确认。 |
 | 隐私权利 | V1 包含会话撤销、数据导出、内容软删除、账号注销申请和延迟物理清理。 |
@@ -98,7 +100,7 @@
 
 当前不能宣称完成的部分：
 
-- Python Runtime 的 Router、Planner、Tool Proposal、Result 回注、Eval 和恢复闭环已具备本地实现与验证；生产 RAG、完整业务 Tool/SQL 场景、云模型长时间稳定性和生产级治理仍未形成完整闭环。
+- Java Runtime 的 Router、Planner、Tool Proposal、Result 回注、Eval 和恢复闭环已具备本地实现与验证；生产 RAG、完整业务 Tool/SQL 场景、云模型长时间稳定性和生产级治理仍未形成完整闭环。
 - 业务知识库的 Java/Python 核心索引、stub/local 检索、可见性和前端引用已实现并通过业务测试；D174 已完成正式 WHO 资料的真实云 embedding、Milvus、发布、检索和 Chat 引用业务闭环。统一生产可观测性、账单审计、长稳和发布流程仍未形成生产闭环。
 
 ## 4. 里程碑与发布门槛
@@ -174,9 +176,11 @@
 - [x] 实现 SSE 订阅、断线恢复、事件序号、客户端取消和资源释放。
 - [ ] 补齐超时、网络失败、Python 不可用等完整故障注入与浏览器级 E2E；不阻塞最小闭环结论。
 
-边界：Java 不替代 Python 推理；Python 不直接修改 AgentRun 或业务表。
+迁移前边界（历史记录）：Java 不替代 Python 推理；Python 不直接修改 AgentRun 或业务表。当前 Java-only 运行时不再使用该双运行时边界。
 
-### M1-4 Python Agent Runtime 与模型能力（本地闭环完成，生产收尾中）
+### M1-4 迁移前 Python Agent Runtime 与模型能力（历史记录）
+
+本节只保留迁移前 Python 双运行时的实现和验证事实；当前 Java-only 实现、配置和验收以本文顶部和 Java 改造方案为准。
 
 当前已完成的基础闭环：Java PostgreSQL Dispatch Outbox -> RocketMQ command -> Python Redis Inbox -> 确定性 stub -> Redis Event Outbox -> RocketMQ event -> Java PostgreSQL Inbox/AgentRun/SSE Outbox。以下清单只记录尚未完成的 M1-4 Agent 能力，不把这次传输闭环重复列为待办。
 
