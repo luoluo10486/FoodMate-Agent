@@ -10,7 +10,7 @@
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
 - Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；Redis admission 已补齐过期租约恢复、深度快照、终态竞态补偿和可复核的多实例/长压门禁；M1-6 本地 PostgreSQL、Redis、RocketMQ 和 Java Runtime 重启矩阵已验证 Java readiness、业务会话和队列基线恢复，并新增双 Java 实例共享 Redis admission、RocketMQ Runtime 状态和重启后 AgentRun 回读门禁；故障矩阵现在把场景失败、队列基线增长、重复副作用和 SSE 缺口作为硬门禁并返回非零退出码，完整 9 场景矩阵已通过；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。当前已完成一次隔离 PostgreSQL 备份恢复演练并通过只读结构校验，并补齐 Java readiness 的 PostgreSQL、Redis、MinIO 和 RocketMQ 依赖门禁；生产级故障注入、跨节点长稳、staging/production 参数验收和生产备份恢复仍需独立执行。
 - 当前状态文档收口（2026-11-13）：README、Docker 运维说明、项目路线图和总 TODO 的当前入口已同步为 Java-only、9 场景故障矩阵和 Java-only 安全门禁；迁移前 Python/LangGraph 内容保留为历史审计事实，并在入口处明确禁止作为新增实现依据。生产长稳、跨节点容量、价格对账、生产 Secret/JWT 轮换和漏洞数据库扫描仍保持未完成边界。
-- 取消可靠性收敛（2026-11-13）：取消请求的绝对 `deadline_at` 已纳入 Java application port、PostgreSQL V42 迁移和 Runtime cancel command；reconciler 按持久化 deadline 对账，重启或配置变化不会重新解释历史取消请求。V42 迁移脚本已新增，当前本地数据库未执行，需按备份、迁移、validation 顺序在目标环境落地。
+- 取消可靠性收敛（2026-11-13）：取消请求的绝对 `deadline_at` 已纳入 Java application port、PostgreSQL V42 迁移和 Runtime cancel command；reconciler 按持久化 deadline 对账，重启或配置变化不会重新解释历史取消请求。V42 迁移脚本已新增，并已在本地 Docker PostgreSQL 按备份、临时恢复校验、迁移、validation 顺序落地；目标环境仍需按发布审批执行。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1364,3 +1364,23 @@ git diff --check
 ```
 
 实际结果：application/infra 全量测试中 Shared `15`、Application `357`、Infrastructure `149` 通过，Infrastructure 跳过 `26` 个环境依赖测试；全量 `verify -Palibaba-code-style` 中 API `100`、Bootstrap `71` 通过，Bootstrap 跳过 `42` 个环境依赖测试，Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 通过。未执行 V42 数据库迁移或 validation，真实付费 Chat、Embedding、SQL Agent 门禁继续跳过。
+
+## 39. V42 本地备份、迁移与 validation 落地（2026-11-14）
+
+本轮将取消请求 deadline 的结构变更从“代码和脚本已就绪”推进到本地 Docker PostgreSQL 的可追溯执行状态，严格保留原库数据并验证备份可恢复。
+
+本轮执行顺序为：
+
+1. 对 `foodmate-postgres` 中的 `FoodMate` 数据库执行 custom-format 逻辑备份；
+2. 将备份恢复到临时数据库 `FoodMate_v42_restore_20261114`，执行通用只读校验并清理临时库；
+3. 执行 `migration/V42__m1_3_cancel_deadline.sql`；
+4. 执行 `validation/V42__m1_3_cancel_deadline_validation.sql` 和 `rollback/R42__m1_3_cancel_deadline_precheck.sql`。
+
+本轮证据：
+
+- PostgreSQL 版本为 `16.14`；迁移前取消记录为 `0`，`deadline_at` 和目标索引均不存在。
+- 备份文件为 `script/sql/FoodMate/backups/codex_local_v42_20261114.dump`，大小 `3,296,861` 字节，SHA-256 为 `bfacd327989f9cea2738cf2a34e187a6006cb5d2131c8b8b8415cf6234418941`；临时恢复库 validation 通过并已删除。
+- V42 执行成功，历史记录回填 `0` 行；validation 确认 `deadline_at` 为 `timestamptz NOT NULL`、`idx_agent_run_cancellations_status_deadline` 存在、`invalid_deadline_rows=0`。
+- R42 只读回滚前检查确认活动取消记录 `0`、已有 deadline 记录 `0`；本轮没有执行回滚、删除、`TRUNCATE`、`FLUSHDB` 或数据卷操作。
+
+本轮受影响契约测试共 `11/11` 通过：Application `6/6`，Infrastructure `5/5`。全量 `verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。真实付费 Chat、Embedding、SQL Agent 门禁继续按授权跳过；目标环境迁移仍需独立备份、发布审批和 validation 记录，不能由本地执行替代。

@@ -3018,3 +3018,24 @@
 | 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 通过。 |
 | 数据与费用边界 | 未执行数据库迁移、validation、删除、TRUNCATE、迁移回滚或 Docker 数据卷操作；未发起真实付费 Chat、Embedding、SQL Agent 请求，按当前授权继续跳过。 |
 | 后续边界 | 目标环境必须先完成逻辑备份并记录执行人、数据库版本和 validation 输出，再人工执行 V42；生产消息延迟、多实例取消竞态和跨节点长稳仍需 staging/production 验收。 |
+
+## V42 取消请求 deadline 本地迁移（2026-11-14）
+
+| 字段 | 内容 |
+|---|---|
+| 数据库 | `FoodMate`；Docker 容器 `foodmate-postgres`；PostgreSQL `16.14` |
+| 环境 | local，Windows 工作区 `D:\develop\FoodMate` |
+| 脚本版本 | `migration/V42__m1_3_cancel_deadline.sql` |
+| 执行人 | 当前 Codex 会话 |
+| 执行顺序 | custom-format 备份 → 临时库恢复和通用 validation → V42 迁移 → V42 validation → R42 rollback precheck |
+| 备份 | `backups/codex_local_v42_20261114.dump`；`3,296,861` 字节；SHA-256 `bfacd327989f9cea2738cf2a34e187a6006cb5d2131c8b8b8415cf6234418941` |
+| 备份恢复 | 临时库 `FoodMate_v42_restore_20261114` 恢复成功，validation 通过，临时库已清理 |
+| 前置事实 | 迁移前 `agent_run_cancellations=0`；`deadline_at` 和 `idx_agent_run_cancellations_status_deadline` 不存在 |
+| 执行命令 | `pwsh -NoProfile -File script/sql/FoodMate/backup-restore.ps1 -DatabaseName FoodMate -Username postgres -DockerContainer foodmate-postgres -BackupFile codex_local_v42_20261114.dump -RestoreDatabaseName FoodMate_v42_restore_20261114 -Execute -RunValidation -DropRestoreDatabaseAfterValidation -Confirm:$false`；通过 `docker exec foodmate-postgres psql -U postgres -d FoodMate -v ON_ERROR_STOP=1 -f /tmp/V42__m1_3_cancel_deadline.sql` 执行迁移 |
+| 执行结果 | 成功：`ALTER TABLE`、`UPDATE 0`、`ALTER TABLE`、`CREATE INDEX`、`COMMENT`；未修改既有取消数据 |
+| V42 validation | 通过：`deadline_at` 为 `timestamptz NOT NULL`；目标索引存在；`invalid_deadline_rows=0` |
+| R42 rollback precheck | 通过：活动取消记录 `0`；已有 deadline 记录 `0`；仅只读检查，未执行回滚 |
+| 受影响测试 | `RuntimeAdmissionReconcilerTest` `4/4`、`RuntimeCancellationServiceImplTest` `2/2`、`FlywayV42MigrationScriptTest` `2/2`、`CancellationMapperContractTest` `3/3`；合计 `11/11` |
+| 规范门禁 | 全量 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 通过 |
+| 数据与费用边界 | 未删除业务数据、数据卷或临时恢复以外的数据库；未执行 `TRUNCATE`、`FLUSHDB`、迁移回滚或真实付费 Chat/Embedding/SQL Agent 请求 |
+| 后续边界 | 目标环境仍需独立备份、发布审批、迁移和 validation；生产消息延迟、多实例取消竞态、跨节点长稳和回滚演练仍未由本地证据覆盖 |
