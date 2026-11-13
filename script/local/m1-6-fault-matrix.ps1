@@ -609,6 +609,34 @@ function New-ScenarioResult([string]$name, [object]$before) {
     }
 }
 
+function Get-ScenarioGateFailures([object[]]$scenarios) {
+    $failures = @()
+    foreach ($scenario in @($scenarios)) {
+        $name = [string]$scenario.scenario
+        if ([string]$scenario.final_status -eq "failed") {
+            $summary = if ($scenario.evidence -and $scenario.evidence.error_summary) {
+                [string]$scenario.evidence.error_summary
+            } else {
+                "scenario returned failed status"
+            }
+            $failures += "${name}: $summary"
+        }
+        if ($null -ne $scenario.queue_baseline_unchanged -and -not [bool]$scenario.queue_baseline_unchanged) {
+            $failures += "${name}: queue baseline changed"
+        }
+        if ([int64]$scenario.duplicate_side_effects -ne 0) {
+            $failures += "${name}: duplicate side effects=$($scenario.duplicate_side_effects)"
+        }
+        if ([int64]$scenario.sse_gap_count -ne 0) {
+            $failures += "${name}: SSE gap count=$($scenario.sse_gap_count)"
+        }
+        if ([int64]$scenario.sse_duplicate_terminal_count -ne 0) {
+            $failures += "${name}: duplicate terminal events=$($scenario.sse_duplicate_terminal_count)"
+        }
+    }
+    return $failures
+}
+
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw "Docker CLI is required" }
 $containers = @(docker ps --format '{{.Names}}')
 if ($LASTEXITCODE -ne 0) { throw "Docker Desktop is unavailable" }
@@ -726,4 +754,8 @@ try {
 }
 
 $report.finished_at = (Get-Date).ToUniversalTime().ToString("o")
+$gateFailures = @(Get-ScenarioGateFailures $report.scenarios)
+$report.gate_status = if ($gateFailures.Count -eq 0) { "passed" } else { "failed" }
+$report.gate_failures = $gateFailures
 $report | ConvertTo-Json -Depth 15
+if ($gateFailures.Count -gt 0) { exit 1 }

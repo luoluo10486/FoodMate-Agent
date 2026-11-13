@@ -2946,3 +2946,14 @@
 | Docker/准入收尾 | Redis `foodmate:agent:admission:active` 和 `foodmate:agent:admission:queue` 均为 `0`；Compose 中 Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus healthy；readiness 顶层为 `UP`，PostgreSQL、MinIO、Redis、RocketMQ 均为 `UP`。 |
 | 数据与费用边界 | 测试账号在脚本 finally 中软删除；无新增数据库迁移，未删除数据卷，未执行 `FLUSHDB`；未发起真实付费 Chat、Embedding 或 SQL Agent 请求，未产生供应商费用。 |
 | 后续边界 | 证据仅覆盖本机单节点 Docker 和有限双 JVM/AgentRun 恢复，不代表生产跨节点容量、Broker 故障切换、网络分区、长时间稳定性或正式发布回滚。 |
+
+## D203 M1-6 故障矩阵硬门禁收敛（2026-11-13）
+
+| 项目 | 结果 |
+|---|---|
+| 代码范围 | `script/local/m1-6-fault-matrix.ps1` 新增 `Get-ScenarioGateFailures`；场景失败、队列基线增长、重复副作用和 SSE 缺口会汇总到 `gate_failures`，报告 `gate_status=failed` 并返回退出码 `1`；新增契约测试覆盖该行为。 |
+| 真实场景 | `java-restart` 重启 `foodmate` 后 readiness 恢复耗时 `26.658s`；认证会话回读成功，`final_status=recovered`，`queue_delta.pending/delivery_pending/knowledge_pending/proposal_inbox_pending/runtime_inbox_pending` 全为 `0`，`queue_baseline_unchanged=true`、`queue_drained=true`。 |
+| 门禁结果 | 报告 `gate_status=passed`、`gate_failures=[]`，脚本退出码 `0`；契约测试输出 `m1_6_fault_matrix_contract=passed`，PowerShell AST 输出 `fault_matrix_ast=passed`。 |
+| Docker/准入收尾 | Compose 中 Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus healthy；readiness 顶层为 `UP`，PostgreSQL、MinIO、Redis、RocketMQ 均为 `UP`；Redis `foodmate:agent:admission:active` 和 `foodmate:agent:admission:queue` 均为 `0`。 |
+| 数据与费用边界 | 测试账号按脚本 finally 软删除；无新增数据库迁移，未删除数据卷，未执行 `FLUSHDB`；未发起真实付费 Chat、Embedding 或 SQL Agent 请求。 |
+| 后续边界 | 本轮只验证本机单容器 Java 重启和报告退出码硬门禁，不代表生产网络分区、跨节点 Broker 切换、长时间稳定性或 staging/production 容量参数。 |

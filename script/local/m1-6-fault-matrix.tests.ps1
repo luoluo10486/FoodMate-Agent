@@ -106,8 +106,20 @@ if ($scriptText -notmatch 'function Get-QueueDelta') {
 if ($scriptText -notmatch 'function Test-QueueBaseline') {
     throw "Fault matrix must distinguish an unchanged pre-existing backlog from new queue growth"
 }
+if ($scriptText -notmatch 'function Get-ScenarioGateFailures') {
+    throw "Fault matrix must expose one hard gate for scenario postconditions"
+}
 if ($scriptText -notmatch '\$result\.queue_baseline_unchanged\s*=\s*Test-QueueBaseline') {
     throw "Fault matrix must record the queue baseline comparison"
+}
+if ($scriptText -notmatch '\$report\.gate_status\s*=') {
+    throw "Fault matrix report must expose the aggregate gate status"
+}
+if ($scriptText -notmatch '\$report\.gate_failures\s*=') {
+    throw "Fault matrix report must expose bounded gate failures"
+}
+if ($scriptText -notmatch 'if \(\$gateFailures\.Count -gt 0\) \{ exit 1 \}') {
+    throw "Fault matrix must return a non-zero exit code when a scenario gate fails"
 }
 if ($scriptText -notmatch 'function Invoke-OutboxAckLost') {
     throw "Fault matrix must execute a real Outbox ACK-loss replay probe"
