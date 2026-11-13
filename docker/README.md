@@ -261,7 +261,9 @@ docker compose --env-file .env -f docker/compose.yml up -d rocketmq-broker
 docker compose --env-file .env -f docker/compose.yml up rocketmq-init
 ```
 
-`rocketmq-init` 是一次性容器，创建 9 个业务 Topic 与 11 个 consumer group 后退出；可重复执行。它共享 Broker 的网络命名空间，因此 `mqadmin` 的 `127.0.0.1:10911` 与 Broker 注册到 NameServer 的地址一致。9 个业务 Topic 包含 4 个 Agent Topic、2 个知识索引 Topic、1 个可见性 Topic 和 2 个清理 Topic；清理 Topic 分别是 `foodmate-knowledge-purge-v1` 与 `foodmate-knowledge-purge-result-v1`。
+`rocketmq-init` 是一次性容器，创建 9 个业务 Topic 与 10 个 consumer group 后退出；可重复执行。它共享 Broker 的网络命名空间，因此 `mqadmin` 的 `127.0.0.1:10911` 与 Broker 注册到 NameServer 的地址一致。9 个业务 Topic 包含 4 个 Agent Topic、2 个知识索引 Topic、1 个可见性 Topic 和 2 个清理 Topic；清理 Topic 分别是 `foodmate-knowledge-purge-v1` 与 `foodmate-knowledge-purge-result-v1`。
+
+初始化脚本默认有 300 秒总截止时间。`mqadmin` 的写操作默认限制为 30 秒，Topic/group/status 读取默认限制为 15 秒；超时先发送 `TERM`，3 秒后发送 `KILL`，并由退出陷阱清理临时文件。已存在的 Topic 和 consumer group 只做读取校验，不重复更新。可以在 `.env` 中调整 `FOODMATE_ROCKETMQ_INIT_TIMEOUT_SECONDS`、`FOODMATE_ROCKETMQ_MQADMIN_TIMEOUT_SECONDS`、`FOODMATE_ROCKETMQ_MQADMIN_READ_TIMEOUT_SECONDS` 和 `FOODMATE_ROCKETMQ_MQADMIN_KILL_GRACE_SECONDS`。脚本超过截止时间或最终 Topic 列表为空会以非零状态退出，`foodmate` 会继续保持在 `service_completed_successfully` 依赖门禁之后，不会误启动。
 
 Broker 关闭了 `autoCreateTopicEnable` 与 `autoCreateSubscriptionGroup`，所以**消费组也必须预先创建**——用未登记的消费组订阅会静默收不到消息。其中 `foodmate-selftest-v1` 专供自动化测试，避免测试挪动 Java 正式消费组的位点。
 
