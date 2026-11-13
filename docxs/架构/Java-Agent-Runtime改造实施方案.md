@@ -1271,3 +1271,28 @@ docker exec foodmate-redis sh -c "redis-cli --no-auth-warning zcard foodmate:age
 结果：完整矩阵契约、AST 和真实执行均通过；9 个场景的 `final_status` 均为预期终态，重复副作用为 `0`，队列基线均未增长，Redis active/queue permit 均为 `0`。Compose 服务保持 healthy，readiness 顶层为 `UP`，PostgreSQL、MinIO、Redis、RocketMQ 均为 `UP`。本轮只覆盖本机单节点 Docker 的受控重启和消息事实重放，不代表生产网络分区、跨节点 Broker 切换、长时间稳定性或正式发布回滚。
 
 本轮没有新增数据库迁移，未删除数据卷，未执行 `FLUSHDB`，未发起真实付费 Chat、Embedding 或 SQL Agent 请求。
+
+## 35. Java-only 安全扫描与密钥预检复核（2026-11-13）
+
+本轮复核 Java-only 运行链路的仓库 Secret、忽略环境文件和 RAG/Chat 凭据边界，并把结果与当前部署文档保持一致。
+
+本轮提交说明为 `test(security): 复核Java-only安全与密钥门禁`，最终提交 ID 以 Git 历史为准。
+
+- `security-scan.tests.ps1` 和 `security-scan.ps1` 通过：`tracked_secret_scan_hits=0`、`working_tree_secret_scan_hits=0`、`tracked_env_files=0`、`ignored_local_secret_files=1`、`skipped_checks=0`、`security_scan_status=passed`。
+- `secret-rotation-check.tests.ps1` 和 `secret-rotation-check.ps1` 通过；RAG Embedding 与 Chat 凭据分离、显式 EnvFile 脱敏加载和进程环境优先级均通过，输出未包含测试密钥值。
+- 当前本地 `RUNTIME_SERVICE_JWT_ENABLED=false`，轮换预检明确记录 `service JWT rotation` 跳过；没有把本地关闭 JWT 的结果宣称为生产密钥重叠轮换完成。
+- 当前部署文档的故障矩阵入口已更新为预检命令和已验证的 9 场景执行命令，Java-only 当前操作不再引用旧 Python Runtime 作为可执行路径。
+
+本轮验证命令：
+
+```powershell
+pwsh -NoProfile -File script/security/security-scan.tests.ps1
+pwsh -NoProfile -File script/security/security-scan.ps1
+pwsh -NoProfile -File script/security/secret-rotation-check.tests.ps1
+pwsh -NoProfile -File script/security/secret-rotation-check.ps1
+git diff --check
+```
+
+结果：四个安全/密钥入口均通过；未发现 tracked 或 working-tree Secret，未发现 tracked 环境文件，忽略的本地 `.env` 只计数不输出内容。生产 Secret 管理、JWT 重叠轮换和依赖漏洞数据库扫描仍需在目标环境按发布审批执行。
+
+本轮没有新增数据库迁移、修改业务数据、删除数据卷或发起真实付费模型请求。

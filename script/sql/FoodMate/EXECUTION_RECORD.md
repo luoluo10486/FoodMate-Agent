@@ -2970,3 +2970,14 @@
 | Docker/准入收尾 | Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO 和 Milvus healthy；readiness 顶层为 `UP`，四项依赖均为 `UP`；Redis active/queue permit 均为 `0`。 |
 | 数据与费用边界 | 测试账号按脚本 finally 软删除；未新增迁移、删除数据卷或执行 `FLUSHDB`；未发起真实付费 Chat、Embedding 或 SQL Agent 请求。 |
 | 后续边界 | 证据覆盖本机单节点 Docker 的受控重启和消息事实重放，不代表生产网络分区、跨节点 Broker 切换、长时间稳定性或正式发布回滚。 |
+
+## D205 Java-only 安全扫描与密钥预检复核（2026-11-13）
+
+| 项目 | 结果 |
+|---|---|
+| 仓库 Secret 扫描 | `security-scan.tests.ps1`、`security-scan.ps1` 通过；`tracked_secret_scan_hits=0`、`working_tree_secret_scan_hits=0`、`tracked_env_files=0`、`ignored_local_secret_files=1`、`skipped_checks=0`、`security_scan_status=passed`。 |
+| 密钥配置预检 | `secret-rotation-check.tests.ps1`、`secret-rotation-check.ps1` 通过；RAG Embedding/Chat 凭据分离、显式 EnvFile 脱敏加载和进程环境优先级通过，输出未泄露测试密钥。 |
+| JWT 边界 | 当前 `RUNTIME_SERVICE_JWT_ENABLED=false`，脚本明确提示 JWT rotation 跳过；未把本地关闭 JWT 结果当作生产密钥重叠轮换证据。 |
+| 部署文档 | `docxs/运维/部署与回滚.md` 当前 M1-6 入口同时提供 WhatIf 预检和已验证的 9 场景执行命令，明确 Java-only 与生产故障矩阵边界。 |
+| 数据与费用边界 | 未新增迁移、修改业务数据或删除数据卷；未发起真实 Chat、Embedding 或 SQL Agent 请求。 |
+| 后续边界 | 生产 Secret 管理、JWT 重叠轮换和依赖漏洞数据库扫描仍需在目标环境按发布审批执行。 |
