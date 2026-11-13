@@ -28,7 +28,7 @@
 - [x] Redis 准入过期租约自动提升已补齐：`RuntimeAdmissionReconciler` 定时回收过期 active lease 并提升 queued Run，Redis `M14AdmissionConcurrencyE2ETest` `11/11` 通过；生产级长稳、故障注入和多实例容量仍待执行。
 - [x] 超时终态竞态已补齐 promotion outbox 补偿：`failRun` 发现 Run 已由其他事务裁决时，释放准入产生的 queued promotion 仍会写入 PostgreSQL outbox；`RuntimeAdmissionReconcilerTest` `1/1` 通过，全量 application `350/350` 通过。
 - [x] Redis 准入深度快照已补齐：Lua 原子清理过期 active/queued 成员并返回 global active/queued 数量，`RuntimeAdmissionReconciler` 以固定 `leased/pending` 标签写入低基数指标；应用定向测试 `5/5`、Redis `M14AdmissionConcurrencyE2ETest` `11/11` 通过。生产级容量、故障注入和长期防饥饿仍待执行。
-- [x] 取消 drain 超时已补齐：`CancellationRepository` 按 `requested_at` 扫描活动取消，`RuntimeAdmissionReconciler` 以 `RUNTIME_CANCEL_DRAIN_TIMEOUT` 裁决 Run、写入 `run.failed` SSE、释放 dispatch/outbox/Redis permit 并幂等标记 cancellation `failed`；application `3/3`、infra Mapper 契约 `4/4` 通过。生产级消息延迟、Runtime 异常和多实例竞争仍待执行。
+- [x] 取消 drain 超时已补齐：`CancellationRepository` 按持久化 `deadline_at` 扫描活动取消，`RuntimeAdmissionReconciler` 以 `RUNTIME_CANCEL_DRAIN_TIMEOUT` 错误码裁决 Run、写入 `run.failed` SSE、释放 dispatch/outbox/Redis permit 并幂等标记 cancellation `failed`；取消 deadline 由 `FOODMATE_AGENT_CANCEL_DEADLINE_SECONDS`（默认 30 秒）创建时固化，application/infra 定向契约已通过。生产级消息延迟、Runtime 异常和多实例竞争仍待执行。
 - [x] 已完成一次真实 SiliconFlow Chat/Embedding 业务调用并记录模型、usage 和成本；正式供应商价格表人工核准、账单抽样对账和长期稳定性仍未完成，默认开发配置仍可使用 deterministic stub。
 - [x] D112 使用历史凭据完成 Docker `agent-runtime` 的 SiliconFlow `BAAI/bge-m3` 与 `Qwen/Qwen3-Embedding-0.6B` 显式 `/v1/embeddings` smoke，两个模型均返回 1024 维向量；运行时仍一次选择一个 profile，并使用独立 Milvus collection。该证据不替代当前密钥认证、长稳、成本对账或生产容量验收。
 - [x] D114/D122 曾记录的旧密钥 HTTP 401 已处理；2026-09-05 当前 Docker Embedding 密钥使用 `Qwen/Qwen3-Embedding-0.6B` smoke 返回 1024 维向量，Chat `DeepSeek-V4-Flash` smoke 也已通过。该证据不替代真实业务长稳、成本对账或生产容量验收。
@@ -210,7 +210,7 @@ M1-4 前置门禁已完成：Python pytest 通过，Java 全模块 Maven 测试�
 - [x] 为每次 Context 装配保存可审计来源 ID：Python 通过非终态 `run.context_assembled` 只回传 `message_id/summary_id/memory_id/citation_id`，Java 在同一事件事务写入统一审计；不保存 Chain-of-Thought、完整 Prompt 或正文。
 - [x] 完成 Redis 协调：用户默认最多 2 个 Session 并发、全局默认 20 个 active Run、全局队列默认 100；同 Session 单 active Run 由 PostgreSQL 保证，不创建 Session 级 Redis permit。当前已接入 Lua/ZSET lease，未引入进程内 semaphore。
 - [ ] 完成生产级优先队列、permit lease、aging、防饥饿和 Redis 故障关闭；当前已实现有限 priority + FIFO aging、协调不可用 503，以及过期 active lease 的定时 promotion，仍缺 Redis 故障注入、长期防饥饿和生产容量验证。
-- [x] 完成 queue、execution、waiting_user 和 cancel drain 超时的本地收敛：queue/execution/waiting_user 复用 Java 终态裁决，cancel drain 由 `RuntimeAdmissionReconciler` 独立扫描并在 `RUNTIME_CANCEL_DRAIN_TIMEOUT` 后释放 permit；node timeout 独立执行器、取消 deadline 的 Run 级落列和生产故障矩阵仍需强化。
+- [x] 完成 queue、execution、waiting_user 和 cancel drain 超时的本地收敛：queue/execution/waiting_user 复用 Java 终态裁决，cancel drain 由 `RuntimeAdmissionReconciler` 按 `agent_run_cancellations.deadline_at` 扫描并在 `RUNTIME_CANCEL_DRAIN_TIMEOUT` 错误码下释放 permit；node timeout 独立执行器和生产故障矩阵仍需强化，V42 迁移需按人工备份与 validation 流程落地。
 - [x] Python 已接入供应商无关的受控模型适配器，支持逻辑层级路由、兼容云端点、超时/限流 fallback、用量采集与失败归因；真实云单次调用已验证，默认仍是 `deterministic:local`。
 - [x] 完成 Token/成本预算快照、70%/85%/100% 分级降级和用户显式追加预算；每次追加生成新 revision 和 dispatch attempt。生产成本告警和账单对账仍待完成。
 - [x] 完成 Redis checkpoint 的 AOF 配置、CAS、TTL、加密和 Java 对账；`tool_wait/execution` 关键恢复点、Java 恢复入口和本地跨进程恢复已验证。

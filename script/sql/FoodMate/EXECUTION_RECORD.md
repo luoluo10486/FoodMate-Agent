@@ -3005,3 +3005,16 @@
 | Java 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `355`、Infrastructure `146`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。 |
 | 漏洞数据库边界 | 本轮完整 OWASP 漏洞数据库更新因外部依赖无响应未完成，不能宣称依赖无漏洞；需在网络和漏洞数据库可用的目标环境重新执行。 |
 | 数据与费用边界 | 未新增数据库迁移、修改业务数据、删除数据卷或发起真实付费 Chat、Embedding、SQL Agent 请求。 |
+
+## D208 取消请求 deadline 持久化收敛（2026-11-13）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(runtime): 持久化取消请求截止时间` |
+| 代码范围 | `CancellationRepository` 的取消记录契约增加 `deadlineAt`；`RuntimeCancellationServiceImpl` 使用 `FOODMATE_AGENT_CANCEL_DEADLINE_SECONDS`（默认 `30` 秒）计算并持久化绝对截止时间，发布 `V1CancelCommand` 时复用持久化值；`RuntimeAdmissionReconciler` 和 `CancellationMapper` 按 `deadline_at <= CURRENT_TIMESTAMP` 对账，移除独立的 `FOODMATE_AGENT_CANCEL_DRAIN_TIMEOUT_SECONDS` 扫描参数；local-stub、application/infra 契约测试同步更新。 |
+| 数据库变更 | 新增 `migration/V42__m1_3_cancel_deadline.sql`、`validation/V42__m1_3_cancel_deadline_validation.sql` 和 `rollback/R42__m1_3_cancel_deadline_precheck.sql`；迁移为 `agent_run_cancellations` 增加 `deadline_at`，历史记录按 `requested_at + 30 seconds` 回填，设置非空约束并建立 `(status, deadline_at)` 索引。V42 当前未在本地或目标数据库执行。 |
+| 定向验证 | `RuntimeCancellationServiceImplTest` `2/2`、`RuntimeAdmissionReconcilerTest` `4/4`；`CancellationMapperContractTest` `3/3`、`FlywayV42MigrationScriptTest` `2/2` 通过。 |
+| 模块全量测试 | `mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra -am test` 通过：Shared `15`、Application `357`、Infrastructure `149`，Infrastructure 跳过 `26` 个环境依赖测试。 |
+| 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 通过。 |
+| 数据与费用边界 | 未执行数据库迁移、validation、删除、TRUNCATE、迁移回滚或 Docker 数据卷操作；未发起真实付费 Chat、Embedding、SQL Agent 请求，按当前授权继续跳过。 |
+| 后续边界 | 目标环境必须先完成逻辑备份并记录执行人、数据库版本和 validation 输出，再人工执行 V42；生产消息延迟、多实例取消竞态和跨节点长稳仍需 staging/production 验收。 |

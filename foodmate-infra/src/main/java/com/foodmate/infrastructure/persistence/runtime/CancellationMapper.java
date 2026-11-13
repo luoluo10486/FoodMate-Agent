@@ -17,7 +17,7 @@ public interface CancellationMapper {
     ActiveDispatch findActiveDispatch(long runId);
 
     @Insert(
-            "INSERT INTO agent_run_cancellations(cancellation_id,agent_run_id,cancel_id,dispatch_id,request_hash,reason,status,requested_at) VALUES (#{id},#{runId},#{cancelId},#{dispatchId},#{requestHash},#{reason},'requested',#{requestedAt})")
+            "INSERT INTO agent_run_cancellations(cancellation_id,agent_run_id,cancel_id,dispatch_id,request_hash,reason,status,requested_at,deadline_at) VALUES (#{id},#{runId},#{cancelId},#{dispatchId},#{requestHash},#{reason},'requested',#{requestedAt},#{deadlineAt})")
     void insertRequested(NewCancellation cancellation);
 
     @Update(
@@ -25,13 +25,12 @@ public interface CancellationMapper {
     int incrementCancellationEpoch(long runId);
 
     @Select(
-            "SELECT c.cancellation_id AS id,c.agent_run_id AS runId,c.cancel_id AS cancelId,c.dispatch_id AS dispatchId,d.attempt,c.request_hash AS requestHash,c.reason,c.requested_at AS requestedAt FROM agent_run_cancellations c JOIN agent_runs r ON r.agent_run_id=c.agent_run_id JOIN agent_run_dispatches d ON d.dispatch_id=c.dispatch_id WHERE c.status='requested' ORDER BY c.created_at LIMIT #{limit}")
+            "SELECT c.cancellation_id AS id,c.agent_run_id AS runId,c.cancel_id AS cancelId,c.dispatch_id AS dispatchId,d.attempt,c.request_hash AS requestHash,c.reason,c.requested_at AS requestedAt,c.deadline_at AS deadlineAt FROM agent_run_cancellations c JOIN agent_runs r ON r.agent_run_id=c.agent_run_id JOIN agent_run_dispatches d ON d.dispatch_id=c.dispatch_id WHERE c.status='requested' ORDER BY c.created_at LIMIT #{limit}")
     List<PendingCancellation> findRequested(int limit);
 
     @Select(
-            "SELECT c.cancellation_id AS id,c.agent_run_id AS runId,c.cancel_id AS cancelId,c.dispatch_id AS dispatchId,d.attempt,c.request_hash AS requestHash,c.reason,c.requested_at AS requestedAt FROM agent_run_cancellations c JOIN agent_runs r ON r.agent_run_id=c.agent_run_id JOIN agent_run_dispatches d ON d.dispatch_id=c.dispatch_id WHERE c.status IN ('requested','dispatched','acknowledged') AND r.status NOT IN ('completed','failed','cancelled','superseded') AND c.requested_at<=CURRENT_TIMESTAMP-(#{timeoutSeconds}*INTERVAL '1 second') ORDER BY c.requested_at LIMIT #{limit}")
-    List<PendingCancellation> findDrainExpired(
-            @Param("timeoutSeconds") int timeoutSeconds, @Param("limit") int limit);
+            "SELECT c.cancellation_id AS id,c.agent_run_id AS runId,c.cancel_id AS cancelId,c.dispatch_id AS dispatchId,d.attempt,c.request_hash AS requestHash,c.reason,c.requested_at AS requestedAt,c.deadline_at AS deadlineAt FROM agent_run_cancellations c JOIN agent_runs r ON r.agent_run_id=c.agent_run_id JOIN agent_run_dispatches d ON d.dispatch_id=c.dispatch_id WHERE c.status IN ('requested','dispatched','acknowledged') AND r.status NOT IN ('completed','failed','cancelled','superseded') AND c.deadline_at<=CURRENT_TIMESTAMP ORDER BY c.deadline_at LIMIT #{limit}")
+    List<PendingCancellation> findDrainExpired(@Param("limit") int limit);
 
     @Update(
             "UPDATE agent_run_cancellations SET status='dispatched',transport=#{transport},mq_message_id=#{messageId},published_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE cancellation_id=#{cancellationId} AND status='requested'")

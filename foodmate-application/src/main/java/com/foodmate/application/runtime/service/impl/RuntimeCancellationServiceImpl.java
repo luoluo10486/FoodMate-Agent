@@ -14,6 +14,8 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +27,23 @@ public class RuntimeCancellationServiceImpl implements RuntimeCancellationServic
     private final RuntimeClientPort client;
     private final V1RuntimeEventService events;
     private final OperationAuditService audit;
+    private final int cancelDeadlineSeconds;
+
+    @Autowired
+    public RuntimeCancellationServiceImpl(
+            CancellationRepository store,
+            IdGenerator ids,
+            ObjectProvider<RuntimeClientPort> clientProvider,
+            V1RuntimeEventService events,
+            ObjectProvider<OperationAuditService> auditProvider,
+            @Value("${FOODMATE_AGENT_CANCEL_DEADLINE_SECONDS:30}") int cancelDeadlineSeconds) {
+        this.store = store;
+        this.ids = ids;
+        this.client = clientProvider.getIfAvailable();
+        this.events = events;
+        this.audit = auditProvider.getIfAvailable();
+        this.cancelDeadlineSeconds = Math.max(1, cancelDeadlineSeconds);
+    }
 
     public RuntimeCancellationServiceImpl(
             CancellationRepository store,
@@ -32,11 +51,7 @@ public class RuntimeCancellationServiceImpl implements RuntimeCancellationServic
             ObjectProvider<RuntimeClientPort> clientProvider,
             V1RuntimeEventService events,
             ObjectProvider<OperationAuditService> auditProvider) {
-        this.store = store;
-        this.ids = ids;
-        this.client = clientProvider.getIfAvailable();
-        this.events = events;
-        this.audit = auditProvider.getIfAvailable();
+        this(store, ids, clientProvider, events, auditProvider, 30);
     }
 
     @Transactional
@@ -75,7 +90,7 @@ public class RuntimeCancellationServiceImpl implements RuntimeCancellationServic
         String dispatchId = active.dispatchId();
         int attempt = active.attempt();
         Instant requestedAt = Instant.now();
-        Instant deadline = requestedAt.plusSeconds(30);
+        Instant deadline = requestedAt.plusSeconds(cancelDeadlineSeconds);
         String hash =
                 digest(
                         runId
@@ -91,7 +106,14 @@ public class RuntimeCancellationServiceImpl implements RuntimeCancellationServic
                                 + deadline);
         store.insertRequested(
                 new CancellationRepository.NewCancellation(
-                        ids.nextId(), numeric, cancelId, dispatchId, hash, reason, requestedAt));
+                        ids.nextId(),
+                        numeric,
+                        cancelId,
+                        dispatchId,
+                        hash,
+                        reason,
+                        requestedAt,
+                        deadline));
         store.incrementCancellationEpoch(numeric);
         return audited(userId, new CancelResult(runId, "requested", false), false);
     }
@@ -134,7 +156,7 @@ public class RuntimeCancellationServiceImpl implements RuntimeCancellationServic
                                 "req_cancel_" + pending.cancelId(),
                                 "trace_cancel_" + pending.runId(),
                                 pending.requestHash(),
-                                pending.requestedAt().plusSeconds(30),
+                                pending.deadlineAt(),
                                 pending.reason(),
                                 pending.requestedAt());
                 // 浏览器取消先落库，再由这里通过 command Topic 可靠发布（ADR-0005 §控制命令）。

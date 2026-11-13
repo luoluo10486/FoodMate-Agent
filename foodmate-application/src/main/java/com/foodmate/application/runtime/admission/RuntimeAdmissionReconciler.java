@@ -25,7 +25,6 @@ public class RuntimeAdmissionReconciler {
     private final AgentAdmissionService admission;
     private final IdGenerator ids;
     private final int queueTimeoutSeconds;
-    private final int cancelDrainTimeoutSeconds;
     private final CancellationRepository cancellations;
     private final AgentOperationMetrics metrics;
 
@@ -34,7 +33,13 @@ public class RuntimeAdmissionReconciler {
             AgentAdmissionService admission,
             IdGenerator ids,
             @Value("${FOODMATE_AGENT_QUEUE_TIMEOUT_SECONDS:30}") int queueTimeoutSeconds) {
-        this(store, admission, ids, queueTimeoutSeconds, 10, null, null);
+        this(
+                store,
+                admission,
+                ids,
+                queueTimeoutSeconds,
+                (CancellationRepository) null,
+                (AgentOperationMetrics) null);
     }
 
     public RuntimeAdmissionReconciler(
@@ -43,14 +48,7 @@ public class RuntimeAdmissionReconciler {
             IdGenerator ids,
             int queueTimeoutSeconds,
             ObjectProvider<AgentOperationMetrics> metricsProvider) {
-        this(
-                store,
-                admission,
-                ids,
-                queueTimeoutSeconds,
-                10,
-                null,
-                metricsProvider.getIfAvailable());
+        this(store, admission, ids, queueTimeoutSeconds, null, metricsProvider.getIfAvailable());
     }
 
     @Autowired
@@ -60,15 +58,12 @@ public class RuntimeAdmissionReconciler {
             IdGenerator ids,
             @Value("${FOODMATE_AGENT_QUEUE_TIMEOUT_SECONDS:30}") int queueTimeoutSeconds,
             ObjectProvider<AgentOperationMetrics> metricsProvider,
-            ObjectProvider<CancellationRepository> cancellationProvider,
-            @Value("${FOODMATE_AGENT_CANCEL_DRAIN_TIMEOUT_SECONDS:10}")
-                    int cancelDrainTimeoutSeconds) {
+            ObjectProvider<CancellationRepository> cancellationProvider) {
         this(
                 store,
                 admission,
                 ids,
                 queueTimeoutSeconds,
-                cancelDrainTimeoutSeconds,
                 cancellationProvider.getIfAvailable(),
                 metricsProvider.getIfAvailable());
     }
@@ -78,14 +73,12 @@ public class RuntimeAdmissionReconciler {
             AgentAdmissionService admission,
             IdGenerator ids,
             int queueTimeoutSeconds,
-            int cancelDrainTimeoutSeconds,
             CancellationRepository cancellations,
             AgentOperationMetrics metrics) {
         this.store = store;
         this.admission = admission;
         this.ids = ids;
         this.queueTimeoutSeconds = Math.max(1, queueTimeoutSeconds);
-        this.cancelDrainTimeoutSeconds = Math.max(1, cancelDrainTimeoutSeconds);
         this.cancellations = cancellations;
         this.metrics = metrics;
     }
@@ -95,16 +88,8 @@ public class RuntimeAdmissionReconciler {
             AgentAdmissionService admission,
             IdGenerator ids,
             int queueTimeoutSeconds,
-            int cancelDrainTimeoutSeconds,
             CancellationRepository cancellations) {
-        this(
-                store,
-                admission,
-                ids,
-                queueTimeoutSeconds,
-                cancelDrainTimeoutSeconds,
-                cancellations,
-                null);
+        this(store, admission, ids, queueTimeoutSeconds, cancellations, null);
     }
 
     @Scheduled(fixedDelayString = "${foodmate.runtime.admission.reconcile-ms:1000}")
@@ -136,7 +121,7 @@ public class RuntimeAdmissionReconciler {
     private void reconcileCancellationDrain() {
         if (cancellations == null) return;
         List<CancellationRepository.PendingCancellation> expired =
-                cancellations.findDrainExpired(cancelDrainTimeoutSeconds, 20);
+                cancellations.findDrainExpired(20);
         for (CancellationRepository.PendingCancellation cancellation : expired) {
             boolean failed =
                     fail(

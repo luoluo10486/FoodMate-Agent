@@ -10,6 +10,7 @@
 - Phase 5 灰度切换和旧 Runtime 下线：已完成并通过本地提交前门禁，主实现提交 `d56c311e`，提交说明为 `chore(deploy): 切换Java运行时并清理Python依赖`；收尾提交 `42bcd3f7`，提交说明为 `chore(deploy): 清理未引用的Python运行时入口`。默认 Java Runtime/Knowledge Worker 已接管 Compose 正式链路，旧 Python Runtime、Proxy、专用镜像、脚本和未引用的 `agent-stub` 入口已移除；当前架构图、README 和测试入口已同步为 Java-only。
 - Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；Redis admission 已补齐过期租约恢复、深度快照、终态竞态补偿和可复核的多实例/长压门禁；M1-6 本地 PostgreSQL、Redis、RocketMQ 和 Java Runtime 重启矩阵已验证 Java readiness、业务会话和队列基线恢复，并新增双 Java 实例共享 Redis admission、RocketMQ Runtime 状态和重启后 AgentRun 回读门禁；故障矩阵现在把场景失败、队列基线增长、重复副作用和 SSE 缺口作为硬门禁并返回非零退出码，完整 9 场景矩阵已通过；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。当前已完成一次隔离 PostgreSQL 备份恢复演练并通过只读结构校验，并补齐 Java readiness 的 PostgreSQL、Redis、MinIO 和 RocketMQ 依赖门禁；生产级故障注入、跨节点长稳、staging/production 参数验收和生产备份恢复仍需独立执行。
 - 当前状态文档收口（2026-11-13）：README、Docker 运维说明、项目路线图和总 TODO 的当前入口已同步为 Java-only、9 场景故障矩阵和 Java-only 安全门禁；迁移前 Python/LangGraph 内容保留为历史审计事实，并在入口处明确禁止作为新增实现依据。生产长稳、跨节点容量、价格对账、生产 Secret/JWT 轮换和漏洞数据库扫描仍保持未完成边界。
+- 取消可靠性收敛（2026-11-13）：取消请求的绝对 `deadline_at` 已纳入 Java application port、PostgreSQL V42 迁移和 Runtime cancel command；reconciler 按持久化 deadline 对账，重启或配置变化不会重新解释历史取消请求。V42 迁移脚本已新增，当前本地数据库未执行，需按备份、迁移、validation 顺序在目标环境落地。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1341,3 +1342,25 @@ git diff --check
 结果：安全脚本契约、AST、Secret 扫描和超时失败分支均符合预期；全量 Maven `verify -Palibaba-code-style` 通过，Shared `15`、Application `355`、Infrastructure `146`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试），Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。
 
 本轮没有新增数据库迁移、修改业务数据、删除数据卷或发起真实付费模型请求；完整 OWASP 漏洞数据库扫描需在网络和供应商数据库可用的目标环境重新执行。
+
+## 38. 取消请求 deadline 持久化收敛（2026-11-13）
+
+本轮将取消请求的 drain 截止时间从运行时计算值收敛为 PostgreSQL 持久化事实，解决 Java Runtime 重启或环境配置变化后历史取消请求被重新解释的问题。
+
+本轮提交说明为 `feat(runtime): 持久化取消请求截止时间`，最终提交 ID 以 Git 历史为准。
+
+- `CancellationRepository.NewCancellation` 和 `PendingCancellation` 增加 `deadlineAt`；`RuntimeCancellationServiceImpl` 使用 `FOODMATE_AGENT_CANCEL_DEADLINE_SECONDS`（默认 `30` 秒）在创建请求时计算并落库，发布 `V1CancelCommand` 时复用已持久化 deadline。
+- `CancellationMapper` 的写入、查询和 drain 扫描均使用 `deadline_at`；`RuntimeAdmissionReconciler` 移除独立的 `FOODMATE_AGENT_CANCEL_DRAIN_TIMEOUT_SECONDS` 依赖，统一按 `deadline_at <= CURRENT_TIMESTAMP` 扫描活动取消记录。local-stub 和 application/infra 契约测试同步更新。
+- 新增 `V42__m1_3_cancel_deadline.sql`，为历史记录按 `requested_at + 30 seconds` 回填 deadline，设置非空约束并建立 `(status, deadline_at)` 索引；新增只读 validation 和 rollback precheck。迁移只追加结构，当前本地数据库未执行。
+- 真实付费 Chat、Embedding、SQL Agent 门禁继续按授权跳过；本轮不删除数据库或 Docker 数据卷，不执行 `FLUSHDB`、宽泛删除或迁移回滚。
+
+本轮验证命令和结果以提交前实际输出为准，至少包括：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra -am test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+```
+
+实际结果：application/infra 全量测试中 Shared `15`、Application `357`、Infrastructure `149` 通过，Infrastructure 跳过 `26` 个环境依赖测试；全量 `verify -Palibaba-code-style` 中 API `100`、Bootstrap `71` 通过，Bootstrap 跳过 `42` 个环境依赖测试，Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 通过。未执行 V42 数据库迁移或 validation，真实付费 Chat、Embedding、SQL Agent 门禁继续跳过。

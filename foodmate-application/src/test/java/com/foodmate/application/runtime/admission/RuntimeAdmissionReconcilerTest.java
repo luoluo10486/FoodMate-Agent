@@ -116,7 +116,7 @@ class RuntimeAdmissionReconcilerTest {
         AgentAdmissionService admission = mock(AgentAdmissionService.class);
         CancellationRepository cancellations = mock(CancellationRepository.class);
         IdGenerator ids = mock(IdGenerator.class);
-        when(cancellations.findDrainExpired(10, 20))
+        when(cancellations.findDrainExpired(20))
                 .thenReturn(
                         List.of(
                                 new CancellationRepository.PendingCancellation(
@@ -127,13 +127,14 @@ class RuntimeAdmissionReconcilerTest {
                                         1,
                                         "sha256:cancel",
                                         "user_requested",
-                                        Instant.now().minusSeconds(11))));
+                                        Instant.now().minusSeconds(11),
+                                        Instant.now().minusSeconds(1))));
         when(store.failRun(eq(42L), eq("RUNTIME_CANCEL_DRAIN_TIMEOUT"), anyString())).thenReturn(1);
         when(store.nextSseSequence(42L)).thenReturn(1L);
         when(admission.releaseAndPromote("42")).thenReturn(List.of());
 
         RuntimeAdmissionReconciler reconciler =
-                new RuntimeAdmissionReconciler(store, admission, ids, 30, 10, cancellations);
+                new RuntimeAdmissionReconciler(store, admission, ids, 30, cancellations);
 
         reconciler.reconcile();
 

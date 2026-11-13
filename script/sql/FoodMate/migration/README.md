@@ -71,6 +71,8 @@ V33 不属于 Flyway 迁移，而是人工执行的生成式 seed：`seed/genera
 
 `V41__m2_2_tool_sql_invocation_control.sql`：为 Tool/SQL invocation 增加请求与结果摘要、唯一幂等键、pending/leased/terminal 执行状态、owner lease、Run admission/cancellation epoch 和 dispatch fence 快照。迁移只追加列、索引和约束，历史 V1 记录按已有终态回填；配套校验为 `validation/V41__m2_2_tool_sql_invocation_control_validation.sql`，回滚为只读前置检查 `rollback/R41__m2_2_tool_sql_invocation_control_precheck.sql`。本地 `FoodMate` 已于 2026-11-12 执行并通过 validation；其他环境仍需按备份、迁移、validation 顺序执行。
 
+`V42__m1_3_cancel_deadline.sql`：为 `agent_run_cancellations` 增加绝对 `deadline_at`，历史记录按 `requested_at + 30 seconds` 回填并设置非空约束，reconciler 以后按持久化 deadline 扫描活动取消请求。配套校验为 `validation/V42__m1_3_cancel_deadline_validation.sql`，回滚为只读前置检查 `rollback/R42__m1_3_cancel_deadline_precheck.sql`；当前本地库未执行，目标环境必须先完成备份并保存 validation 结果。
+
 ## 配套文件矩阵
 
 | 版本 | validation | rollback | 处理边界 |
@@ -95,6 +97,7 @@ V33 不属于 Flyway 迁移，而是人工执行的生成式 seed：`seed/genera
 | V39 | 有 | 有（只读前置检查） | 复合菜组成明细活动顺序唯一约束；保留软删除历史，允许复合菜版本更新 |
 | V40 | 有 | 有（只读前置检查） | Agent 单工具步骤跳过策略和控制命令审计；只增加结构，不删除运行事实 |
 | V41 | 有 | 有（只读前置检查） | Tool/SQL invocation 幂等、单执行者 lease 和 Run fence 快照；只增加结构，不覆盖历史结果 |
+| V42 | 有 | 有（只读前置检查） | 取消请求绝对 deadline 持久化；历史记录按既有 30 秒语义回填，只增加列、索引和非空约束 |
 
 该矩阵描述文件现状，不代表除台账明确记录外的迁移已在当前数据库执行。实际执行状态、validation 输出、失败与补偿必须以 `../EXECUTION_RECORD.md` 为准。历史版本若需补充校验，优先新增只读 SQL 文档；若需修复结构，创建更高版本迁移，不原地修改已执行脚本，不执行宽泛删除或 `TRUNCATE`。
 

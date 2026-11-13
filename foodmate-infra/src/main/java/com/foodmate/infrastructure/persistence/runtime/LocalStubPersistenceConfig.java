@@ -161,7 +161,7 @@ public class LocalStubPersistenceConfig {
                 return List.of();
             }
 
-            public List<PendingCancellation> findDrainExpired(int timeoutSeconds, int limit) {
+            public List<PendingCancellation> findDrainExpired(int limit) {
                 return List.of();
             }
 
