@@ -1135,3 +1135,25 @@ git diff --check
 ```
 
 结果：正式 SQL Agent 脚本契约与 Java-only 辅助入口契约通过，PowerShell AST 通过；本轮未执行 `-ExecutePaid`，未发起 Chat、Embedding 或 SQL 请求，未产生供应商费用，也未修改业务数据。
+
+## 30. Java Maven 模块边界门禁（2026-11-13）
+
+本轮把 Java-only 架构边界从 Java 包依赖扩展到 Maven Reactor 结构，防止后续迭代通过 POM 重新引入已下线 Runtime 或跨越职责层：
+
+本轮提交说明为 `test(architecture): 增加Maven模块边界门禁`。
+
+- 新增 `MavenModuleBoundaryTest`，使用安全 XML 解析读取根 POM 和五个模块 POM，锁定正式模块集合为 `foodmate-shared`、`foodmate-application`、`foodmate-infra`、`foodmate-api`、`foodmate-bootstrap`。
+- 固化直接依赖允许列表：shared 不依赖业务模块；application 只依赖 shared；infra 依赖 application/shared；api 依赖 application/shared；bootstrap 只负责装配 api/application/infra/shared。
+- 对 `foodmate-domain`、`foodmate-gateway-client`、`foodmate-model`、`foodmate-orchestrator`、`foodmate-rag`、`foodmate-sql-agent`、`foodmate-tool`、`foodmate-worker`、`agent-runtime` 和 `agent-stub` 做 POM 回归检查；它们不能重新进入当前 Reactor 或模块依赖。
+
+本轮验证：
+
+```powershell
+.\\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
+.\\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am '-Dtest=MavenModuleBoundaryTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+$env:JAVA_HOME='C:\\Program Files\\Microsoft\\jdk-21.0.9.10-hotspot'
+.\\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+```
+
+结果：Maven 模块边界定向测试 `3/3` 通过；全量 `verify -Palibaba-code-style`、Spotless、Alibaba Checkstyle 和 ArchUnit 通过。未新增数据库迁移、未修改业务数据，也未执行真实付费模型或 SQL Agent 请求。

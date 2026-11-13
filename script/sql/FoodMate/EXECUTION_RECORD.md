@@ -2909,3 +2909,14 @@
 | 契约验证 | `script/local/real-sql-agent-e2e.tests.ps1` 返回 `real_sql_agent_e2e_contract=passed` 和 `java_only_sql_helper_contract=passed`；PowerShell AST 与旧 Runtime 关键字扫描通过。 |
 | 数据与费用边界 | 未启动旧 Runtime、未发起 Chat/Embedding/SQL 请求，未修改 PostgreSQL、Redis、RocketMQ、MinIO、Milvus 或业务数据。 |
 | 结论 | Java-only 约束已覆盖正式 SQL Agent 入口和跟踪的辅助复核脚本；真实付费 SQL Agent 门禁按当前授权继续跳过。 |
+
+## D200 Java Maven 模块边界门禁（2026-11-13）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `test(architecture): 增加Maven模块边界门禁` |
+| 代码范围 | 新增 `foodmate-bootstrap/src/test/java/com/foodmate/bootstrap/architecture/MavenModuleBoundaryTest.java`，结构化解析根 POM 和模块 POM，校验正式五模块集合、直接依赖允许列表和旧模块禁止回归。 |
+| 定向验证 | `mvnw.cmd -B -ntp -pl foodmate-bootstrap -am '-Dtest=MavenModuleBoundaryTest' '-Dsurefire.failIfNoSpecifiedTests=false' test`；`3/3` 通过。 |
+| 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过；Spotless、Alibaba Checkstyle、ArchUnit 均通过。 |
+| 架构结论 | application 不直接依赖 infra/api/bootstrap；api 不越过 application 合约；bootstrap 只负责正式 Java 模块装配；旧 Python/拆分模块未进入当前 Reactor。 |
+| 数据与费用边界 | 未新增数据库迁移，未修改 PostgreSQL、Redis、RocketMQ、MinIO、Milvus 或业务数据；未发起真实 Chat、Embedding 或 SQL Agent 请求。 |
