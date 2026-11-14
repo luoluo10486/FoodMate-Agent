@@ -2145,3 +2145,24 @@ git diff --check
 ```
 
 验证结果：`RuntimeTransportConfigurationTest` 为 `6/6`；完整门禁 Shared `15`、Application `367`、Infrastructure `155`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `89`（跳过 `43` 个环境依赖测试）通过，失败和错误均为 `0`，Spotless、Alibaba Checkstyle、ArchUnit 和 Compose 配置校验通过。真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权跳过。
+
+## 75. Java 模型 Provider 地址 fail-closed 收口（2026-11-14）
+
+本轮继续收紧 Java-only 模型适配器的外部地址边界，避免错误协议、用户信息或查询参数进入 OpenAI-compatible 请求：
+
+- `OpenAiCompatibleModelClient` 的 Chat 与 Embedding 基础地址现在必须是绝对 `http/https` URI，且必须包含主机。
+- 地址不得包含用户信息、query 或 fragment，防止凭据被编码进 URL 或把未审计参数带入供应商请求；校验在 Bean/客户端构造阶段完成，失败不会等到网络请求阶段。
+- Chat 与 Embedding 使用不同基础地址时分别校验，保留现有独立凭据、重试、超时、熔断和响应契约。
+- 新增契约测试覆盖非 HTTP 协议、用户信息、query 和 fragment；本轮不发起真实 provider 请求，不修改数据库、Docker 数据卷或业务数据。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-infra -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-infra -am "-Dtest=OpenAiCompatibleModelClientTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+git diff --check
+```
+
+验证结果：`OpenAiCompatibleModelClientTest` 为 `8/8`，Spotless 和受影响模块编译通过；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权跳过。
+全量 `verify -Palibaba-code-style` 复验通过；本轮没有发起真实 Chat/Embedding、付费 SQL Agent 或其他外部付费请求。
+全量结果：Shared `15`、Application `367`、Infrastructure `156`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `89`（跳过 `43` 个环境依赖测试），失败和错误均为 `0`；Compose 配置校验通过。

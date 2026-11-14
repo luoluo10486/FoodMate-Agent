@@ -20,6 +20,24 @@ import org.junit.jupiter.api.Test;
 
 class OpenAiCompatibleModelClientTest {
     @Test
+    void rejectsUnsafeProviderBaseUrisBeforeSendingRequests() {
+        assertThrows(
+                IllegalArgumentException.class, () -> client(URI.create("ftp://provider.test/v1")));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> client(URI.create("https://user:secret@provider.test/v1")));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> client(URI.create("https://provider.test/v1?token=secret")));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        client(
+                                URI.create("https://provider.test/v1"),
+                                URI.create("https://provider.test/v1#embedding")));
+    }
+
+    @Test
     void chatParsesOpenAiResponseAndSendsOnlyContractFields() throws Exception {
         try (TestServer server = new TestServer()) {
             server.context(
@@ -233,10 +251,30 @@ class OpenAiCompatibleModelClientTest {
 
     private OpenAiCompatibleModelClient client(
             TestServer server, int retries, long backoffMs, int failureThreshold) {
-        return new OpenAiCompatibleModelClient(
+        return client(
                 URI.create("http://localhost:" + server.port()),
+                URI.create("http://localhost:" + server.port()),
+                retries,
+                backoffMs,
+                failureThreshold);
+    }
+
+    private OpenAiCompatibleModelClient client(URI baseUri) {
+        return client(baseUri, baseUri, 0, 0, 3);
+    }
+
+    private OpenAiCompatibleModelClient client(URI baseUri, URI embeddingBaseUri) {
+        return client(baseUri, embeddingBaseUri, 0, 0, 3);
+    }
+
+    private OpenAiCompatibleModelClient client(
+            URI baseUri, URI embeddingBaseUri, int retries, long backoffMs, int failureThreshold) {
+        return new OpenAiCompatibleModelClient(
+                baseUri,
+                embeddingBaseUri,
                 "cloud_primary",
                 "secret",
+                "embedding-secret",
                 HttpClient.newHttpClient(),
                 new ObjectMapper(),
                 Duration.ofSeconds(2),

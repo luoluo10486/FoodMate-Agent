@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -405,6 +406,16 @@ public final class OpenAiCompatibleModelClient implements ChatModelPort, Embeddi
 
     private static URI normalizeBaseUri(URI value) {
         URI uri = require(value, "baseUri");
+        String scheme = uri.getScheme();
+        String normalizedScheme = scheme == null ? "" : scheme.toLowerCase(Locale.ROOT);
+        if ((!"http".equals(normalizedScheme) && !"https".equals(normalizedScheme))
+                || uri.getHost() == null
+                || uri.getUserInfo() != null
+                || uri.getQuery() != null
+                || uri.getFragment() != null) {
+            throw new IllegalArgumentException(
+                    "baseUri must be an absolute HTTP(S) URI without user info, query or fragment");
+        }
         String raw = uri.toString();
         return URI.create(raw.endsWith("/") ? raw.substring(0, raw.length() - 1) : raw);
     }
