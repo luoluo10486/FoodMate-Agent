@@ -3227,7 +3227,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `fix(security): 收紧JWT重叠轮换预检`；方案文档和部署回滚文档同步提交。 |
+| 提交说明 | `760c8097 fix(security): 收紧JWT重叠轮换预检`；方案文档和部署回滚文档同步提交。 |
 | 代码范围 | `secret-rotation-check.ps1` 增加 Service JWT 私钥、当前 `kid` 和公钥配置存在性检查，保留 `RUNTIME_JAVA_PUBLIC_KEY` 单键兼容；`-RequireJwtOverlap` 要求至少两把 Java 公钥并确认当前 `kid` 在环中；环境文件白名单补齐 Java/legacy 公钥项。 |
 | 失败边界 | Service JWT 开启但缺私钥、缺当前 `kid`、公钥环为空或当前 `kid` 不在环中时返回非零；轮换门禁开启时单键返回非零；JWT 关闭时默认只记录跳过。 |
 | 定向验证 | `secret-rotation-check.tests.ps1` 通过；覆盖双键重叠、旧单公钥兼容正例，以及缺私钥、单键和未知当前 `kid` 失败分支；PowerShell AST 通过；默认预检仅输出状态，不泄露 fixture 或本地密钥。 |
