@@ -17,6 +17,7 @@
 - 结构化反馈质量观测收敛（2026-11-14）：新建的 Agent 反馈已纳入 `foodmate.agent.eval.feedback` Counter，结果固定为 `helpful/unhelpful`，风险固定为 `normal/high`；只有反馈事实成功插入并完成成功审计后计数，幂等重放、并发复用和失败提交不重复计数。该指标仍使用现有 Micrometer 注册表，未宣称已完成统一指标后端、人工校准或生产告警。
 - Eval 与模型版本快照收敛（2026-11-14，提交 `c9f6bd2e`）：Java Runtime 已在 `run.eval_decided`、`run.completed` 和成功/失败 `run.model_usage` 中固化 `eval_id`、`prompt_version`、`rubric_version`、`route_version`、`price_version`、`provider_code`、`model_name` 等可追溯字段；模型失败用量与成功用量复用同一版本元数据逻辑。该阶段不新增数据库迁移，不发起真实付费 provider 请求，反馈指标可从 Java 完成事实读取版本信息。
 - 模型用量版本审计查询收敛（2026-11-14，提交 `1bb1ff42`）：`run.model_usage` 持久化时将 `eval_id`、`prompt_version`、`rubric_version` 与既有路由、价格、预算版本一并复制到 `usage_json`；模型治理只读汇总按完整版本维度分组，并通过管理 API 返回这些字段。该阶段不新增表字段、不回填历史记录，历史用量缺失的版本字段保持 `null`。
+- 质量反馈审计阈值收敛（2026-11-14，提交 `910367ba`）：管理员运营审计报告新增 `agent_feedback` 质量窗口聚合，默认统计最近 60 分钟，允许配置范围为 1-10080 分钟；高风险反馈默认 1 条触发，不满意反馈默认 3 条触发，均拒绝非正数和超大值。报告新增 `quality_window_minutes`，检查项 `AGENT_FEEDBACK_QUALITY` 使用稳定原因码 `HIGH_RISK_FEEDBACK`、`UNHELPFUL_FEEDBACK_THRESHOLD`；只读查询过滤软删除事实，不新增表字段、不回填历史数据或改变反馈写入语义。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1595,3 +1596,22 @@ git diff --check
 ```
 
 验证结果：`AdminOperationalQueryServiceImplTest` `12/12`、`AdminDashboardServiceImplTest` `1/1`、`AdminOperationalQueryMapperContractTest` `3/3`、`AdminDashboardMapperContractTest` `1/1` 通过；受影响模块全量测试 Shared `15/15`、Application `364/364`、Infrastructure `151/151`（跳过 `26` 个环境依赖测试）、API `100/100`；全量 `verify -Palibaba-code-style` 通过，Bootstrap `75`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。真实付费 Chat、Embedding、SQL Agent 请求按用户要求跳过；未新增数据库迁移、未回填历史用量、未修改业务数据或 Docker 数据卷。
+
+## 49. 质量反馈审计阈值（2026-11-14）
+
+本轮将已有 `agent_feedback` 事实接入管理员运营审计报告，形成可配置、可解释的质量告警检查，不改变反馈 API、幂等规则或数据库结构：
+
+- `AdminAuditReportRepository` 增加按时间窗口聚合反馈的端口，返回高风险反馈数、不满意反馈数和最早质量反馈时间；MyBatis 查询只读取 `high_risk`、`helpful`、`created_at` 和 `is_deleted`，不读取评论、原因 JSON 或其他业务载荷。
+- `AdminAuditReportServiceImpl` 增加质量窗口和两个阈值配置。质量窗口默认 60 分钟，最大 10080 分钟；高风险阈值默认 1，不满意阈值默认 3，所有配置必须为 1 至 1000000 的整数。非法配置在启动构造阶段失败，避免静默放宽告警边界。
+- 审计报告增加 `quality_window_minutes`；新增 `AGENT_FEEDBACK_QUALITY` 检查项，达到阈值时返回 `attention` 和稳定原因码 `HIGH_RISK_FEEDBACK`、`UNHELPFUL_FEEDBACK_THRESHOLD`，未达到时返回 `passed`。质量检查与既有操作审计、Outbox、知识导入和 DLQ 检查共同决定报告总状态。
+- `local-stub` 返回零值质量摘要；应用服务、MyBatis SQL 和 API JSON 契约测试覆盖清洁报告、阈值触发、非法配置、软删除过滤字段和响应字段。未新增数据库迁移、未回填历史反馈、未执行真实付费 Chat、Embedding 或 SQL Agent 请求。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra,foodmate-api -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra,foodmate-api -am '-Dtest=AdminAuditReportServiceImplTest,AdminAuditReportMapperContractTest,AdminAuditReportControllerTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra,foodmate-api -am test
+```
+
+受影响模块全量测试通过：Shared `15`、Application `366`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`；Spotless、Alibaba Checkstyle、ArchUnit、Compose 配置和 `git diff --check` 的最终门禁结果以执行记录 D218 为准。真实付费 provider 请求按授权跳过。

@@ -3155,3 +3155,18 @@
 | 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Bootstrap `75`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
 | 数据与费用边界 | 未新增数据库迁移、未回填历史用量、未修改业务数据或 Docker 数据卷；真实付费 Chat、Embedding、SQL Agent 请求按用户要求跳过。 |
 | 后续边界 | 统一指标后端、人工校准、质量告警阈值、价格核准、账单抽样对账、生产长稳、跨节点容量和正式发布验收仍需在目标环境单独完成。 |
+
+## D218 质量反馈审计阈值（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(runtime): 增加质量反馈审计阈值`，提交 `910367ba`；文档同步提交随后完成。 |
+| 代码范围 | 管理员运营审计 Repository、MyBatis Mapper、application 服务和 API 响应接入 `agent_feedback` 质量窗口聚合；local-stub、应用服务测试、SQL 契约测试和 API JSON 契约测试同步更新。 |
+| 查询口径 | 只统计 `is_deleted=FALSE` 且 `created_at` 位于质量窗口内的高风险反馈和不满意反馈；默认窗口 `60` 分钟，最大 `10080` 分钟；高风险阈值默认 `1`，不满意阈值默认 `3`，阈值范围 `1-1000000`。 |
+| 报告契约 | 新增 `quality_window_minutes` 和 `AGENT_FEEDBACK_QUALITY` 检查项；达到阈值返回 `attention` 及 `HIGH_RISK_FEEDBACK`、`UNHELPFUL_FEEDBACK_THRESHOLD` 原因码，其他检查项和总状态规则保持不变。 |
+| 安全边界 | 查询不读取评论、原因 JSON、Prompt、请求/响应载荷、授权上下文、密钥或用户标识；未新增数据库字段、未执行数据回填、未改变反馈写入和幂等语义。 |
+| 定向验证 | `AdminAuditReportServiceImplTest` `5/5`、`AdminAuditReportMapperContractTest` `1/1`、`AdminAuditReportControllerTest` `2/2` 通过。 |
+| 受影响模块全量测试 | `mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra,foodmate-api -am test` 通过：Shared `15`、Application `366`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`；Failures `0`、Errors `0`。 |
+| 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Bootstrap `75`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
+| 数据与费用边界 | 未执行数据库迁移、业务数据修改、Docker 数据卷操作或真实付费 Chat、Embedding、SQL Agent 请求；按当前授权跳过真实 provider 门禁。 |
+| 后续边界 | 统一指标后端、人工质量校准、生产告警阈值验收、价格核准、账单抽样对账、长稳/跨节点容量和正式发布验收仍需目标环境证据。 |
