@@ -6,7 +6,7 @@
 
 > **当前架构口径（2026-11-10）**：本文保留迁移前 Workflow、Eval 和双运行时设计，作为历史协议与能力对账资料。当前后端已完成纯 Java Runtime 迁移，固定状态机、模型治理、RAG Worker、RocketMQ 消费和 checkpoint 均由 Java 模块装配；LangGraph、Python Runtime 和 Python 虚拟环境不属于当前运行时。当前实现、部署和验证以 [Java-Agent-Runtime 改造实施方案](./Java-Agent-Runtime改造实施方案.md) 与 [架构总览](./架构总览.md) 为准。
 
-> D182 当前业务门禁：Java application/infra/api 目标 reactor 测试 `12/257/119/72` 全部通过（Infrastructure 条件跳过 `20`）；Python `247 passed、2 skipped、9 subtests`；前端 `46` 个测试文件、`306 passed`，typecheck/build 通过。该证据只覆盖业务正确性，不覆盖生产容量、长稳或完整故障恢复。
+> D182 迁移前双运行时业务门禁历史快照：Java application/infra/api 目标 reactor 测试 `12/257/119/72` 全部通过（Infrastructure 条件跳过 `20`）；当时 Python `247 passed、2 skipped、9 subtests`；前端 `46` 个测试文件、`306 passed`，typecheck/build 通过。该证据只用于历史对账；当前 Java-only 门禁以《Java-Agent-Runtime 改造实施方案》为准。
 
 ## 迁移前实现对齐（历史快照）
 
@@ -16,7 +16,7 @@
 - 当前没有实际审核人员。高风险 request_review 不进入 waiting_review，而是安全降级、提示医生或注册营养师并记录原因。Human Approval 仍作为未来具备审核人员后的目标架构能力保留。
 - 当前代码默认使用 deterministic:local；云模型、真实价格和 Judge 必须显式配置，生产价格审计和人工校准尚未完成。
 - M1-5 核心业务已进入代码并通过本地验证：手工饮食记录创建/查询/编辑/删除/恢复、当前目录 matched/pending 营养分析、1,518 条 USDA foodPortions 换算、餐食计划完整资源生命周期和 `meal_plan.save_plan` 写确认统一由 Java application 用例编排；`food_log_writer` 的 create/update/delete/restore 已完成 Proposal/Confirm/Execute，并通过真实 PostgreSQL HTTP/RocketMQ 各 11/11 跨进程回归，覆盖 rejected/failed/superseded、revision 冲突和幂等重放。M2-1 公共知识库、M2-2 Tool/SQL 和 M2-3 管理核心切片已分别完成当前业务门禁。详细表结构以 [M1-5 实施方案](../项目/M1-5核心饮食业务与写确认实施方案.md) 为准。
-- 迁移前 Docker Runtime 的启动和 readiness 已验证；D174 的真实 Embedding + Milvus + Chat 单次业务闭环属于历史证据。当前 Java 容器链路的真实依赖 smoke 仍需在 Docker Engine 可用时复验；该证据不代表云模型长稳、正式价格对账或生产容量。
+- 迁移前 Docker Runtime 的启动和 readiness 已验证；D174 的真实 Embedding + Milvus + Chat 单次业务闭环属于历史证据。当前 Java 容器的 deterministic memory/Milvus Knowledge Worker、RocketMQ 和 readiness 复验已完成；该证据不代表云模型长稳、正式价格对账或生产容量。
 - M1-5 的 Agent 写操作必须经过 Proposal/Confirm 和幂等、`revision`、审计校验；当前 `meal_plan.save_plan` 和 `food_log_writer` 的 create/update/delete/restore 已实现本地切片并完成 HTTP/MQ 回归。手工页面保存可以直接提交，但仍复用同一 Java application 用例。模型不得直接估算并写入营养数值。
 - 当前运行和验证优先级是本地：M1-6 已完成本地 Actuator、基础 metrics、双 Java JVM、Runtime readiness、Redis AOF 探针恢复和 RocketMQ 重启恢复子项；PostgreSQL 进程重启、完整业务故障矩阵、生产压测和恢复指标仍待执行。staging/production、Kubernetes、完整生产监控、数据库备份恢复、云模型长期稳定性和账单审计均后置。
 

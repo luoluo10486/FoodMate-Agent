@@ -4,6 +4,8 @@
 
 > 后续演进说明（2026-07-26）：本文的 HTTP dispatch/event/cancel 是 M1-3 已验证历史实现，不是最终传输架构。M1-4 目标正式主通道已改为 RocketMQ；当前决策见[ADR-0005](../决策/ADR-0005-RocketMQ异步主通道.md)，不得据本文继续扩展 HTTP 为正式异步主链路。
 
+> **当前 Java-only 口径（2026-11-14）**：本文其余章节保留 M1-3 迁移前 Python stub、HTTP 回调和双运行时的历史验收细节。当前 Java Runtime 已接管 AgentRun 编排、固定状态机、模型/RAG、Proposal/Result 和恢复；RocketMQ 是正式通道，旧 HTTP 仅用于显式兼容契约测试或回滚窗口。
+
 ## 1. 文档信息
 
 | 项目 | 内容 |

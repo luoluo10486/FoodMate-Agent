@@ -2,11 +2,13 @@
 
 > 更新时间：2026-09-11。本文只整理当前仓库中已经实现、已经有本地业务证据或可以从代码直接复核的内容。性能压测、长稳、完整依赖故障矩阵、备份恢复、Kubernetes、staging/production 和发布回滚不作为已完成事实描述。
 
+> **当前架构口径（2026-11-14）**：本文早期面试稿中的 Python Runtime、双运行时和 Proxy 描述均为迁移前历史。当前后端由 Java 五模块承载，固定 Java 状态机负责 Router、Planner、RAG、模型节点、Proposal/Result 和恢复；LangGraph 未接入。回答架构问题时以《Java-Agent-Runtime 改造实施方案》为准。
+
 ## 1. 先记住三句话
 
 1. FoodMate 是一个面向饮食记录、营养分析和备餐规划的任务型 Agent；它可以理解自然语言，但不让模型直接写业务数据库。
-2. Java 控制面负责认证、用户范围、业务事务、Tool Gateway、确认、幂等和审计；Python Runtime 负责路由、规划、RAG、模型调用和回答编排。
-3. 两个运行时通过 PostgreSQL Outbox、RocketMQ、Redis Inbox/Checkpoint 和 SSE 协作，写操作必须走 `Proposal -> Confirm -> Execute`，最终结果可以按 `run_id/request_id/proposal_id/audit_id` 对账。
+2. Java 五模块同时负责认证、用户范围、业务事务、固定状态机、模型/RAG 编排、Tool Gateway、确认、幂等和审计。
+3. Java Runtime 通过 PostgreSQL Outbox、RocketMQ、Redis checkpoint 和 SSE 协作，写操作必须走 `Proposal -> Confirm -> Execute`，最终结果可以按 `run_id/request_id/proposal_id/audit_id` 对账。
 
 面试中不要把“模型生成了 JSON”说成“业务已经执行”。模型只提出候选，Java 的授权和确定性校验才是业务事实来源。
 
@@ -14,25 +16,25 @@
 
 ### 2.1 30 秒版本
 
-我做的是 FoodMate，一个饮食记录和备餐规划 Agent。用户可以用自然语言记录饮食、生成餐食计划、查询营养数据和检索公共营养知识。架构上采用 Java 控制面加 Python Agent Runtime：Python 负责编排和模型调用，Java 负责用户权限、工具执行、写确认、幂等、事务和审计；两者通过 RocketMQ 异步通信，结果通过 SSE 返回。项目的核心设计是把“模型建议”和“业务副作用”隔离，重复消息或重复确认不会重复写入。
+我做的是 FoodMate，一个饮食记录和备餐规划 Agent。用户可以用自然语言记录饮食、生成餐食计划、查询营养数据和检索公共营养知识。架构上采用 Java 模块化单体：Java 固定状态机负责受控编排和模型调用，Java 控制面负责用户权限、工具执行、写确认、幂等、事务和审计；Runtime 通过 RocketMQ 异步通信，结果通过 SSE 返回。项目的核心设计是把“模型建议”和“业务副作用”隔离，重复消息或重复确认不会重复写入。
 
 ### 2.2 2 分钟版本
 
-FoodMate 的入口是 Java API。Java 创建 `Session` 和 `AgentRun`，把用户消息、用户范围、记忆上下文和公共知识范围组装成 `V1RunCommand`，通过 Outbox 投递给 Python Runtime。Python 经过 Router、Planner、RAG、模型节点和 Composer 生成结构化结果；如果需要写业务数据，它只能提交带有 `run_id`、`proposal_id`、参数摘要和幂等键的 Proposal。
+FoodMate 的入口是 Java API。Java 创建 `Session` 和 `AgentRun`，把用户消息、用户范围、记忆上下文和公共知识范围组装成 `V1RunCommand`，通过 Outbox 投递给 Java Runtime。Java 固定状态机经过 Router、Planner、RAG、模型节点和 Composer 生成结构化结果；如果需要写业务数据，它只能提交带有 `run_id`、`proposal_id`、参数摘要和幂等键的 Proposal。
 
 Java 收到 Proposal 后，先检查工具注册表、用户和 Session 归属、参数 schema、风险等级、确认引用、revision 和幂等键，再由 Tool Gateway 调用具体业务服务。用户没有确认时不落业务数据；用户拒绝、确认过期、参数摘要变化或旧 Proposal 被替代时，都不会产生副作用。业务写入、成功审计和 Outbox 在同一事务内完成，失败路径用独立事务记录失败审计。
 
-FoodMate 还实现了公共知识库 RAG：管理员上传 PDF/DOCX/Markdown/TXT 后，Java 记录批次和索引任务，Python 负责安全解析、切分和 Embedding，Milvus 保存向量，Java 消费索引结果并维护权威状态。只有 `published + indexed + 当前版本 + 未删除` 的公共文档可以检索。当前正式 WHO 资料已经完成一次真实 Embedding、Milvus、Java 回写、发布投影和 Chat 引用闭环。
+FoodMate 还实现了公共知识库 RAG：管理员上传 PDF/DOCX/Markdown/TXT 后，Java 记录批次和索引任务，Java Knowledge Worker 负责安全解析、切分和 Embedding，Milvus 保存向量，Java 消费索引结果并维护权威状态。只有 `published + indexed + 当前版本 + 未删除` 的公共文档可以检索。当前正式 WHO 资料已经完成一次真实 Embedding、Milvus、Java 回写、发布投影和 Chat 引用闭环。
 
 ### 2.3 5 分钟版本
 
 可以按下面顺序展开：
 
-1. **为什么拆成 Java 和 Python。** Java 侧已有用户、事务和数据权限，需要作为确定性控制面；Python 侧适合模型路由、RAG 和有界 Agent Workflow。拆分后 Python 即使被模型输出影响，也没有业务数据库凭据。
-2. **一次普通请求怎么走。** 前端创建消息，Java 创建 Run 并发命令；Python 读取授权上下文，执行 Router/Planner/Model/RAG/Composer，把事件和结果通过 RocketMQ 回传；Java 持久化事件并通过 SSE 投影给前端。
+1. **为什么采用 Java 模块化单体。** Java 侧同时拥有用户、事务、数据权限和固定状态机，避免维护两个运行时的部署与协议边界；模型和 RAG 通过 Java 端口隔离，业务副作用仍由控制面确定性执行。
+2. **一次普通请求怎么走。** 前端创建消息，Java 创建 Run 并发命令；Java Runtime 执行 Router/Planner/Model/RAG/Composer，把事件和结果通过 RocketMQ 回环；Java 控制面持久化事件并通过 SSE 投影给前端。
 3. **一次写请求怎么走。** 模型识别出 `food_log_writer` 或 `meal_plan.save_plan`，只产生 Proposal；Java 生成确认摘要，前端展示确认卡；Confirm 后 Java 再做一次参数摘要和权限校验，在事务中执行写入、审计和结果 Outbox。
 4. **如何处理重复。** Outbox、Inbox、Proposal、业务写入和 SSE 各自有幂等边界。相同幂等键和相同参数返回既有事实；相同键但参数变化返回冲突；重复事件按事件 ID/哈希去重；重复工具执行复用既有 Result。
-5. **RAG 如何避免越权。** Java 固定注入 `tenant_id=0` 和 `public_published`；Python 只接受受控范围，不信任前端或模型传入的 ACL。向量检索和关键词检索都过滤公共、已发布、已索引、当前版本和未删除，Java 在 SSE 输出引用前再校验一次。
+5. **RAG 如何避免越权。** Java 固定注入 `tenant_id=0` 和 `public_published`；Java Knowledge Worker 和 Runtime 只接受受控范围，不信任前端或模型传入的 ACL。向量检索和关键词检索都过滤公共、已发布、已索引、当前版本和未删除，Java 在 SSE 输出引用前再校验一次。
 6. **当前边界。** 业务闭环已优先完成，但没有把本机单次真实调用包装成生产级容量或可靠性证明。长稳、生产压测、完整重启矩阵、ACK 丢失、组合故障、备份恢复和 Kubernetes 仍然后置。
 
 ## 3. 架构总览
@@ -45,7 +47,7 @@ FoodMate 还实现了公共知识库 RAG：管理员上传 PDF/DOCX/Markdown/TXT
     -> Application 用例、AgentRun、事务、权限、Outbox
     -> PostgreSQL Outbox
     -> RocketMQ
-    -> Python Agent Runtime
+    -> Java Agent Runtime
        -> Router / Planner / Context / RAG / Model / Composer
        -> Redis Checkpoint / Inbox / Event Outbox
     -> RocketMQ
@@ -64,10 +66,10 @@ FoodMate 还实现了公共知识库 RAG：管理员上传 PDF/DOCX/Markdown/TXT
 | `foodmate-application` | 用例、事务、业务状态、权限、Proposal/Confirm/Execute | 不持有 Prompt 编排和具体外部客户端 |
 | `foodmate-infra` | PostgreSQL、Redis、RocketMQ、MinIO、Milvus、模型适配器 | 不改变 application 的业务授权规则 |
 | `foodmate-shared` | 跨模块契约、错误码、ID 和 Runtime DTO | 不依赖具体数据库或业务实现 |
-| `agent-runtime` | Router、Planner、RAG、模型、上下文、回答和 Proposal 生成 | 不直连 FoodMate PostgreSQL，不自行确认或执行工具 |
-| PostgreSQL | 用户、Session、Run、业务表、审计、Outbox/Inbox 权威事实 | 不承担 Python Workflow 游标 |
+| Java Runtime（application/infra） | Router、Planner、RAG、模型、上下文、回答和 Proposal 生成 | 不绕过 Java Tool Gateway，不直接写业务表 |
+| PostgreSQL | 用户、Session、Run、业务表、审计、Outbox/Inbox 权威事实 | 不承担 Runtime 内部节点游标 |
 | Redis | admission、lease、checkpoint、Inbox/Outbox 技术状态；stub RAG 索引 | 不作为饮食记录或权限真值 |
-| RocketMQ | Java/Python 至少一次传输 | 不提供业务幂等，不替代事务 |
+| RocketMQ | Java 控制面与 Java Runtime 的至少一次传输 | 不提供业务幂等，不替代事务 |
 | MinIO | 知识库原始文件私有对象存储 | 不向前端暴露对象地址 |
 | Milvus | RAG 向量和固定 metadata 检索 | 不决定文档发布和用户权限 |
 
@@ -80,7 +82,7 @@ FoodMate 还实现了公共知识库 RAG：管理员上传 PDF/DOCX/Markdown/TXT
 | Proposal 是否可以执行 | Java 确认引用、参数摘要、权限、revision 和幂等校验 |
 | 文档能否被 RAG 检索 | Java `knowledge_documents` 的版本/状态 + 可见性投影 |
 | 模型是否成功 | Provider 返回的结构化 usage/结果和 Runtime 状态；不能由回答文本自证 |
-| Agent 当前执行到哪里 | Java AgentRun 是对外业务状态，Python checkpoint 是内部恢复状态 |
+| Agent 当前执行到哪里 | Java AgentRun 是对外业务状态，Java checkpoint 是内部恢复状态 |
 | SSE 是否可以展示终态 | Java 已持久化并通过授权校验的事件 |
 
 ## 4. AgentRun 生命周期

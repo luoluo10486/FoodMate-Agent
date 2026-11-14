@@ -3395,3 +3395,14 @@
 | 旧目录核对 | `agent-runtime/` 和 `agent-stub/` 仅含空目录，未被 Git 跟踪；本轮不删除用户目录或生成替代文件。 |
 | 验证 | `git diff --check` 和文档边界关键词复核通过；未重复执行 Maven、Docker 或真实外部门禁，因为本轮没有 Java、Compose、数据库或脚本行为变化。 |
 | 数据与外部门禁 | 未修改数据库、Docker 数据卷或业务数据；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产治理、长稳容量和跨节点验收按授权继续跳过。 |
+
+## D238 实施/参考文档入口 Java-only 收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `docs(架构): 收口实施参考文档入口`。 |
+| 同步文档 | `docxs/参考/实现附录.md`、`docxs/面试/FoodMate秋招面试资料.md`、`docxs/项目/M1-3 AgentRun与真实SSE最小闭环实施方案.md`、`docxs/项目/M2剩余功能执行计划.md`、`docxs/项目/前后端接口覆盖矩阵.md`、`docxs/架构/Agent运行架构.md`、`docxs/契约/接口与数据规范.md`、`docxs/架构/Java-Agent-Runtime改造实施方案.md`。 |
+| 当前口径 | Java 五模块承载固定状态机、模型、RAG、Tool/SQL 和 RocketMQ 消费；旧 Python、双运行时和 Proxy 描述只作迁移审计，当前开发、联调和发布入口统一指向 Java-only 方案。 |
+| 证据修正 | 面试话术、组件职责、RAG 越权链路、M1-3/M2 计划、接口矩阵和 Agent 架构中的当前表述已改为 Java Runtime；D182 Python 测试结果保留为历史快照。 |
+| 验证 | `git diff --check` 和七个文档入口的边界关键词复核通过；未重复执行 Maven、Docker 或真实外部门禁，因为本轮没有 Java、Compose、数据库或脚本行为变化。 |
+| 数据与外部门禁 | 未修改数据库、Docker 数据卷或业务数据；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产治理、长稳容量和跨节点验收按授权继续跳过。 |
