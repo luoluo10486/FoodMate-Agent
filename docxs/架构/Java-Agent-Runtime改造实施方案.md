@@ -2166,3 +2166,24 @@ git diff --check
 验证结果：`OpenAiCompatibleModelClientTest` 为 `8/8`，Spotless 和受影响模块编译通过；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权跳过。
 全量 `verify -Palibaba-code-style` 复验通过；本轮没有发起真实 Chat/Embedding、付费 SQL Agent 或其他外部付费请求。
 全量结果：Shared `15`、Application `367`、Infrastructure `156`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `89`（跳过 `43` 个环境依赖测试），失败和错误均为 `0`；Compose 配置校验通过。
+
+## 76. Java 模型 HTTP 启动配置 fail-closed 收口（2026-11-14）
+
+本轮把模型 HTTP 适配器的运行时约束前移到 Bootstrap 启动校验，避免应用已经启动后才因地址、凭据或数值参数错误失败：
+
+- `M03ConfigurationValidator` 仅在 `foodmate.model.http.enabled=true` 时校验模型配置；Chat 基础地址必须为绝对 `http/https` URI，必须包含主机且不得包含用户信息、query 或 fragment；Embedding 地址在显式提供时使用同一规则。
+- 生产 profile 拒绝 `localhost`、`127.0.0.1`、`0.0.0.0` 和 `::1` 模型地址，并要求 provider code、Chat API key 和 Embedding API key 均非空；开发和测试 profile 保留无密钥本地 stub 能力。
+- 请求超时、重试次数、重试退避、熔断失败阈值和熔断打开时长在启动期校验下限，非法数字或越过下限立即拒绝启动；校验不发起网络请求，也不会记录密钥。
+- `M03ConfigurationValidatorTest` 新增生产非法地址、缺失 Chat/Embedding 凭据、完整生产配置和五类数值边界测试；不修改数据库、Docker 数据卷或业务数据。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am "-Dtest=M03ConfigurationValidatorTest,M03ProductionStartupMatrixTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权继续跳过。

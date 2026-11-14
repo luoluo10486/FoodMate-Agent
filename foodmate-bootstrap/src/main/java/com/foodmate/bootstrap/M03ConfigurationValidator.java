@@ -18,6 +18,8 @@ import org.springframework.stereotype.Component;
 @Component
 public final class M03ConfigurationValidator {
     private static final Set<String> RUNTIME_TRANSPORTS = Set.of("rocketmq", "http", "disabled");
+    private static final Set<String> PRODUCTION_LOCAL_MODEL_HOSTS =
+            Set.of("localhost", "127.0.0.1", "0.0.0.0", "::1");
     private final Environment environment;
 
     public M03ConfigurationValidator(Environment environment) {
@@ -27,6 +29,7 @@ public final class M03ConfigurationValidator {
     @PostConstruct
     void validate() {
         validateRuntimeTransport();
+        validateModelHttp();
         if (environment.acceptsProfiles(Profiles.of("prod"))) {
             validateDatabase(true);
             requireBoolean("foodmate.security.cookie-secure", true, "FOODMATE_COOKIE_SECURE");
@@ -60,6 +63,78 @@ public final class M03ConfigurationValidator {
             }
         } catch (IllegalArgumentException exception) {
             throw invalid("runtime agent base URL");
+        }
+    }
+
+    private void validateModelHttp() {
+        if (!Boolean.parseBoolean(value("foodmate.model.http.enabled"))) return;
+        boolean production = environment.acceptsProfiles(Profiles.of("prod"));
+        validateModelBaseUrl(
+                "foodmate.model.http.base-url", value("foodmate.model.http.base-url"), production);
+        String embeddingBaseUrl = value("foodmate.model.http.embedding-base-url");
+        if (!embeddingBaseUrl.isBlank()) {
+            validateModelBaseUrl(
+                    "foodmate.model.http.embedding-base-url", embeddingBaseUrl, production);
+        }
+        requireNonBlank("foodmate.model.http.provider-code");
+        validateOptionalLong("foodmate.model.http.request-timeout-ms", 1);
+        validateOptionalInteger("foodmate.model.http.max-retries", 0);
+        validateOptionalLong("foodmate.model.http.retry-backoff-ms", 0);
+        validateOptionalInteger("foodmate.model.http.circuit-failure-threshold", 1);
+        validateOptionalLong("foodmate.model.http.circuit-open-ms", 1);
+        if (production) {
+            requireNonBlank("foodmate.model.http.api-key");
+            requireNonBlank("foodmate.model.http.embedding-api-key");
+        }
+    }
+
+    private void validateModelBaseUrl(String property, String configured, boolean production) {
+        if (configured.isBlank()) throw invalid(property);
+        try {
+            URI uri = URI.create(configured);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (!uri.isAbsolute()
+                    || (!"http".equals(scheme) && !"https".equals(scheme))
+                    || host == null
+                    || uri.getUserInfo() != null
+                    || uri.getQuery() != null
+                    || uri.getFragment() != null) {
+                throw invalid(property);
+            }
+            if (production && isProductionLocalModelHost(host)) {
+                throw invalid(property + " host");
+            }
+        } catch (IllegalArgumentException exception) {
+            throw invalid(property);
+        }
+    }
+
+    private static boolean isProductionLocalModelHost(String host) {
+        String normalized = host.toLowerCase(Locale.ROOT);
+        if (normalized.startsWith("[") && normalized.endsWith("]")) {
+            normalized = normalized.substring(1, normalized.length() - 1);
+        }
+        return PRODUCTION_LOCAL_MODEL_HOSTS.contains(normalized);
+    }
+
+    private void validateOptionalInteger(String property, int minimum) {
+        String configured = value(property);
+        if (configured.isBlank()) return;
+        try {
+            if (Integer.parseInt(configured) < minimum) throw invalid(property);
+        } catch (NumberFormatException exception) {
+            throw invalid(property);
+        }
+    }
+
+    private void validateOptionalLong(String property, long minimum) {
+        String configured = value(property);
+        if (configured.isBlank()) return;
+        try {
+            if (Long.parseLong(configured) < minimum) throw invalid(property);
+        } catch (NumberFormatException exception) {
+            throw invalid(property);
         }
     }
 

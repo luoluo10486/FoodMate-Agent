@@ -161,6 +161,79 @@ class M03ConfigurationValidatorTest {
                 () -> new M03ConfigurationValidator(environment).validate());
     }
 
+    @Test
+    void productionRejectsUnsafeModelEndpoint() {
+        MockEnvironment environment =
+                productionModelEnvironment()
+                        .withProperty("foodmate.model.http.base-url", "http://localhost:8080/v1");
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+
+        environment.withProperty(
+                "foodmate.model.http.base-url", "https://api.example.com/v1?tenant=foodmate");
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+    }
+
+    @Test
+    void productionModelHttpRequiresBothCredentials() {
+        MockEnvironment environment = productionModelEnvironment();
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+
+        environment.withProperty("foodmate.model.http.api-key", "chat-secret");
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+
+        environment.withProperty("foodmate.model.http.embedding-api-key", "embedding-secret");
+        assertDoesNotThrow(() -> new M03ConfigurationValidator(environment).validate());
+    }
+
+    @Test
+    void enabledModelHttpRejectsInvalidNumericSettings() {
+        String[][] invalidSettings = {
+            {"foodmate.model.http.request-timeout-ms", "0"},
+            {"foodmate.model.http.max-retries", "-1"},
+            {"foodmate.model.http.retry-backoff-ms", "-1"},
+            {"foodmate.model.http.circuit-failure-threshold", "0"},
+            {"foodmate.model.http.circuit-open-ms", "0"}
+        };
+        for (String[] invalidSetting : invalidSettings) {
+            MockEnvironment environment =
+                    productionModelEnvironment()
+                            .withProperty("foodmate.model.http.api-key", "chat-secret")
+                            .withProperty(
+                                    "foodmate.model.http.embedding-api-key", "embedding-secret")
+                            .withProperty(invalidSetting[0], invalidSetting[1]);
+            assertThrows(
+                    IllegalStateException.class,
+                    () -> new M03ConfigurationValidator(environment).validate());
+        }
+    }
+
+    private static MockEnvironment productionModelEnvironment() {
+        return base("prod")
+                .withProperty(
+                        "spring.datasource.url", "jdbc:postgresql://db.internal:5432/foodmate")
+                .withProperty("spring.datasource.username", "foodmate")
+                .withProperty("spring.datasource.password", "strong-password")
+                .withProperty("foodmate.security.cookie-secure", "true")
+                .withProperty("foodmate.runtime.service-jwt.enabled", "false")
+                .withProperty("management.endpoints.web.exposure.include", "health,info")
+                .withProperty("foodmate.model.http.enabled", "true")
+                .withProperty("foodmate.model.http.provider-code", "cloud_primary")
+                .withProperty("foodmate.model.http.base-url", "https://api.example.com/v1")
+                .withProperty(
+                        "foodmate.model.http.embedding-base-url",
+                        "https://embedding.example.com/v1");
+    }
+
     private static MockEnvironment base(String profile) {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles(profile);
