@@ -34,7 +34,7 @@ public class DataRetentionTaskPublisher {
             ObjectProvider<ObjectStoragePort> storage,
             ObjectProvider<MessagePublisherPort> publisher,
             @Value("${foodmate.retention.execution.enabled:false}") boolean enabled,
-            @Value("${foodmate.runtime.transport:http}") String transport,
+            @Value("${foodmate.runtime.transport:rocketmq}") String transport,
             @Value("${foodmate.storage.bucket:foodmate-private}") String bucket) {
         this(
                 service,
@@ -111,7 +111,7 @@ public class DataRetentionTaskPublisher {
             ObjectProvider<MessagePublisherPort> publisher,
             ObjectProvider<DataRetentionDatabasePurgePort> databasePurge,
             @Value("${foodmate.retention.execution.enabled:false}") boolean enabled,
-            @Value("${foodmate.runtime.transport:http}") String transport,
+            @Value("${foodmate.runtime.transport:rocketmq}") String transport,
             @Value("${foodmate.storage.bucket:foodmate-private}") String bucket,
             @Value("${foodmate.retention.execution.backup-verified:false}")
                     boolean backupVerified) {

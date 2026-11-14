@@ -21,7 +21,7 @@ public class RuntimeDlqReplayPublisher {
     public RuntimeDlqReplayPublisher(
             DeadLetterRepository store,
             ObjectProvider<MessagePublisherPort> publisher,
-            @Value("${foodmate.runtime.transport:http}") String transport) {
+            @Value("${foodmate.runtime.transport:rocketmq}") String transport) {
         this.store = store;
         this.publisher = publisher.getIfAvailable();
         this.rocketMq = "rocketmq".equals(transport);

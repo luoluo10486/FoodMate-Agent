@@ -38,7 +38,7 @@ public class RuntimeDispatchPublisher {
     public RuntimeDispatchPublisher(
             OutboxRepository store,
             ObjectProvider<RuntimeClientPort> clientProvider,
-            @Value("${foodmate.runtime.transport:http}") String transport,
+            @Value("${foodmate.runtime.transport:rocketmq}") String transport,
             @Value("${foodmate.runtime.rocketmq.command-topic:foodmate-agent-command-v1}")
                     String commandTopic) {
         this(store, clientProvider, transport, commandTopic, null);
@@ -48,7 +48,7 @@ public class RuntimeDispatchPublisher {
     public RuntimeDispatchPublisher(
             OutboxRepository store,
             ObjectProvider<RuntimeClientPort> clientProvider,
-            @Value("${foodmate.runtime.transport:http}") String transport,
+            @Value("${foodmate.runtime.transport:rocketmq}") String transport,
             @Value("${foodmate.runtime.rocketmq.command-topic:foodmate-agent-command-v1}")
                     String commandTopic,
             ObjectProvider<AgentOperationMetrics> metricsProvider) {

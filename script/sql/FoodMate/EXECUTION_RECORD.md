@@ -3316,3 +3316,15 @@
 | 格式与完整验证 | `spotless:apply`、`mvnw.cmd -B -ntp verify -Palibaba-code-style`、`docker compose --env-file .env -f docker/compose.yml config --quiet` 和 `git diff --check` 均通过；全量结果为 Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `77`（跳过 `43` 个环境依赖测试），Alibaba Checkstyle `0 violations`，ArchUnit 通过。 |
 | 外部门禁 | 本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点验收；按用户授权暂时跳过，不把本地门禁写成外部通过。 |
 | 数据与运维边界 | 未修改数据库、Docker 数据卷或业务数据；兼容入口仅供契约测试或人工回滚窗口显式开启，窗口结束后必须重新创建容器关闭。 |
+
+## D231 Java Runtime 默认传输配置统一收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(runtime): 统一RocketMQ默认传输配置`（本轮提交）。 |
+| 代码范围 | `FoodMateReadinessHealthIndicator`、`RuntimeDispatchPublisher`、`RuntimeDlqReplayPublisher`、`KnowledgeOutboxPublisher`、`DataRetentionTaskPublisher` 共 8 个 `@Value` 注入点的缺省传输值统一为 `rocketmq`。 |
+| 配置边界 | 正式 `application.yml` 和 Compose 继续使用 RocketMQ；`application-local-stub.yml`、HTTP 兼容测试和取消测试显式保留 `http` 或 `disabled`，显式配置行为不变。 |
+| 受影响模块验证 | `mvnw.cmd -B -ntp -pl foodmate-application,foodmate-bootstrap -am test` 通过：Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `77`（跳过 `43` 个环境依赖测试）。 |
+| 完整门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
+| 数据与费用边界 | 未修改数据库、Docker 数据卷或业务数据；未发起真实 Chat/Embedding、付费 SQL Agent 请求，未执行在线 OWASP、生产 JWT/账单/人工校准、长稳容量或跨节点门禁。 |
+| 后续边界 | 本轮只统一 Java 缺少传输属性时的默认语义，不替代目标环境配置验收、真实 provider、生产治理或跨节点容量证据。 |

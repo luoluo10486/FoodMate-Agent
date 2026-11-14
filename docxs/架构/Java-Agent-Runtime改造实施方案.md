@@ -31,6 +31,7 @@
 - 全量 Java 门禁复验（2026-11-14）：在当前 `main` 工作区重新执行 `mvnw.cmd -B -ntp verify -Palibaba-code-style`，Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）全部通过；Spotless、Alibaba Checkstyle `0 violations` 和 ArchUnit 通过。该复验不包含真实 provider、付费 SQL Agent、在线 OWASP 漏洞库、生产长稳或跨节点验收，按当前授权继续保留为后续边界。
 - Legacy HTTP 兼容入口显式开关（2026-11-14）：`RuntimeGatewayController` 和 `RuntimeProposalController` 增加 `foodmate.runtime.legacy-http.enabled` 条件装配，Compose 与 `application.yml` 默认关闭；只有兼容契约测试或人工回滚窗口才允许显式设置 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=true`。RocketMQ 仍是默认业务通道，新增默认关闭守卫测试和兼容测试显式开关配置；全量 Java 门禁继续通过。
 - Java Runtime HTTP 兼容面统一收口（2026-11-14）：`JavaRuntimeController` 同样纳入 `foodmate.runtime.legacy-http.enabled` 条件装配，默认 Compose 不再注册三类 Runtime HTTP 兼容 Controller；V1 消息字段和 RocketMQ 主通道不变，默认关闭守卫测试扩展覆盖三类 Controller，Java-only 活跃契约注释同步移除 Python 运行时方向。
+- Java Runtime 默认传输配置统一收口（2026-11-14）：正式 `application.yml` 的运行时传输默认值为 `rocketmq`；Bootstrap readiness、Runtime dispatch/DLQ、Knowledge outbox 和 Data Retention publisher 的 8 个 `@Value` 注入点同步以 `rocketmq` 作为缺省值，避免配置缺失时误走 HTTP 语义。`local-stub`、HTTP 兼容测试和取消测试仍显式使用 `http` 或 `disabled`，未改变显式配置行为。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1866,3 +1867,25 @@ git diff --check
 ```
 
 定向测试已通过：JavaRuntime 2、RuntimeGateway 2、默认关闭守卫 1，共 5 项；完整 Maven、Spotless、Alibaba Checkstyle、ArchUnit 和 Compose 门禁在提交前执行并记录到 D230。真实 provider、付费 SQL Agent、在线 OWASP、生产治理、长稳容量和跨节点验收继续按授权跳过。
+
+## 62. Java Runtime 默认传输配置统一收口（2026-11-14）
+
+本轮修正 Java 代码中的配置缺省值，使代码默认行为与正式配置、Compose 运行链路保持一致：
+
+- `FoodMateReadinessHealthIndicator` 的运行时传输缺省值改为 `rocketmq`。
+- `RuntimeDispatchPublisher` 的两个构造函数、`RuntimeDlqReplayPublisher`、`KnowledgeOutboxPublisher` 的两个构造函数，以及 `DataRetentionTaskPublisher` 的两个构造函数，共 7 个 application 注入点改为 `rocketmq`；连同 Bootstrap 注入点共 8 个位置完成统一。
+- 正式 `application.yml` 和 Compose 的 RocketMQ 配置不变；显式 `application-local-stub.yml`、HTTP 兼容测试和 `disabled` 取消测试继续保留各自传输值。该修正只处理缺少属性时的默认语义，不改变显式传输选择和消息协议。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-bootstrap -am test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+验证结果：受影响模块测试和全量 Maven 门禁均通过；Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `77`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 和 Compose 配置校验通过。代码中不再存在 `foodmate.runtime.transport:http` 形式的 Java 缺省值。
+
+本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点验收；未修改数据库、Docker 数据卷或业务数据，按当前授权继续保留这些外部门禁边界。

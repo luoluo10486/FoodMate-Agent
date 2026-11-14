@@ -26,14 +26,14 @@ public class KnowledgeOutboxPublisher {
             KnowledgeDeliveryService service,
             ObjectProvider<MessagePublisherPort> publisher,
             ObjectProvider<AgentOperationMetrics> metrics,
-            @Value("${foodmate.runtime.transport:http}") String transport) {
+            @Value("${foodmate.runtime.transport:rocketmq}") String transport) {
         this(service, publisher.getIfAvailable(), metrics.getIfAvailable(), transport);
     }
 
     public KnowledgeOutboxPublisher(
             KnowledgeDeliveryService service,
             ObjectProvider<MessagePublisherPort> publisher,
-            @Value("${foodmate.runtime.transport:http}") String transport) {
+            @Value("${foodmate.runtime.transport:rocketmq}") String transport) {
         this(service, publisher.getIfAvailable(), null, transport);
     }
 

@@ -33,7 +33,7 @@ public final class FoodMateReadinessHealthIndicator implements HealthIndicator {
             ObjectProvider<DefaultMQProducer> rocketMqProducerProvider,
             @Value("${foodmate.storage.bucket:foodmate-private}") String minioBucket,
             @Value("${foodmate.runtime.admission.enabled:false}") boolean redisRequired,
-            @Value("${foodmate.runtime.transport:http}") String runtimeTransport,
+            @Value("${foodmate.runtime.transport:rocketmq}") String runtimeTransport,
             @Value("${foodmate.runtime.rocketmq.command-topic:foodmate-agent-command-v1}")
                     String rocketMqCommandTopic) {
         this.jdbcTemplateProvider = jdbcTemplateProvider;
