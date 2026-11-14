@@ -3246,3 +3246,15 @@
 | AST/空白 | PowerShell AST 通过；`git diff --check` 通过。 |
 | 数据与费用边界 | 脚本不访问数据库、Prometheus、Docker 或供应商，不修改业务数据、Docker 数据卷，不发起真实 Chat、Embedding 或 SQL Agent 请求。 |
 | 后续边界 | 本轮只固化人工校准附件格式和离线门禁；真实人工评审、统一指标后端、质量告警基线、价格/账单对账、生产长稳/跨节点容量、漏洞数据库扫描和正式发布验收仍需目标环境证据。 |
+
+## D225 OWASP 扫描缓存边界收敛（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(security): 收敛OWASP扫描缓存边界` |
+| 代码范围 | `security-scan.ps1` 增加 `-MavenDependencyCheckOffline`、`-MavenDependencyCheckDataDirectory` 和 `maven_dependency_check_mode` 输出；离线模式显式关闭自动更新，隔离目录显式传入 `data.directory`。 |
+| 失败边界 | offline/隔离目录参数必须配合 `-RunMavenDependencyCheck`；漏洞库缺失、扫描非零退出或超时仍失败，不伪造安全通过。在线扫描仍使用 180 秒有界子进程。 |
+| 定向验证 | `pwsh -NoProfile -File script/security/security-scan.tests.ps1` 通过；覆盖参数、双模式、隔离目录和有界执行器静态契约。 |
+| AST/空白 | PowerShell AST 通过；`git diff --check` 通过。 |
+| 数据与费用边界 | 未删除或修改用户 Maven 缓存，未更新漏洞数据库，未发起真实 Chat、Embedding 或 SQL Agent 请求，未修改数据库或 Docker 数据卷。 |
+| 后续边界 | 真实漏洞库更新、缓存准备、目标环境网络和依赖漏洞结论仍需独立执行；本轮不把 offline 缺库或此前锁超时写成通过。 |

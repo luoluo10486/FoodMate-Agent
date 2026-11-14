@@ -13,6 +13,7 @@
 - 取消可靠性收敛（2026-11-13）：取消请求的绝对 `deadline_at` 已纳入 Java application port、PostgreSQL V42 迁移和 Runtime cancel command；reconciler 按持久化 deadline 对账，重启或配置变化不会重新解释历史取消请求。V42 迁移脚本已新增，并已在本地 Docker PostgreSQL 按备份、临时恢复校验、迁移、validation 顺序落地；目标环境仍需按发布审批执行。
 - JWT 轮换配置一致性收敛（2026-11-14）：生产启动校验现在要求 `RUNTIME_JAVA_KID` 在非空 `RUNTIME_JAVA_PUBLIC_KEYS` 公钥环中存在；旧单公钥兼容路径保留。该门禁只证明配置 fail-closed 和本地新旧密钥重叠校验，真实生产 Secret 替换、重叠窗口和回滚演练仍未完成。
 - Eval 人工校准门禁收敛（2026-11-14）：新增离线 `eval-calibration-gate.ps1`，以只含版本标识、结果标签、评审人和延迟的 CSV 固化人工校准输入；脚本拒绝 Prompt/回答/评论/凭据等敏感列、重复样本和混用 provider/model/prompt/rubric/route/price 版本，并按样本数、自动与人工结果分歧率及可选 P95 延迟阈值输出 `passed` 或 `attention`。该门禁不访问数据库或供应商，不把本地样本校准结果写成生产质量结论。
+- OWASP 扫描缓存边界收敛（2026-11-14）：`security-scan.ps1` 增加显式 `-MavenDependencyCheckOffline` 和 `-MavenDependencyCheckDataDirectory`；输出同时记录 `maven_dependency_check_mode` 与状态，离线模式不自动更新漏洞库，缓存缺失仍失败，隔离目录用于规避共享 Maven 数据目录的残留更新锁。未执行真实漏洞库更新，不把离线缺库或超时写成安全通过。
 - Java 回答分片收敛（2026-11-14）：Java Runtime 已在 Eval 决策后发布 `run.answer_stream`，按 UTF-8 code point 和 `FOODMATE_AGENT_STREAM_CHUNK_MAX_BYTES` 切片，并按 `FOODMATE_AGENT_STREAM_CHUNK_INTERVAL_MS` 等待相邻分片；非法范围启动失败。简单请求和工具结果完成路径统一执行该契约，Eval 非 pass 不发布候选正文。
 - Java Eval 质量观测收敛（2026-11-14）：Java Runtime 已对 `run.eval_decided` 和 Eval 相关模型失败事件记录低基数结果、原因和延迟指标；指标只保留 `pass/degrade/failed` 及固定失败原因，并在事件持久化与 SSE 序列更新成功后记录，避免无效事件提前计数。真实付费 Chat、Embedding、SQL Agent 门禁继续按授权跳过。
 - 结构化反馈质量观测收敛（2026-11-14）：新建的 Agent 反馈已纳入 `foodmate.agent.eval.feedback` Counter，结果固定为 `helpful/unhelpful`，风险固定为 `normal/high`；只有反馈事实成功插入并完成成功审计后计数，幂等重放、并发复用和失败提交不重复计数。该指标仍使用现有 Micrometer 注册表，未宣称已完成统一指标后端、人工校准或生产告警。
@@ -1739,3 +1740,22 @@ git diff --check
 ```
 
 契约测试和 PowerShell AST 通过；本轮没有真实人工评审文件、没有发起 Chat/Embedding/SQL Agent 请求、没有写入数据库或 Docker 数据卷。生产人工校准、统一指标后端、价格/账单对账、长稳/跨节点容量、依赖漏洞数据库扫描和正式发布验收仍需目标环境证据。
+
+## 56. OWASP 扫描缓存边界收敛（2026-11-14）
+
+本轮只改进 Java-only 安全扫描的执行边界，解决共享 Maven 漏洞库更新锁导致的无界等待风险，不宣称漏洞库扫描通过：
+
+- `script/security/security-scan.ps1` 新增 `-MavenDependencyCheckOffline`。启用后传入 `-DautoUpdate=false`，只使用已有本地漏洞库；缓存缺失或扫描失败仍返回失败，不降级为通过。
+- 新增 `-MavenDependencyCheckDataDirectory`，按显式路径传入 dependency-check 的 `data.directory`，用于目标环境把扫描缓存与共享 Maven 目录隔离；该参数和 offline 参数都必须与 `-RunMavenDependencyCheck` 一起使用。
+- 输出新增 `maven_dependency_check_mode=not_requested|online|offline`，并保留 `not_requested|passed|failed|timed_out|skipped` 状态；默认在线扫描仍使用 180 秒有界进程，超时主动终止子进程。
+- `security-scan.tests.ps1` 增加双模式、隔离目录和显式执行开关的静态契约；README 说明残留锁时的隔离方式。未删除或修改用户 Maven 缓存，不执行真实漏洞库更新。
+
+本轮验证命令：
+
+```powershell
+pwsh -NoProfile -File script/security/security-scan.tests.ps1
+pwsh -NoProfile -Command '$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile("script/security/security-scan.ps1",[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count -gt 0){$errors | ForEach-Object { $_.Message }; exit 1}; Write-Output "security_scan_ast=passed"'
+git diff --check
+```
+
+安全扫描契约和 PowerShell AST 通过；本轮按授权未执行真实 OWASP 漏洞库更新，当前漏洞库仍不能据此判断无漏洞。真实缓存准备、目标环境网络、漏洞库更新、长稳/跨节点容量和正式发布验收仍需独立证据。

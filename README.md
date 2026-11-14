@@ -12,8 +12,11 @@ Optional dependency checks are explicit because they may need network access and
 databases: add `-RunNpmAudit` or `-RunMavenDependencyCheck`. Maven dependency-check uses a
 180-second timeout by default; a timeout or non-zero exit fails the scan instead of being reported
 as passed. Override it with `-MavenDependencyCheckTimeoutSeconds` when the target environment
-needs a different bound. Use `-Strict` in a CI/security gate so missing scanners are failures. Never
-put real provider keys in the repository; use an ignored `.env` file or the runtime secret store.
+needs a different bound. Use `-MavenDependencyCheckOffline` for an explicitly cached database run;
+use `-MavenDependencyCheckDataDirectory` to isolate the cache when the shared Maven data directory
+has a stale update lock. Offline mode still fails when the local vulnerability database is missing.
+Use `-Strict` in a CI/security gate so missing scanners are failures. Never put real provider keys
+in the repository; use an ignored `.env` file or the runtime secret store.
 
 FoodMate 是面向饮食记录、营养分析与备餐规划的任务型 Agent 产品。它不提供医疗诊断、治疗、处方或紧急健康决策；涉及高风险健康判断时，系统应安全降级并提示用户咨询医生或注册营养师。
 

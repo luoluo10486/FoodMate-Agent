@@ -3,6 +3,8 @@ param(
     [switch]$Strict,
     [switch]$RunNpmAudit,
     [switch]$RunMavenDependencyCheck,
+    [switch]$MavenDependencyCheckOffline,
+    [string]$MavenDependencyCheckDataDirectory = "",
     [ValidateRange(1, 3600)]
     [int]$MavenDependencyCheckTimeoutSeconds = 180
 )
@@ -220,6 +222,13 @@ try {
     }
 
     $mavenDependencyCheckStatus = "not_requested"
+    $mavenDependencyCheckMode = "not_requested"
+
+    if (($MavenDependencyCheckOffline -or
+            -not [string]::IsNullOrWhiteSpace($MavenDependencyCheckDataDirectory)) -and
+        -not $RunMavenDependencyCheck) {
+        throw "Maven dependency-check options require -RunMavenDependencyCheck"
+    }
 
     if ($RunNpmAudit) {
         $npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
@@ -248,19 +257,35 @@ try {
     }
 
     if ($RunMavenDependencyCheck) {
+        $mavenDependencyCheckMode = if ($MavenDependencyCheckOffline) { "offline" } else { "online" }
         $maven = Join-Path $repoRoot "mvnw.cmd"
         if (-not (Test-Path -LiteralPath $maven)) {
             $mavenDependencyCheckStatus = "skipped"
             $skipped.Add("OWASP dependency check: mvnw.cmd not found")
         } else {
-            $dependencyCheck = Invoke-ProcessTextWithTimeout $maven @(
+            $dependencyCheckArguments = [System.Collections.Generic.List[string]]::new()
+            foreach ($argument in @(
                 "-B",
                 "-ntp",
                 "org.owasp:dependency-check-maven:12.1.0:check",
-                "-DautoUpdate=true",
                 "-DfailBuildOnCVSS=7",
                 "-DskipTests=true"
-            ) $MavenDependencyCheckTimeoutSeconds
+            )) {
+                $dependencyCheckArguments.Add($argument)
+            }
+            $autoUpdateArgument = if ($MavenDependencyCheckOffline) {
+                "-DautoUpdate=false"
+            } else {
+                "-DautoUpdate=true"
+            }
+            $dependencyCheckArguments.Add($autoUpdateArgument)
+            if (-not [string]::IsNullOrWhiteSpace($MavenDependencyCheckDataDirectory)) {
+                $dependencyCheckArguments.Add(
+                    "-Ddata.directory=$MavenDependencyCheckDataDirectory"
+                )
+            }
+            $dependencyCheck = Invoke-ProcessTextWithTimeout $maven @($dependencyCheckArguments) `
+                $MavenDependencyCheckTimeoutSeconds
             if ($dependencyCheck.TimedOut) {
                 $mavenDependencyCheckStatus = "timed_out"
                 $failures.Add(
@@ -283,6 +308,7 @@ try {
     Write-Output "working_tree_secret_scan_hits=$($workingTreeSecretHits.Count)"
     Write-Output "ignored_local_secret_files=$($ignoredLocalSecretHits.Count)"
     Write-Output "tracked_env_files=$($trackedEnvFiles.Count)"
+    Write-Output "maven_dependency_check_mode=$mavenDependencyCheckMode"
     Write-Output "maven_dependency_check_status=$mavenDependencyCheckStatus"
     Write-Output "skipped_checks=$($skipped.Count)"
     foreach ($item in $skipped) { Write-Warning $item }
