@@ -2125,3 +2125,23 @@ git diff --check
 ```
 
 定向测试 `RuntimeTransportConfigurationTest` 为 `5/5`；完整门禁 Shared `15`、Application `367`、Infrastructure `155`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `88`（跳过 `43` 个环境依赖测试）通过，Spotless、Alibaba Checkstyle、ArchUnit 通过。真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收继续按当前授权跳过；本轮不修改数据库、Docker 数据卷或业务数据。
+
+## 74. Java Runtime 缺省传输遗留地址隔离门禁（2026-11-14）
+
+本轮补齐缺省传输的上下文级回归契约，避免仅配置遗留 `agent-base-url` 时误装配 HTTP 兼容客户端：
+
+- `RuntimeTransportConfigurationTest` 使用 `ApplicationContextRunner` 在未配置 `foodmate.runtime.transport`、但存在遗留 `foodmate.runtime.agent-base-url` 的场景下，断言 `RuntimeClientPort`、`RuntimeGatewayPort` 和 `KnowledgeSearchPort` 均未注册。
+- 该场景与显式 `rocketmq` 遗留地址场景并列覆盖，明确缺省值和正式 RocketMQ 传输都不会被历史 HTTP 地址改变；显式 `http` 的三个兼容客户端装配契约保持不变。
+- 本轮只增加测试门禁，不修改运行时装配、配置默认值、数据库、Docker Compose 或业务数据。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am "-Dtest=RuntimeTransportConfigurationTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+验证结果：`RuntimeTransportConfigurationTest` 为 `6/6`；完整门禁 Shared `15`、Application `367`、Infrastructure `155`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `89`（跳过 `43` 个环境依赖测试）通过，失败和错误均为 `0`，Spotless、Alibaba Checkstyle、ArchUnit 和 Compose 配置校验通过。真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权跳过。

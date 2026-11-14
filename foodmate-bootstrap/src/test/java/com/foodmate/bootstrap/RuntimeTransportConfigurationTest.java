@@ -34,6 +34,19 @@ class RuntimeTransportConfigurationTest {
     }
 
     @Test
+    void staleAgentBaseUrlDoesNotActivateHttpClientsWhenTransportIsMissing() {
+        contextRunner
+                .withPropertyValues("foodmate.runtime.agent-base-url=http://legacy-runtime:9000")
+                .run(
+                        context -> {
+                            assertThat(context).hasNotFailed();
+                            assertThat(context).doesNotHaveBean(RuntimeClientPort.class);
+                            assertThat(context).doesNotHaveBean(RuntimeGatewayPort.class);
+                            assertThat(context).doesNotHaveBean(KnowledgeSearchPort.class);
+                        });
+    }
+
+    @Test
     void explicitHttpTransportCreatesCompatibilityClients() {
         contextRunner
                 .withPropertyValues(
