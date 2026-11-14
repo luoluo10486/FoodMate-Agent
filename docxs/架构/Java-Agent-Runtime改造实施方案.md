@@ -43,6 +43,7 @@
 - Java-only Schema 注释迁移收口（2026-11-14，提交 `f1d9624b`）：新增 V44 只修改 `runtime_runs` 和 `knowledge_index_outbox` 的 PostgreSQL 表注释，消除现行数据库元数据中的 Python Runtime 归属；validation 检查缺失、非 Java 或残留 Python 注释，rollback 仅提供只读前置检查。V1/V6/V16 等已执行历史脚本不原地修改，升级环境需按备份、V44、validation 和台账顺序人工执行。
 - 前端与 SQL 运维入口 Java-only 收口（2026-11-14，提交 `3c6b9eeb`）：Vite 开发代理注释改为 Java API 与双 JVM 端口边界，SQL 执行说明将公共知识索引维护职责明确归于 Java Worker；当前开发、联调和运维入口不再按 RocketMQ Proxy 或 Python SDK 说明操作。
 - HTTP 兼容地址 fail-closed 收口（2026-11-14）：`transport=http` 现在必须同时提供 `foodmate.runtime.agent-base-url`，并在启动期校验绝对 `http/https` 地址、主机和无用户信息；`local-stub` 明确使用本地地址，避免兼容配置合法但客户端 Bean 未装配。Java 内存/Milvus 向量索引标记为主端口实现，HTTP 知识搜索客户端只保留兼容候选，避免同一进程出现端口歧义。新增 M03 配置契约测试覆盖缺失、非法、合法和凭据型地址；RocketMQ 正式通道与默认关闭兼容入口不变。
+- HTTP 兼容配置类显式装配（2026-11-14）：`RuntimeClientConfiguration` 整体仅在 `foodmate.runtime.transport=http` 时装配，遗留 `agent-base-url` 环境变量不会在 RocketMQ 正式通道下重新激活 HTTP Gateway/知识客户端；新增类级条件契约测试，继续保持 HTTP 客户端方法缺省不匹配。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -2083,3 +2084,23 @@ git diff --check
 ```
 
 真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权继续跳过；本轮不修改数据库、Docker 数据卷或业务数据。
+
+## 72. Java Runtime HTTP 兼容配置类显式装配（2026-11-14）
+
+本轮继续收紧兼容客户端的装配边界，防止正式 RocketMQ 进程被遗留环境变量带入 HTTP 依赖：
+
+- `RuntimeClientConfiguration` 从“存在 `agent-base-url` 即装配”改为仅当 `foodmate.runtime.transport=http` 时装配；正式 `rocketmq` 或缺省传输不会创建 HTTP Gateway、知识搜索或 Runtime Client Bean。
+- `RuntimeTransportConfigurationTest` 增加类级条件契约，锁定 HTTP 配置类与 HTTP Runtime 客户端方法均要求显式 `transport=http`；M03 地址校验仍负责拒绝缺失或非法地址。
+- 该改动不改变显式 HTTP 兼容测试的地址、JWT 或消息协议；Compose 正式入口继续使用 RocketMQ。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am "-Dtest=RuntimeTransportConfigurationTest,FoodMateApplicationTest,M03ConfigurationValidatorTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收继续按当前授权跳过；本轮不修改数据库、Docker 数据卷或业务数据。

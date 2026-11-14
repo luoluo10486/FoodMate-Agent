@@ -9,6 +9,17 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 class RuntimeTransportConfigurationTest {
     @Test
+    void httpRuntimeClientConfigurationRequiresExplicitTransport() {
+        ConditionalOnProperty condition =
+                RuntimeClientConfiguration.class.getAnnotation(ConditionalOnProperty.class);
+
+        assertThat(condition).isNotNull();
+        assertThat(condition.name()).containsExactly("foodmate.runtime.transport");
+        assertThat(condition.havingValue()).isEqualTo("http");
+        assertThat(condition.matchIfMissing()).isFalse();
+    }
+
+    @Test
     void httpRuntimeClientRequiresExplicitTransportProperty() {
         Method runtimeClientMethod =
                 Arrays.stream(RuntimeClientConfiguration.class.getDeclaredMethods())

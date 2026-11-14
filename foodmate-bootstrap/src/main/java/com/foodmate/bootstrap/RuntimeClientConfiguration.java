@@ -17,7 +17,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
-@ConditionalOnProperty(name = "foodmate.runtime.agent-base-url")
+@ConditionalOnProperty(
+        name = "foodmate.runtime.transport",
+        havingValue = "http",
+        matchIfMissing = false)
 public class RuntimeClientConfiguration {
     @Bean
     RuntimeGatewayPort gatewayClient(

@@ -3446,3 +3446,13 @@
 | 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style`、Spotless、Alibaba Checkstyle、ArchUnit、Compose 配置检查和 `git diff --check` 均通过。 |
 | 数据与外部门禁 | 未修改数据库、Docker 数据卷或业务数据；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按授权继续跳过。 |
 | 运维边界 | 正式 Compose 继续使用 RocketMQ；HTTP 仅作为显式兼容测试或人工回滚窗口，窗口结束后仍需关闭 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED` 并重建容器。 |
+
+## D243 Java Runtime HTTP 兼容配置类显式装配（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(config): 限定HTTP兼容配置装配`；Runtime 配置条件、契约测试、实施方案和本执行台账同步提交。 |
+| 代码范围 | `RuntimeClientConfiguration` 仅在 `foodmate.runtime.transport=http` 时装配；正式 RocketMQ 或缺省传输即使残留 `agent-base-url` 也不会创建 HTTP Gateway、知识搜索或 Runtime Client Bean。 |
+| 契约验证 | `RuntimeTransportConfigurationTest` 同时锁定配置类和 HTTP Runtime 客户端方法的显式 `transport=http` 条件；`FoodMateApplicationTest`、M03 地址校验测试通过。 |
+| 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style`、Spotless、Alibaba Checkstyle、ArchUnit、Compose 配置检查和 `git diff --check` 均通过。 |
+| 数据与外部门禁 | 未修改数据库、Docker 数据卷或业务数据；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按授权继续跳过。 |
