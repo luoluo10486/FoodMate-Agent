@@ -156,6 +156,11 @@ public final class ServiceJwt {
             return values.isEmpty();
         }
 
+        /** Returns whether the rotation ring contains an exact entry for the active {@code kid}. */
+        public boolean containsExact(String kid) {
+            return kid != null && !kid.isBlank() && values.containsKey(kid);
+        }
+
         public void forEachKey(Consumer<String> consumer) {
             values.values().forEach(consumer);
         }

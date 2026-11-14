@@ -3064,3 +3064,15 @@
 | 规范门禁 | 全量 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `73`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。 |
 | 数据与费用边界 | 未删除数据卷、未执行 `FLUSHDB`、未执行真实付费 Chat/Embedding/SQL Agent 请求；`M14CancellationDeadlineE2ETest` 真实 PostgreSQL 门禁按授权继续跳过。 |
 | 后续边界 | Docker 临时运行目录备份保留在用户本地配置目录；真实取消 deadline 门禁、生产消息延迟、多实例取消竞态、跨节点长稳和目标环境验收仍需独立记录。 |
+
+## D211 生产 JWT 轮换公钥环一致性门禁（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(security): 校验JWT当前密钥环一致性` |
+| 代码范围 | `ServiceJwt.PublicKeyRing` 增加精确 `kid` 查询；`M03ConfigurationValidator` 在非空 `RUNTIME_JAVA_PUBLIC_KEYS` 下要求当前 `RUNTIME_JAVA_KID` 存在于公钥环；旧单公钥兼容路径保留。 |
+| 反向验证 | 公钥环只有旧 `kid` 时生产配置校验失败；同时包含旧/当前 `kid` 时校验通过；未读取或输出真实私钥。 |
+| 定向验证 | `ServiceJwtTest` `3/3`、`M03ConfigurationValidatorTest` 与 `M03ProductionStartupMatrixTest` 合计 `9/9` 通过。 |
+| 规范门禁 | `spotless:apply` 通过；全量 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。 |
+| 数据与费用边界 | 未修改数据库、Docker 数据卷或业务数据；未发起真实 Chat、Embedding、SQL Agent 请求。 |
+| 后续边界 | 真实生产 Secret 替换、JWT 重叠窗口、旧键撤销、供应商价格/账单对账、漏洞数据库扫描和长稳/跨节点门禁仍未完成。 |

@@ -11,6 +11,7 @@
 - Phase 5 后续可靠性运营增量：Runtime stale checkpoint 自动恢复已补充低基数指标和 application 契约测试；Redis admission 已补齐过期租约恢复、深度快照、终态竞态补偿和可复核的多实例/长压门禁；M1-6 本地 PostgreSQL、Redis、RocketMQ 和 Java Runtime 重启矩阵已验证 Java readiness、业务会话和队列基线恢复，并新增双 Java 实例共享 Redis admission、RocketMQ Runtime 状态和重启后 AgentRun 回读门禁；故障矩阵现在把场景失败、队列基线增长、重复副作用和 SSE 缺口作为硬门禁并返回非零退出码，完整 9 场景矩阵已通过；自动恢复仍由 `FOODMATE_AGENT_AUTO_RECOVERY_ENABLED` 显式开启，未改变默认关闭的安全边界。当前已完成一次隔离 PostgreSQL 备份恢复演练并通过只读结构校验，并补齐 Java readiness 的 PostgreSQL、Redis、MinIO 和 RocketMQ 依赖门禁；生产级故障注入、跨节点长稳、staging/production 参数验收和生产备份恢复仍需独立执行。
 - 当前状态文档收口（2026-11-13）：README、Docker 运维说明、项目路线图和总 TODO 的当前入口已同步为 Java-only、9 场景故障矩阵和 Java-only 安全门禁；迁移前 Python/LangGraph 内容保留为历史审计事实，并在入口处明确禁止作为新增实现依据。生产长稳、跨节点容量、价格对账、生产 Secret/JWT 轮换和漏洞数据库扫描仍保持未完成边界。
 - 取消可靠性收敛（2026-11-13）：取消请求的绝对 `deadline_at` 已纳入 Java application port、PostgreSQL V42 迁移和 Runtime cancel command；reconciler 按持久化 deadline 对账，重启或配置变化不会重新解释历史取消请求。V42 迁移脚本已新增，并已在本地 Docker PostgreSQL 按备份、临时恢复校验、迁移、validation 顺序落地；目标环境仍需按发布审批执行。
+- JWT 轮换配置一致性收敛（2026-11-14）：生产启动校验现在要求 `RUNTIME_JAVA_KID` 在非空 `RUNTIME_JAVA_PUBLIC_KEYS` 公钥环中存在；旧单公钥兼容路径保留。该门禁只证明配置 fail-closed 和本地新旧密钥重叠校验，真实生产 Secret 替换、重叠窗口和回滚演练仍未完成。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1428,3 +1429,24 @@ Invoke-RestMethod http://127.0.0.1:8080/actuator/health/readiness
 ```
 
 定向生产装配测试 `1/1` 通过；全量 `verify -Palibaba-code-style` 中 Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `73`（跳过 `43` 个环境依赖测试）通过，Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。Docker Desktop、Compose 和 readiness 已恢复。真实付费 Chat、Embedding、SQL Agent 门禁按当前授权选择继续跳过；`M14CancellationDeadlineE2ETest` 的真实 PostgreSQL 执行本轮也按选择保留为未执行，不把跳过结果记为通过。Docker 临时运行目录备份仍保留在用户本地 Docker 配置目录，后续可在确认无引用后由用户自行清理。
+
+## 42. 生产 JWT 轮换公钥环一致性门禁（2026-11-14）
+
+本轮提交说明：`fix(security): 校验JWT当前密钥环一致性`。
+
+本轮收敛生产 Service JWT 轮换配置的 fail-closed 边界。此前启动校验只确认公钥环非空且每个值可解析，没有确认当前签发 `RUNTIME_JAVA_KID` 是否包含在公钥环中；公钥环写错时实例可能启动成功，但签发请求会被对端拒绝。
+
+- `ServiceJwt.PublicKeyRing` 增加精确 `kid` 查询能力；通配符只继续服务旧单公钥兼容配置，不被当作轮换公钥环的当前键证明。
+- `M03ConfigurationValidator` 在 `RUNTIME_JAVA_PUBLIC_KEYS` 非空时要求 `RUNTIME_JAVA_KID` 存在于公钥环；旧 `RUNTIME_JAVA_PUBLIC_KEY` 单键兼容路径不改变。
+- `M03ConfigurationValidatorTest` 新增旧键与当前键重叠、当前 `kid` 缺失和补齐后的正反例；没有读取、输出或提交任何真实私钥。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-shared,foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-infra,foodmate-bootstrap -am '-Dtest=ServiceJwtTest,M03ConfigurationValidatorTest,M03ProductionStartupMatrixTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+```
+
+定向测试 `ServiceJwtTest` `3/3`、Bootstrap 配置校验与生产启动矩阵 `9/9` 通过；全量 `verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。真实生产 Secret 替换、JWT 重叠窗口、旧键撤销、供应商价格/账单对账、漏洞数据库扫描和长稳/跨节点门禁仍未由本轮完成。

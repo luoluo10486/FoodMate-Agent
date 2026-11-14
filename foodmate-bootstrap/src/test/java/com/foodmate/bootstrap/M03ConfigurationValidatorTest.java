@@ -42,6 +42,40 @@ class M03ConfigurationValidatorTest {
         assertDoesNotThrow(() -> new M03ConfigurationValidator(environment).validate());
     }
 
+    @Test
+    void productionRequiresCurrentKidInRotationKeyRing() throws Exception {
+        var oldKeys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        var currentKeys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        String currentPrivateKey =
+                Base64.getEncoder().encodeToString(currentKeys.getPrivate().getEncoded());
+        String oldPublicKey = Base64.getEncoder().encodeToString(oldKeys.getPublic().getEncoded());
+        String currentPublicKey =
+                Base64.getEncoder().encodeToString(currentKeys.getPublic().getEncoded());
+        MockEnvironment environment =
+                base("prod")
+                        .withProperty(
+                                "spring.datasource.url",
+                                "jdbc:postgresql://db.internal:5432/foodmate")
+                        .withProperty("spring.datasource.username", "foodmate")
+                        .withProperty("spring.datasource.password", "strong-password")
+                        .withProperty("foodmate.security.cookie-secure", "true")
+                        .withProperty(
+                                "foodmate.runtime.service-jwt.java-private-key", currentPrivateKey)
+                        .withProperty("foodmate.runtime.service-jwt.java-kid", "java-current")
+                        .withProperty(
+                                "foodmate.runtime.service-jwt.java-public-keys",
+                                "java-old=" + oldPublicKey);
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+
+        environment.withProperty(
+                "foodmate.runtime.service-jwt.java-public-keys",
+                "java-old=" + oldPublicKey + ",java-current=" + currentPublicKey);
+        assertDoesNotThrow(() -> new M03ConfigurationValidator(environment).validate());
+    }
+
     private static MockEnvironment base(String profile) {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles(profile);

@@ -79,6 +79,9 @@ public final class M03ConfigurationValidator {
         try {
             var keys = ServiceJwt.parsePublicKeyRing(ring, value(legacyKidProperty), legacyKey);
             if (keys.isEmpty()) throw invalid(ringProperty);
+            if (!ring.isBlank() && !keys.containsExact(value(legacyKidProperty))) {
+                throw invalid("runtime current public key is missing from key ring");
+            }
             keys.forEachKey(M03ConfigurationValidator::parsePublicKey);
         } catch (IllegalArgumentException exception) {
             throw invalid("runtime public key ring format");
