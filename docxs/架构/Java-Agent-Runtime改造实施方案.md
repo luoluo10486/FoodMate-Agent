@@ -45,6 +45,7 @@
 - HTTP 兼容地址 fail-closed 收口（2026-11-14，提交 `2db1487b`）：`transport=http` 现在必须同时提供 `foodmate.runtime.agent-base-url`，并在启动期校验绝对 `http/https` 地址、主机和无用户信息；`local-stub` 明确使用本地地址，避免兼容配置合法但客户端 Bean 未装配。Java 内存/Milvus 向量索引标记为主端口实现，HTTP 知识搜索客户端只保留兼容候选，避免同一进程出现端口歧义。新增 M03 配置契约测试覆盖缺失、非法、合法和凭据型地址；RocketMQ 正式通道与默认关闭兼容入口不变。
 - HTTP 兼容配置类显式装配（2026-11-14，提交 `fedd07f8`）：`RuntimeClientConfiguration` 整体仅在 `foodmate.runtime.transport=http` 时装配，遗留 `agent-base-url` 环境变量不会在 RocketMQ 正式通道下重新激活 HTTP Gateway/知识客户端；新增类级条件契约测试，继续保持 HTTP 客户端方法缺省不匹配。
 - HTTP 兼容装配上下文门禁（2026-11-14，提交 `397dc891`）：使用 Spring `ApplicationContextRunner` 验证正式 `rocketmq` 携带遗留 `agent-base-url` 时不注册 HTTP Runtime、Gateway 和 Knowledge Search Bean，同时验证显式 `transport=http` 仍能装配三类兼容客户端。
+- Java-only 部署入口回归门禁（2026-11-14，提交 `83570ac9`）：Compose、Java 镜像和 `script/local`/`script/ops` PowerShell 入口均有回归契约，禁止旧 Python Runtime、LangGraph 和 RocketMQ Proxy 重新进入当前执行链路；定向测试 `3/3`、全量 Java 规范门禁和 Compose 配置校验通过。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -2209,7 +2210,7 @@ git diff --check
 
 真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权继续跳过。
 
-## 78. Java-only 部署入口回归门禁（2026-11-14）
+## 78. Java-only 部署入口回归门禁（2026-11-14，提交 `83570ac9`）
 
 本轮补齐部署层的 Java-only 回归保护，防止后续维护在 Compose 或镜像入口重新引入已经下线的 Python Runtime：
 
