@@ -3233,3 +3233,16 @@
 | 定向验证 | `secret-rotation-check.tests.ps1` 通过；覆盖双键重叠、旧单公钥兼容正例，以及缺私钥、单键和未知当前 `kid` 失败分支；PowerShell AST 通过；默认预检仅输出状态，不泄露 fixture 或本地密钥。 |
 | 数据与费用边界 | 未读取或替换真实生产 Secret，未执行旧键撤销、重叠 TTL、回滚窗口或真实 provider 请求；未修改数据库、Docker 数据卷或业务数据。 |
 | 后续边界 | 目标环境 Secret 注入、旧键撤销、JWT 重叠窗口和回滚演练、依赖漏洞数据库扫描、生产长稳/跨节点容量及正式发布验收仍需独立证据。 |
+
+## D224 Eval 人工校准门禁收敛（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(ops): 增加Eval人工校准门禁` |
+| 代码范围 | 新增 `script/ops/eval-calibration-gate.ps1` 离线校准门禁和 `script/ops/eval-calibration-gate.tests.ps1` 契约测试；CSV 只允许版本标识、结果标签、评审人、时间和延迟，不接收 Prompt、回答、评论或凭据正文。 |
+| 校准口径 | 所有样本必须固定 provider/model/prompt/rubric/route/price 版本；自动与人工结果只允许 `pass`、`degrade`、`failed`；输出样本数、分歧数/率、结果分布和 P95 延迟。 |
+| 失败边界 | 样本不足、分歧率超过 `MaxDisagreementRate` 或可选 P95 超过 `MaxP95LatencyMs` 返回 `calibration_status=attention`、退出码 `2`；重复样本、未知结果、非法时间/延迟和敏感列直接拒绝。 |
+| 定向验证 | `pwsh -NoProfile -File script/ops/eval-calibration-gate.tests.ps1` 通过；覆盖通过、阈值告警、重复 `sample_id` 和敏感列拒绝。 |
+| AST/空白 | PowerShell AST 通过；`git diff --check` 通过。 |
+| 数据与费用边界 | 脚本不访问数据库、Prometheus、Docker 或供应商，不修改业务数据、Docker 数据卷，不发起真实 Chat、Embedding 或 SQL Agent 请求。 |
+| 后续边界 | 本轮只固化人工校准附件格式和离线门禁；真实人工评审、统一指标后端、质量告警基线、价格/账单对账、生产长稳/跨节点容量、漏洞数据库扫描和正式发布验收仍需目标环境证据。 |

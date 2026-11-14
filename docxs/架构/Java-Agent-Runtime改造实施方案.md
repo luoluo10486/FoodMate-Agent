@@ -12,6 +12,7 @@
 - 当前状态文档收口（2026-11-13）：README、Docker 运维说明、项目路线图和总 TODO 的当前入口已同步为 Java-only、9 场景故障矩阵和 Java-only 安全门禁；迁移前 Python/LangGraph 内容保留为历史审计事实，并在入口处明确禁止作为新增实现依据。生产长稳、跨节点容量、价格对账、生产 Secret/JWT 轮换和漏洞数据库扫描仍保持未完成边界。
 - 取消可靠性收敛（2026-11-13）：取消请求的绝对 `deadline_at` 已纳入 Java application port、PostgreSQL V42 迁移和 Runtime cancel command；reconciler 按持久化 deadline 对账，重启或配置变化不会重新解释历史取消请求。V42 迁移脚本已新增，并已在本地 Docker PostgreSQL 按备份、临时恢复校验、迁移、validation 顺序落地；目标环境仍需按发布审批执行。
 - JWT 轮换配置一致性收敛（2026-11-14）：生产启动校验现在要求 `RUNTIME_JAVA_KID` 在非空 `RUNTIME_JAVA_PUBLIC_KEYS` 公钥环中存在；旧单公钥兼容路径保留。该门禁只证明配置 fail-closed 和本地新旧密钥重叠校验，真实生产 Secret 替换、重叠窗口和回滚演练仍未完成。
+- Eval 人工校准门禁收敛（2026-11-14）：新增离线 `eval-calibration-gate.ps1`，以只含版本标识、结果标签、评审人和延迟的 CSV 固化人工校准输入；脚本拒绝 Prompt/回答/评论/凭据等敏感列、重复样本和混用 provider/model/prompt/rubric/route/price 版本，并按样本数、自动与人工结果分歧率及可选 P95 延迟阈值输出 `passed` 或 `attention`。该门禁不访问数据库或供应商，不把本地样本校准结果写成生产质量结论。
 - Java 回答分片收敛（2026-11-14）：Java Runtime 已在 Eval 决策后发布 `run.answer_stream`，按 UTF-8 code point 和 `FOODMATE_AGENT_STREAM_CHUNK_MAX_BYTES` 切片，并按 `FOODMATE_AGENT_STREAM_CHUNK_INTERVAL_MS` 等待相邻分片；非法范围启动失败。简单请求和工具结果完成路径统一执行该契约，Eval 非 pass 不发布候选正文。
 - Java Eval 质量观测收敛（2026-11-14）：Java Runtime 已对 `run.eval_decided` 和 Eval 相关模型失败事件记录低基数结果、原因和延迟指标；指标只保留 `pass/degrade/failed` 及固定失败原因，并在事件持久化与 SSE 序列更新成功后记录，避免无效事件提前计数。真实付费 Chat、Embedding、SQL Agent 门禁继续按授权跳过。
 - 结构化反馈质量观测收敛（2026-11-14）：新建的 Agent 反馈已纳入 `foodmate.agent.eval.feedback` Counter，结果固定为 `helpful/unhelpful`，风险固定为 `normal/high`；只有反馈事实成功插入并完成成功审计后计数，幂等重放、并发复用和失败提交不重复计数。该指标仍使用现有 Micrometer 注册表，未宣称已完成统一指标后端、人工校准或生产告警。
@@ -1719,3 +1720,22 @@ git diff --check
 ```
 
 契约、PowerShell AST 和默认本地预检通过；当前本地 `RUNTIME_SERVICE_JWT_ENABLED=false`，因此真实重叠门禁未执行。生产 Secret 注入、旧键撤销、重叠窗口、回滚演练、依赖漏洞数据库扫描、长稳/跨节点容量和正式发布验收仍需目标环境证据。
+
+## 55. Eval 人工校准门禁收敛（2026-11-14）
+
+本轮把生产 Eval 质量闭环中可以在仓库内固化的人工校准输入和失败边界收敛为离线、只读契约，不访问数据库、Prometheus 或真实 provider：
+
+- 新增 `script/ops/eval-calibration-gate.ps1`，要求 CSV 提供 `sample_id`、`eval_id`、provider/model、Prompt/rubric/route/price 版本、自动结果、人工结果、评审人、评审时间和延迟；结果只允许 `pass`、`degrade`、`failed`。
+- 校准文件必须至少达到 `MinimumSamples`，所有样本必须使用同一组 provider/model/prompt/rubric/route/price 版本；重复 `sample_id`、非法时间/延迟、空版本和未知结果直接拒绝。额外列命中 Prompt、回答、评论、凭据或授权字段时直接拒绝，避免把原文或秘密带入校准附件。
+- 输出只包含样本总数、版本键、自动/人工结果计数、分歧率和 P95 延迟；分歧率或可选 P95 超阈值返回 `calibration_status=attention` 和退出码 `2`，通过才返回 `calibration_status=passed`。
+- `eval-calibration-gate.tests.ps1` 覆盖通过、阈值告警、重复样本和敏感列拒绝；脚本不执行 HTTP、Docker、SQL 或任何写入操作。该契约为生产人工评审提供可审计输入格式，不代表已经取得人工评审、统一指标后端或生产质量结论。
+
+本轮验证命令：
+
+```powershell
+pwsh -NoProfile -File script/ops/eval-calibration-gate.tests.ps1
+pwsh -NoProfile -Command '$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile("script/ops/eval-calibration-gate.ps1",[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count -gt 0){$errors | ForEach-Object { $_.Message }; exit 1}; Write-Output "eval_calibration_gate_ast=passed"'
+git diff --check
+```
+
+契约测试和 PowerShell AST 通过；本轮没有真实人工评审文件、没有发起 Chat/Embedding/SQL Agent 请求、没有写入数据库或 Docker 数据卷。生产人工校准、统一指标后端、价格/账单对账、长稳/跨节点容量、依赖漏洞数据库扫描和正式发布验收仍需目标环境证据。
