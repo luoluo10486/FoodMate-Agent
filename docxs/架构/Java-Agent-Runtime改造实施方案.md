@@ -14,6 +14,7 @@
 - JWT 轮换配置一致性收敛（2026-11-14）：生产启动校验现在要求 `RUNTIME_JAVA_KID` 在非空 `RUNTIME_JAVA_PUBLIC_KEYS` 公钥环中存在；旧单公钥兼容路径保留。该门禁只证明配置 fail-closed 和本地新旧密钥重叠校验，真实生产 Secret 替换、重叠窗口和回滚演练仍未完成。
 - Java 回答分片收敛（2026-11-14）：Java Runtime 已在 Eval 决策后发布 `run.answer_stream`，按 UTF-8 code point 和 `FOODMATE_AGENT_STREAM_CHUNK_MAX_BYTES` 切片，并按 `FOODMATE_AGENT_STREAM_CHUNK_INTERVAL_MS` 等待相邻分片；非法范围启动失败。简单请求和工具结果完成路径统一执行该契约，Eval 非 pass 不发布候选正文。
 - Java Eval 质量观测收敛（2026-11-14）：Java Runtime 已对 `run.eval_decided` 和 Eval 相关模型失败事件记录低基数结果、原因和延迟指标；指标只保留 `pass/degrade/failed` 及固定失败原因，并在事件持久化与 SSE 序列更新成功后记录，避免无效事件提前计数。真实付费 Chat、Embedding、SQL Agent 门禁继续按授权跳过。
+- 结构化反馈质量观测收敛（2026-11-14）：新建的 Agent 反馈已纳入 `foodmate.agent.eval.feedback` Counter，结果固定为 `helpful/unhelpful`，风险固定为 `normal/high`；只有反馈事实成功插入并完成成功审计后计数，幂等重放、并发复用和失败提交不重复计数。该指标仍使用现有 Micrometer 注册表，未宣称已完成统一指标后端、人工校准或生产告警。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1497,3 +1498,27 @@ git diff --check
 ```
 
 结果：受影响模块测试通过，Shared `15/15`、Application `360/360`；全量 `verify -Palibaba-code-style` 通过，Shared `15`、Application `360`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。真实付费 Chat、Embedding、SQL Agent 请求未执行；生产指标后端接入、质量告警阈值、长稳和跨节点容量仍需在 staging/production 单独验收。
+
+## 45. 结构化用户反馈质量观测（2026-11-14）
+
+本轮提交说明：`feat(runtime): 纳入用户反馈质量指标`。
+
+本轮把已落库的结构化 Agent 反馈接入 Eval 质量观测，但不改变反馈 API、数据库结构、幂等语义或审计脱敏边界：
+
+- `AgentOperationMetrics` 增加 `foodmate.agent.eval.feedback` Counter，标签固定为 `result=helpful|unhelpful` 和 `risk=normal|high`，不包含用户、Run、Session、消息、评论或原因正文。
+- `AgentFeedbackServiceImpl` 仅在反馈事实成功插入且成功审计完成后调用指标；相同幂等键重放、并发插入后复用既有事实、参数冲突、已提交反馈和持久化失败均不新增反馈计数。
+- 测试覆盖正常反馈的结果/风险标签、首次创建只计数一次、幂等重放不重复计数；指标注册表不可用时继续保持无操作。
+- 本轮只证明结构化反馈信号进入运行时观测，不代表人工 reviewed calibration、统一指标存储、通过率/降级率/失败率 P95/P99 告警、价格核准或账单抽样对账已经完成。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-application -am '-Dtest=AgentOperationMetricsTest,AgentFeedbackServiceImplTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp -pl foodmate-application -am test
+docker compose --env-file .env -f docker/compose.yml config --quiet
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+```
+
+定向反馈测试 `9/9` 通过；受影响模块全量测试和全量规范门禁的最终结果以本阶段执行记录为准。真实付费 Chat、Embedding、SQL Agent 请求未执行；生产指标后端、人工校准、质量告警阈值、长稳/跨节点容量和正式发布验收仍需在目标环境单独完成。

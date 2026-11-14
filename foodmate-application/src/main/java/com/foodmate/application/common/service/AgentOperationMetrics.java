@@ -117,6 +117,18 @@ public class AgentOperationMetrics {
                 .record(Math.max(0, latencyMs), TimeUnit.MILLISECONDS);
     }
 
+    /** 记录结构化用户反馈的低基数质量指标。 */
+    public void feedbackOutcome(boolean helpful, boolean highRisk) {
+        if (registry == null) return;
+        Counter.builder("foodmate.agent.eval.feedback")
+                .description("Structured user feedback for Eval quality")
+                .tags(
+                        "result", helpful ? "helpful" : "unhelpful",
+                        "risk", highRisk ? "high" : "normal")
+                .register(registry)
+                .increment();
+    }
+
     public void latency(
             String transport, String operation, String result, String reason, long millis) {
         if (registry == null) return;

@@ -130,4 +130,28 @@ class AgentOperationMetricsTest {
                         .timer()
                         .count());
     }
+
+    @Test
+    void recordsStructuredFeedbackWithFixedResultAndRiskTags() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        ObjectProvider<MeterRegistry> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(registry);
+
+        AgentOperationMetrics metrics = new AgentOperationMetrics(provider);
+        metrics.feedbackOutcome(true, false);
+        metrics.feedbackOutcome(false, true);
+
+        assertEquals(
+                1.0,
+                registry.get("foodmate.agent.eval.feedback")
+                        .tags("result", "helpful", "risk", "normal")
+                        .counter()
+                        .count());
+        assertEquals(
+                1.0,
+                registry.get("foodmate.agent.eval.feedback")
+                        .tags("result", "unhelpful", "risk", "high")
+                        .counter()
+                        .count());
+    }
 }

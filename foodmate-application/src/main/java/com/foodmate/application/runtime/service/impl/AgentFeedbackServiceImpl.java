@@ -1,5 +1,6 @@
 package com.foodmate.application.runtime.service.impl;
 
+import com.foodmate.application.common.service.AgentOperationMetrics;
 import com.foodmate.application.common.service.OperationAuditService;
 import com.foodmate.application.runtime.port.out.AgentFeedbackRepository;
 import com.foodmate.application.runtime.port.out.AgentFeedbackRepository.FeedbackTarget;
@@ -42,6 +43,7 @@ public class AgentFeedbackServiceImpl implements AgentFeedbackService {
     private final AgentFeedbackRepository store;
     private final IdGenerator ids;
     private final OperationAuditService audit;
+    private final AgentOperationMetrics metrics;
     private final boolean enabled;
     private final int commentMaxLength;
     private final boolean highRiskAuditEnabled;
@@ -50,6 +52,7 @@ public class AgentFeedbackServiceImpl implements AgentFeedbackService {
             ObjectProvider<AgentFeedbackRepository> storeProvider,
             IdGenerator ids,
             ObjectProvider<OperationAuditService> auditProvider,
+            AgentOperationMetrics metrics,
             @Value("${foodmate.agent.feedback.enabled:true}") boolean enabled,
             @Value("${foodmate.agent.feedback.comment-max-length:1000}") int commentMaxLength,
             @Value("${foodmate.agent.feedback.audit-high-risk-enabled:true}")
@@ -57,6 +60,7 @@ public class AgentFeedbackServiceImpl implements AgentFeedbackService {
         this.store = storeProvider.getIfAvailable();
         this.ids = ids;
         this.audit = auditProvider == null ? null : auditProvider.getIfAvailable();
+        this.metrics = metrics;
         this.enabled = enabled;
         this.commentMaxLength = commentMaxLength;
         this.highRiskAuditEnabled = highRiskAuditEnabled;
@@ -149,6 +153,7 @@ public class AgentFeedbackServiceImpl implements AgentFeedbackService {
                                             ? "high"
                                             : "normal"));
         }
+        if (metrics != null) metrics.feedbackOutcome(validated.helpful(), validated.highRisk());
         return new FeedbackResult(
                 feedbackId,
                 userId,

@@ -3101,3 +3101,17 @@
 | Compose | `docker compose --env-file .env -f docker/compose.yml config --quiet` 通过。 |
 | 数据与费用边界 | 未修改数据库、Docker 数据卷或业务数据；未发起真实付费 Chat、Embedding、SQL Agent 请求，按用户授权继续跳过。 |
 | 后续边界 | 指标后端面板和告警阈值、生产 provider 质量基线、长稳/跨节点容量、价格/账单对账和正式发布验收仍需单独完成。 |
+
+## D214 结构化用户反馈质量观测（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(runtime): 纳入用户反馈质量指标` |
+| 代码范围 | `AgentOperationMetrics` 新增 `foodmate.agent.eval.feedback` Counter；`AgentFeedbackServiceImpl` 在新反馈事实成功插入并完成成功审计后记录反馈质量指标；反馈 API、数据库结构、幂等和审计脱敏边界保持不变。 |
+| 指标标签 | `result` 固定为 `helpful/unhelpful`；`risk` 固定为 `normal/high`；不包含用户、Run、Session、消息、评论、原因正文或模型调用 ID。 |
+| 计数边界 | 首次插入成功计数一次；相同幂等键重放、并发插入后复用既有事实、参数冲突、已提交反馈和持久化失败不新增计数。 |
+| 定向验证 | `AgentOperationMetricsTest` `5/5`、`AgentFeedbackServiceImplTest` `4/4`，合计 `9/9` 通过；覆盖固定标签、正常创建计数和幂等重放不重复计数。 |
+| 受影响模块全量测试 | `mvnw.cmd -B -ntp -pl foodmate-application -am test` 通过：Shared `15/15`、Application `361/361`，Failures `0`、Errors `0`、Skipped `0`。 |
+| 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `361`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 通过。 |
+| 数据与费用边界 | 未新增数据库迁移、未修改业务数据或 Docker 数据卷；未发起真实付费 Chat、Embedding、SQL Agent 请求，按当前授权继续跳过。 |
+| 后续边界 | 本轮只把结构化反馈信号纳入 Micrometer 观测；统一指标后端、人工 reviewed calibration、通过率/降级率/失败率 P95/P99 告警、价格核准、账单抽样对账、生产长稳和跨节点容量仍未完成。 |

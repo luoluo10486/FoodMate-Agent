@@ -7,8 +7,11 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import com.foodmate.application.common.service.AgentOperationMetrics;
 import com.foodmate.application.common.service.OperationAuditService;
 import com.foodmate.application.runtime.port.out.AgentFeedbackRepository;
 import com.foodmate.application.runtime.service.AgentFeedbackService;
@@ -26,12 +29,13 @@ class AgentFeedbackServiceImplTest {
     void submitsStructuredFeedbackAndAuditsOnlySafeMetadata() {
         AgentFeedbackRepository store = mock(AgentFeedbackRepository.class);
         OperationAuditService audit = mock(OperationAuditService.class);
+        AgentOperationMetrics metrics = mock(AgentOperationMetrics.class);
         when(store.target(7L, 42L, 99L))
                 .thenReturn(
                         new AgentFeedbackRepository.FeedbackTarget(
                                 42L, 99L, "trace-1", "eval-1", "route-2", "prompt-3", "rubric-4"));
         when(store.insert(any())).thenReturn(1);
-        AgentFeedbackService service = service(store, audit);
+        AgentFeedbackService service = service(store, audit, metrics);
 
         var result =
                 service.submit(
@@ -58,6 +62,7 @@ class AgentFeedbackServiceImplTest {
                         metadata.capture());
         assertEquals("high", metadata.getValue().get("audit_priority"));
         assertEquals("1", metadata.getValue().get("reason_count"));
+        verify(metrics).feedbackOutcome(false, true);
     }
 
     @Test
@@ -93,12 +98,13 @@ class AgentFeedbackServiceImplTest {
     void persistenceFailureRecordsSafeAudit() {
         AgentFeedbackRepository store = mock(AgentFeedbackRepository.class);
         OperationAuditService audit = mock(OperationAuditService.class);
+        AgentOperationMetrics metrics = mock(AgentOperationMetrics.class);
         when(store.target(7L, 42L, 99L))
                 .thenReturn(
                         new AgentFeedbackRepository.FeedbackTarget(
                                 42L, 99L, "trace-1", null, null, null, null));
         doThrow(new IllegalStateException("database unavailable")).when(store).insert(any());
-        AgentFeedbackService service = service(store, audit);
+        AgentFeedbackService service = service(store, audit, metrics);
 
         assertThrows(
                 IllegalStateException.class,
@@ -121,18 +127,20 @@ class AgentFeedbackServiceImplTest {
                         eq(null),
                         eq(null),
                         any());
+        verifyNoInteractions(metrics);
     }
 
     @Test
     void replaysSameIdempotencyKeyWithoutWritingAgain() {
         AgentFeedbackRepository store = mock(AgentFeedbackRepository.class);
         OperationAuditService audit = mock(OperationAuditService.class);
+        AgentOperationMetrics metrics = mock(AgentOperationMetrics.class);
         when(store.target(7L, 42L, 99L))
                 .thenReturn(
                         new AgentFeedbackRepository.FeedbackTarget(
                                 42L, 99L, "trace-1", null, null, null, null));
         when(store.insert(any())).thenReturn(1);
-        AgentFeedbackService service = service(store, audit);
+        AgentFeedbackService service = service(store, audit, metrics);
 
         var created =
                 service.submit(
@@ -171,12 +179,21 @@ class AgentFeedbackServiceImplTest {
         assertEquals(previous.highRisk(), result.highRisk());
         assertEquals(previous.idempotencyKey(), result.idempotencyKey());
         assertEquals(previous.parametersDigest(), result.parametersDigest());
+        verify(metrics).feedbackOutcome(true, false);
+        verifyNoMoreInteractions(metrics);
     }
 
     private static AgentFeedbackService service(
             AgentFeedbackRepository store, OperationAuditService audit) {
+        return service(store, audit, mock(AgentOperationMetrics.class));
+    }
+
+    private static AgentFeedbackService service(
+            AgentFeedbackRepository store,
+            OperationAuditService audit,
+            AgentOperationMetrics metrics) {
         return new AgentFeedbackServiceImpl(
-                provider(store), () -> 100L, provider(audit), true, 1000, true);
+                provider(store), () -> 100L, provider(audit), metrics, true, 1000, true);
     }
 
     @SuppressWarnings("unchecked")
