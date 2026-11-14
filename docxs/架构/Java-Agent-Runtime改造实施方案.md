@@ -44,6 +44,7 @@
 - 前端与 SQL 运维入口 Java-only 收口（2026-11-14，提交 `3c6b9eeb`）：Vite 开发代理注释改为 Java API 与双 JVM 端口边界，SQL 执行说明将公共知识索引维护职责明确归于 Java Worker；当前开发、联调和运维入口不再按 RocketMQ Proxy 或 Python SDK 说明操作。
 - HTTP 兼容地址 fail-closed 收口（2026-11-14，提交 `2db1487b`）：`transport=http` 现在必须同时提供 `foodmate.runtime.agent-base-url`，并在启动期校验绝对 `http/https` 地址、主机和无用户信息；`local-stub` 明确使用本地地址，避免兼容配置合法但客户端 Bean 未装配。Java 内存/Milvus 向量索引标记为主端口实现，HTTP 知识搜索客户端只保留兼容候选，避免同一进程出现端口歧义。新增 M03 配置契约测试覆盖缺失、非法、合法和凭据型地址；RocketMQ 正式通道与默认关闭兼容入口不变。
 - HTTP 兼容配置类显式装配（2026-11-14，提交 `fedd07f8`）：`RuntimeClientConfiguration` 整体仅在 `foodmate.runtime.transport=http` 时装配，遗留 `agent-base-url` 环境变量不会在 RocketMQ 正式通道下重新激活 HTTP Gateway/知识客户端；新增类级条件契约测试，继续保持 HTTP 客户端方法缺省不匹配。
+- HTTP 兼容装配上下文门禁（2026-11-14）：使用 Spring `ApplicationContextRunner` 验证正式 `rocketmq` 携带遗留 `agent-base-url` 时不注册 HTTP Runtime、Gateway 和 Knowledge Search Bean，同时验证显式 `transport=http` 仍能装配三类兼容客户端。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1187,7 +1188,7 @@ git diff --check
 .\\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
 .\\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am '-Dtest=MavenModuleBoundaryTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
 $env:JAVA_HOME='C:\\Program Files\\Microsoft\\jdk-21.0.9.10-hotspot'
-.\\mvnw.cmd -B -ntp verify -Palibaba-code-style
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
 git diff --check
 ```
 
@@ -2104,3 +2105,23 @@ git diff --check
 ```
 
 真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收继续按当前授权跳过；本轮不修改数据库、Docker 数据卷或业务数据。
+
+## 73. Java Runtime HTTP 兼容装配上下文门禁（2026-11-14）
+
+本轮把第 72 阶段的注解级契约扩展为 Spring 上下文级契约，验证配置条件在实际 Bean 装配阶段仍保持 Java-only 边界：
+
+- `RuntimeTransportConfigurationTest` 使用 `ApplicationContextRunner` 加载 `RuntimeClientConfiguration`，在 `foodmate.runtime.transport=rocketmq` 且遗留 `agent-base-url` 存在时断言 `RuntimeClientPort`、`RuntimeGatewayPort` 和 `KnowledgeSearchPort` 均未注册。
+- 同一测试以显式 `foodmate.runtime.transport=http` 验证三个兼容客户端 Bean 均能单例装配，保留兼容契约测试和人工回滚窗口能力。
+- 原有反射契约继续锁定类级与方法级 `@ConditionalOnProperty`，防止后续删除或放宽条件。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am "-Dtest=RuntimeTransportConfigurationTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+定向测试 `RuntimeTransportConfigurationTest` 为 `5/5`；完整门禁 Shared `15`、Application `367`、Infrastructure `155`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `88`（跳过 `43` 个环境依赖测试）通过，Spotless、Alibaba Checkstyle、ArchUnit 通过。真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收继续按当前授权跳过；本轮不修改数据库、Docker 数据卷或业务数据。

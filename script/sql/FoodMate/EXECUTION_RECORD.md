@@ -3445,6 +3445,16 @@
 | 定向验证 | `M03ConfigurationValidatorTest` 和 `FoodMateApplicationTest` 通过，覆盖缺失、非法协议、合法地址和凭据地址；配置校验不发起网络请求。 |
 | 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style`、Spotless、Alibaba Checkstyle、ArchUnit、Compose 配置检查和 `git diff --check` 均通过。 |
 | 数据与外部门禁 | 未修改数据库、Docker 数据卷或业务数据；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按授权继续跳过。 |
+
+## D244 Java Runtime HTTP 兼容装配上下文门禁（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `test(config): 增加HTTP兼容装配上下文门禁`；Spring 上下文契约、实施方案和本执行台账同步提交。 |
+| 代码范围 | `RuntimeTransportConfigurationTest` 新增 `ApplicationContextRunner` 场景：RocketMQ 携带遗留 `agent-base-url` 时不注册 HTTP Runtime/Gateway/Knowledge Search Bean；显式 HTTP 时三类兼容 Bean 正常装配。 |
+| 定向验证 | `RuntimeTransportConfigurationTest` `5/5` 通过，覆盖类级条件、方法级条件、RocketMQ 隔离和显式 HTTP 装配。 |
+| 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `155`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `88`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 通过。 |
+| 数据与外部门禁 | 未修改数据库、Docker 数据卷或业务数据；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按授权继续跳过。 |
 | 运维边界 | 正式 Compose 继续使用 RocketMQ；HTTP 仅作为显式兼容测试或人工回滚窗口，窗口结束后仍需关闭 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED` 并重建容器。 |
 
 ## D243 Java Runtime HTTP 兼容配置类显式装配（2026-11-14）
