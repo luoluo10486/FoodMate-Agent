@@ -20,7 +20,7 @@
 - 质量反馈审计阈值收敛（2026-11-14，提交 `910367ba`）：管理员运营审计报告新增 `agent_feedback` 质量窗口聚合，默认统计最近 60 分钟，允许配置范围为 1-10080 分钟；高风险反馈默认 1 条触发，不满意反馈默认 3 条触发，均拒绝非正数和超大值。报告新增 `quality_window_minutes`，检查项 `AGENT_FEEDBACK_QUALITY` 使用稳定原因码 `HIGH_RISK_FEEDBACK`、`UNHELPFUL_FEEDBACK_THRESHOLD`；只读查询过滤软删除事实，不新增表字段、不回填历史数据或改变反馈写入语义。
 - 统一指标暴露收敛（2026-11-14）：Bootstrap 增加 Micrometer Prometheus registry；`local` profile 默认暴露 `/actuator/metrics` 和 `/actuator/prometheus`，`prod` profile 默认只暴露 `health,info`，必须同时设置 `FOODMATE_MANAGEMENT_ENDPOINTS` 和 `FOODMATE_MANAGEMENT_PROMETHEUS_ENABLED=true` 才启用 Prometheus 抓取。生产启动校验拒绝 `*` 通配符暴露，部署文档要求通过网络 ACL 限制抓取来源；本轮不把本地端点当作生产监控平台、告警阈值或长稳容量证据。
 - 模型成本完整性审计收敛（2026-11-14，代码提交 `f1b56c80`）：管理员运营审计报告新增 `MODEL_COST_INTEGRITY` 只读检查，按成功/降级模型调用聚合 Token、价格版本、成本非空性、成本非负性和币种一致性；非 deterministic provider 必须具备可回溯价格版本，deterministic provider 保留本地零成本例外。模型用量持久化摘要同步保存成本币种，报告只返回计数、最早问题时间和稳定原因码，不读取 Prompt、请求/响应正文、授权上下文或密钥。未新增数据库字段、迁移或历史回填；真实付费 provider 门禁按当前授权跳过。
-- Prometheus 告警规则契约收敛（2026-11-14）：新增 `docker/prometheus/foodmate-agent-runtime-alerts.yml`，覆盖 Eval 失败/降级比例、Eval P95 延迟、固定标签队列深度和 Agent 操作失败比例；失败率带低流量保护，规则只使用既有低基数标签并保留 `for` 持续窗口。新增 `script/ops/prometheus-alert-rules.tests.ps1` 检查告警名称、指标、阈值、固定标签和敏感字段边界；Docker 与部署文档明确由外部 Prometheus 加载、生产 ACL 和 staging 校准要求。本轮不自动启动监控系统、不把本地规则检查视为生产告警或容量验收。
+- Prometheus 告警规则契约收敛（2026-11-14，代码提交 `210b9455`）：新增 `docker/prometheus/foodmate-agent-runtime-alerts.yml`，覆盖 Eval 失败/降级比例、Eval P95 延迟、固定标签队列深度和 Agent 操作失败比例；失败率带低流量保护，规则只使用既有低基数标签并保留 `for` 持续窗口。新增 `script/ops/prometheus-alert-rules.tests.ps1` 检查告警名称、指标、阈值、固定标签和敏感字段边界；Docker 与部署文档明确由外部 Prometheus 加载、生产 ACL 和 staging 校准要求。本轮不自动启动监控系统、不把本地规则检查视为生产告警或容量验收。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1662,7 +1662,7 @@ git diff --check
 
 定向测试 `12/12` 通过；全量 `verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置、前端 TypeScript 类型检查和 `git diff --check` 均通过。代码提交为 `f1b56c80`，本节和执行台账随后以独立文档提交同步。未新增数据库迁移、未回填历史用量、未修改 Docker 数据卷或业务数据，真实付费 Chat、Embedding、SQL Agent 请求按授权跳过。
 
-## 52. Prometheus 告警规则契约与部署文档收敛（2026-11-14）
+## 52. Prometheus 告警规则契约与部署文档收敛（2026-11-14，提交 `210b9455`）
 
 本轮把第 50 阶段的 Prometheus 指标出口推进到可交付的告警规则契约和部署操作说明，不宣称已完成生产监控平台接入：
 

@@ -3201,7 +3201,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `feat(ops): 增加Agent运行时告警规则契约`；方案文档、Docker 运维文档和部署回滚文档同步提交。 |
+| 提交说明 | `feat(ops): 增加Agent运行时告警规则契约`，代码提交 `210b9455`；方案文档、Docker 运维文档和部署回滚文档同步提交。 |
 | 代码范围 | 新增 `docker/prometheus/foodmate-agent-runtime-alerts.yml`，覆盖 Eval 失败/降级率、Eval P95、待处理队列深度和 Agent 操作失败率；新增 `script/ops/prometheus-alert-rules.tests.ps1` 静态契约检查，发现 `promtool` 时追加规则语法校验。 |
 | 告警口径 | 规则评估间隔 30 秒；失败率使用 10 分钟窗口和 `clamp_min(..., 0.1)` 低流量保护；阈值与 `for` 窗口固定在规则文件中，并使用 `severity=warning` 与固定 `signal` 标签。 |
 | 标签与安全边界 | 仅使用 `application`、`transport`、`operation`、`result`、`reason` 和固定告警标签；不包含 Run、用户、Session、模型调用 ID、Prompt 或异常正文；生产 Prometheus 抓取必须配合 Actuator 双开关和网络 ACL。 |
