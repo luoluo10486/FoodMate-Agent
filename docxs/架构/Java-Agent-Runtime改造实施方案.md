@@ -44,7 +44,7 @@
 - 前端与 SQL 运维入口 Java-only 收口（2026-11-14，提交 `3c6b9eeb`）：Vite 开发代理注释改为 Java API 与双 JVM 端口边界，SQL 执行说明将公共知识索引维护职责明确归于 Java Worker；当前开发、联调和运维入口不再按 RocketMQ Proxy 或 Python SDK 说明操作。
 - HTTP 兼容地址 fail-closed 收口（2026-11-14，提交 `2db1487b`）：`transport=http` 现在必须同时提供 `foodmate.runtime.agent-base-url`，并在启动期校验绝对 `http/https` 地址、主机和无用户信息；`local-stub` 明确使用本地地址，避免兼容配置合法但客户端 Bean 未装配。Java 内存/Milvus 向量索引标记为主端口实现，HTTP 知识搜索客户端只保留兼容候选，避免同一进程出现端口歧义。新增 M03 配置契约测试覆盖缺失、非法、合法和凭据型地址；RocketMQ 正式通道与默认关闭兼容入口不变。
 - HTTP 兼容配置类显式装配（2026-11-14，提交 `fedd07f8`）：`RuntimeClientConfiguration` 整体仅在 `foodmate.runtime.transport=http` 时装配，遗留 `agent-base-url` 环境变量不会在 RocketMQ 正式通道下重新激活 HTTP Gateway/知识客户端；新增类级条件契约测试，继续保持 HTTP 客户端方法缺省不匹配。
-- HTTP 兼容装配上下文门禁（2026-11-14）：使用 Spring `ApplicationContextRunner` 验证正式 `rocketmq` 携带遗留 `agent-base-url` 时不注册 HTTP Runtime、Gateway 和 Knowledge Search Bean，同时验证显式 `transport=http` 仍能装配三类兼容客户端。
+- HTTP 兼容装配上下文门禁（2026-11-14，提交 `397dc891`）：使用 Spring `ApplicationContextRunner` 验证正式 `rocketmq` 携带遗留 `agent-base-url` 时不注册 HTTP Runtime、Gateway 和 Knowledge Search Bean，同时验证显式 `transport=http` 仍能装配三类兼容客户端。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -2106,7 +2106,7 @@ git diff --check
 
 真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收继续按当前授权跳过；本轮不修改数据库、Docker 数据卷或业务数据。
 
-## 73. Java Runtime HTTP 兼容装配上下文门禁（2026-11-14）
+## 73. Java Runtime HTTP 兼容装配上下文门禁（2026-11-14，提交 `397dc891`）
 
 本轮把第 72 阶段的注解级契约扩展为 Spring 上下文级契约，验证配置条件在实际 Bean 装配阶段仍保持 Java-only 边界：
 
