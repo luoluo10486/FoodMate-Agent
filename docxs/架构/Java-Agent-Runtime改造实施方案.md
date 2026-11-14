@@ -39,6 +39,7 @@
 - Legacy HTTP 兼容入口显式开关（2026-11-14，提交 `cac303ac`）：`RuntimeGatewayController` 和 `RuntimeProposalController` 增加 `foodmate.runtime.legacy-http.enabled` 条件装配，Compose 与 `application.yml` 默认关闭；只有兼容契约测试或人工回滚窗口才允许显式设置 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=true`。RocketMQ 仍是默认业务通道，新增默认关闭守卫测试和兼容测试显式开关配置；全量 Java 门禁继续通过。
 - Java Runtime HTTP 兼容面统一收口（2026-11-14，提交 `c1d377ab`）：`JavaRuntimeController` 同样纳入 `foodmate.runtime.legacy-http.enabled` 条件装配，默认 Compose 不再注册三类 Runtime HTTP 兼容 Controller；V1 消息字段和 RocketMQ 主通道不变，默认关闭守卫测试扩展覆盖三类 Controller，Java-only 活跃契约注释同步移除 Python 运行时方向。
 - Java Runtime 默认传输配置统一收口（2026-11-14，提交 `eea00b22`）：正式 `application.yml` 的运行时传输默认值为 `rocketmq`；Bootstrap readiness、Runtime dispatch/DLQ、Knowledge outbox 和 Data Retention publisher 的 8 个 `@Value` 注入点同步以 `rocketmq` 作为缺省值，避免配置缺失时误走 HTTP 语义。`local-stub`、HTTP 兼容测试和取消测试仍显式使用 `http` 或 `disabled`，未改变显式配置行为。
+- 双 JVM 门禁默认传输收口（2026-11-14）：`m1-6-dual-jvm.ps1` 在未传入 `-IncludeAgentRun` 时显式使用 `foodmate.runtime.transport=disabled`，只有 AgentRun 多实例门禁才使用 RocketMQ；普通会话读取基线不再默认装配遗留 HTTP Runtime 客户端。契约测试锁定该分支，兼容 HTTP 仍只由显式 HTTP 测试/回滚窗口启用。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1227,6 +1228,7 @@ curl.exe -fsS http://localhost:8080/actuator/health/readiness
 本轮提交说明为 `test(ops): 增加双Java实例恢复门禁`，最终提交 ID 以 Git 历史为准。
 
 - `m1-6-dual-jvm.ps1` 默认行为保持为跨实例会话读取和单 JVM 重启回读；只有同时传入 `-EnableAdmission -IncludeAgentRun` 才开启 Redis admission 和 AgentRun 场景，避免普通读基线改变容量状态。
+- 普通会话读取基线显式使用 `foodmate.runtime.transport=disabled`；只有传入 `-IncludeAgentRun` 才切换为 RocketMQ，避免不涉及 Runtime 派发的测试隐式暴露兼容 HTTP 通道。
 - AgentRun 场景使用已初始化的 RocketMQ Topic/Consumer Group 和无副作用 `1 + 1` 提示，两个 JVM 分别创建一条 Run，等待两个 Run 进入 `completed`，强杀并重启 `18080` 后重新读取会话和 Run 终态；脚本拒绝接管外部占用端口，并等待自身 JVM 退出后再释放端口。
 - readiness 预检统一解析 UTF-8 响应体，新增 `m1-6-dual-jvm.tests.ps1` 对参数、RocketMQ 传输切换、admission 显式开关、终态断言、端口保护和数据破坏命令进行 AST/契约校验。
 

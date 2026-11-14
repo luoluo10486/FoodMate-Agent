@@ -104,7 +104,8 @@ function Start-Java([int]$port) {
     $resolvedJar = (Resolve-Path -LiteralPath $JarPath).Path
     $stdout = Join-Path $tempDir ("java-{0}.out.log" -f $port)
     $stderr = Join-Path $tempDir ("java-{0}.err.log" -f $port)
-    $runtimeTransport = if ($IncludeAgentRun) { "rocketmq" } else { "http" }
+    # 普通双 JVM 读取基线不需要 Runtime 派发，显式关闭兼容传输；AgentRun 门禁才启用 RocketMQ。
+    $runtimeTransport = if ($IncludeAgentRun) { "rocketmq" } else { "disabled" }
     $argumentList = @(
         "-jar", $resolvedJar,
         "--spring.profiles.active=local",

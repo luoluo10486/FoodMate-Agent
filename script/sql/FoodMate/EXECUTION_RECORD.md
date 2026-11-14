@@ -3406,3 +3406,13 @@
 | 证据修正 | 面试话术、组件职责、RAG 越权链路、M1-3/M2 计划、接口矩阵和 Agent 架构中的当前表述已改为 Java Runtime；D182 Python 测试结果保留为历史快照。 |
 | 验证 | `git diff --check` 和七个文档入口的边界关键词复核通过；未重复执行 Maven、Docker 或真实外部门禁，因为本轮没有 Java、Compose、数据库或脚本行为变化。 |
 | 数据与外部门禁 | 未修改数据库、Docker 数据卷或业务数据；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产治理、长稳容量和跨节点验收按授权继续跳过。 |
+
+## D239 双 JVM 门禁默认传输收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `test(ops): 收口双JVM默认传输`。 |
+| 代码范围 | `script/local/m1-6-dual-jvm.ps1` 未启用 `-IncludeAgentRun` 时显式设置 `foodmate.runtime.transport=disabled`；启用 AgentRun 时继续使用 RocketMQ。 |
+| 契约验证 | `script/local/m1-6-dual-jvm.tests.ps1` 同步锁定 `rocketmq/disabled` 分支；PowerShell AST 和契约检查通过。 |
+| 当前边界 | 普通会话读取基线不再默认装配遗留 HTTP Runtime 客户端；显式 HTTP 仍仅用于兼容契约测试或人工回滚窗口。 |
+| 验证范围 | 本轮仅修改门禁脚本、契约测试和实施台账，未启动双 JVM、未修改数据库或 Docker 数据卷，真实 provider/付费 SQL Agent/生产门禁继续按授权跳过。 |

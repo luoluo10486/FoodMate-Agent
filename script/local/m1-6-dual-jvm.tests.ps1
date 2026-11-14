@@ -23,7 +23,7 @@ foreach ($required in @(
         'function Wait-AgentRun',
         '--foodmate.runtime.admission.enabled=',
         '--foodmate.runtime.rocketmq.name-server=localhost:9876',
-        'runtimeTransport = if ($IncludeAgentRun) { "rocketmq" } else { "http" }',
+        'runtimeTransport = if ($IncludeAgentRun) { "rocketmq" } else { "disabled" }',
         'prompt = "1 + 1"',
         'AgentRun multi-instance probe did not complete on both JVMs',
         'session created on port',
