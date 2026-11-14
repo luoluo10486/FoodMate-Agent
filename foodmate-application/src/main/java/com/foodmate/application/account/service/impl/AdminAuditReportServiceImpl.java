@@ -4,6 +4,7 @@ import com.foodmate.application.account.port.out.AdminAuditReportRepository;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.DlqSummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.FeedbackQualitySummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.KnowledgeImportSummary;
+import com.foodmate.application.account.port.out.AdminAuditReportRepository.ModelCostIntegritySummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.OperationAuditSummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.OutboxSummary;
 import com.foodmate.application.account.service.AdminAuditReportService;
@@ -105,6 +106,7 @@ public class AdminAuditReportServiceImpl implements AdminAuditReportService {
         checks.add(knowledgeImportCheck(store.knowledgeImports()));
         checks.add(dlqCheck(store.dlq()));
         checks.add(feedbackQualityCheck(store.feedbackQuality(qualitySince)));
+        checks.add(modelCostIntegrityCheck(store.modelCostIntegrity()));
 
         String status =
                 checks.stream().anyMatch(check -> "attention".equals(check.status()))
@@ -177,6 +179,26 @@ public class AdminAuditReportServiceImpl implements AdminAuditReportService {
                 summary.highRiskCount(),
                 summary.unhelpfulCount(),
                 summary.oldestQualityAt(),
+                reasons);
+    }
+
+    private static Check modelCostIntegrityCheck(ModelCostIntegritySummary summary) {
+        List<String> reasons = new ArrayList<>();
+        if (summary.missingTokenCount() > 0) reasons.add("MISSING_MODEL_TOKENS");
+        if (summary.missingPriceCount() > 0) reasons.add("MISSING_MODEL_PRICE");
+        if (summary.missingCostCount() > 0) reasons.add("MISSING_MODEL_COST");
+        if (summary.invalidCostCount() > 0) reasons.add("INVALID_MODEL_COST");
+        if (summary.currencyMismatchCount() > 0) reasons.add("MODEL_CURRENCY_MISMATCH");
+        long incompleteCount =
+                summary.missingTokenCount()
+                        + summary.missingPriceCount()
+                        + summary.missingCostCount();
+        long invalidCount = summary.invalidCostCount() + summary.currencyMismatchCount();
+        return check(
+                "MODEL_COST_INTEGRITY",
+                incompleteCount,
+                invalidCount,
+                summary.oldestIssueAt(),
                 reasons);
     }
 

@@ -522,6 +522,7 @@ const auditReportCheckLabels: Record<string, string> = {
   AGENT_RUN_SSE_OUTBOX: 'Agent SSE 队列',
   KNOWLEDGE_IMPORT: '知识库导入',
   RUNTIME_DLQ: '运行 DLQ',
+  MODEL_COST_INTEGRITY: '模型成本完整性',
 };
 
 function formatAuditReportTime(value: string | null | undefined) {

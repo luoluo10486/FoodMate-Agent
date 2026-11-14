@@ -8,6 +8,7 @@ import com.foodmate.application.account.port.out.AdminAuditReportRepository;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.DlqSummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.FeedbackQualitySummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.KnowledgeImportSummary;
+import com.foodmate.application.account.port.out.AdminAuditReportRepository.ModelCostIntegritySummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.OperationAuditSummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.OutboxSummary;
 import com.foodmate.application.account.service.AdminAuditReportService;
@@ -36,6 +37,8 @@ class AdminAuditReportServiceImplTest {
         when(store.dlq()).thenReturn(new DlqSummary(0, 0, null));
         when(store.feedbackQuality(anyInstant()))
                 .thenReturn(new FeedbackQualitySummary(0, 0, null));
+        when(store.modelCostIntegrity())
+                .thenReturn(new ModelCostIntegritySummary(0, 0, 0, 0, 0, null));
     }
 
     @Test
@@ -43,7 +46,7 @@ class AdminAuditReportServiceImplTest {
         AdminAuditReportService.Report report = new AdminAuditReportServiceImpl(store).current();
 
         assertEquals("passed", report.status());
-        assertEquals(8, report.checks().size());
+        assertEquals(9, report.checks().size());
         assertEquals(
                 List.of(),
                 report.checks().stream().flatMap(check -> check.reasonCodes().stream()).toList());
@@ -92,6 +95,32 @@ class AdminAuditReportServiceImplTest {
                 List.of("HIGH_RISK_FEEDBACK", "UNHELPFUL_FEEDBACK_THRESHOLD"),
                 quality.reasonCodes());
         assertEquals(60, report.qualityWindowMinutes());
+    }
+
+    @Test
+    void returnsAttentionForModelCostIntegrityIssues() {
+        when(store.modelCostIntegrity())
+                .thenReturn(new ModelCostIntegritySummary(2, 1, 3, 1, 1, STALE_AT));
+
+        AdminAuditReportService.Report report = new AdminAuditReportServiceImpl(store).current();
+
+        AdminAuditReportService.Check cost =
+                report.checks().stream()
+                        .filter(check -> "MODEL_COST_INTEGRITY".equals(check.code()))
+                        .findFirst()
+                        .orElseThrow();
+        assertEquals("attention", cost.status());
+        assertEquals(6, cost.pendingCount());
+        assertEquals(2, cost.failedCount());
+        assertEquals(
+                List.of(
+                        "MISSING_MODEL_TOKENS",
+                        "MISSING_MODEL_PRICE",
+                        "MISSING_MODEL_COST",
+                        "INVALID_MODEL_COST",
+                        "MODEL_CURRENCY_MISMATCH"),
+                cost.reasonCodes());
+        assertEquals(STALE_AT, cost.oldestAt());
     }
 
     @Test

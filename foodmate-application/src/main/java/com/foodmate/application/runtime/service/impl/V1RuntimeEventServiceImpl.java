@@ -916,6 +916,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
         copyField(usage, payload, "price_version");
         copyField(usage, payload, "route_version");
         copyField(usage, payload, "budget_policy_version");
+        copyField(usage, payload.path("cost"), "currency");
         JsonNode amount = payload.path("cost").path("amount");
         store.insertUsage(
                 ids.nextId(),

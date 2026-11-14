@@ -3,6 +3,7 @@ package com.foodmate.infrastructure.persistence.account;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.DlqSummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.FeedbackQualitySummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.KnowledgeImportSummary;
+import com.foodmate.application.account.port.out.AdminAuditReportRepository.ModelCostIntegritySummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.OperationAuditSummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.OutboxSummary;
 import java.time.Instant;
@@ -80,4 +81,73 @@ public interface AdminAuditReportMapper {
                     + " (high_risk=TRUE OR helpful=FALSE) AND created_at>=#{since}) AS"
                     + " oldest_quality_at FROM agent_feedback WHERE is_deleted=FALSE")
     FeedbackQualitySummary feedbackQuality(@Param("since") Instant since);
+
+    @Select(
+            """
+            WITH candidates AS (
+                SELECT m.created_at,
+                       m.provider_code,
+                       m.model_name,
+                       m.price_version,
+                       m.cost_amount,
+                       m.usage_json,
+                       EXISTS (
+                           SELECT 1
+                           FROM model_price_versions p
+                           WHERE p.provider_code=m.provider_code
+                             AND p.model_name=m.model_name
+                             AND p.price_version=m.price_version
+                             AND p.is_deleted=FALSE
+                       ) AS price_exists,
+                       (
+                           SELECT p.currency
+                           FROM model_price_versions p
+                           WHERE p.provider_code=m.provider_code
+                             AND p.model_name=m.model_name
+                             AND p.price_version=m.price_version
+                             AND p.is_deleted=FALSE
+                           ORDER BY p.effective_at DESC
+                           LIMIT 1
+                       ) AS price_currency
+                FROM model_usage_logs m
+                WHERE m.is_deleted=FALSE
+                  AND m.status IN ('success','degraded')
+            ), issues AS (
+                SELECT created_at,
+                       (
+                           usage_json->>'input_tokens' IS NULL
+                           OR usage_json->>'input_tokens' !~ '^[0-9]+$'
+                           OR usage_json->>'output_tokens' IS NULL
+                           OR usage_json->>'output_tokens' !~ '^[0-9]+$'
+                           OR usage_json->>'total_tokens' IS NULL
+                           OR usage_json->>'total_tokens' !~ '^[0-9]+$'
+                       ) AS missing_tokens,
+                       (
+                           COALESCE(provider_code,'') <> 'deterministic'
+                           AND (
+                               NULLIF(BTRIM(price_version),'') IS NULL
+                               OR NOT price_exists
+                           )
+                       ) AS missing_price,
+                       cost_amount IS NULL AS missing_cost,
+                       cost_amount < 0 AS invalid_cost,
+                       (
+                           NULLIF(usage_json->>'currency','') IS NOT NULL
+                           AND price_currency IS NOT NULL
+                           AND usage_json->>'currency' <> price_currency
+                       ) AS currency_mismatch
+                FROM candidates
+            )
+            SELECT COUNT(*) FILTER (WHERE missing_tokens) AS missing_token_count,
+                   COUNT(*) FILTER (WHERE missing_price) AS missing_price_count,
+                   COUNT(*) FILTER (WHERE missing_cost) AS missing_cost_count,
+                   COUNT(*) FILTER (WHERE invalid_cost) AS invalid_cost_count,
+                   COUNT(*) FILTER (WHERE currency_mismatch) AS currency_mismatch_count,
+                   MIN(created_at) FILTER (
+                       WHERE missing_tokens OR missing_price OR missing_cost
+                          OR invalid_cost OR currency_mismatch
+                   ) AS oldest_issue_at
+            FROM issues
+            """)
+    ModelCostIntegritySummary modelCostIntegrity();
 }

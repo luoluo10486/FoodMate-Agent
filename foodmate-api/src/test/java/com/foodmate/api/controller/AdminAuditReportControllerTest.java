@@ -51,7 +51,14 @@ class AdminAuditReportControllerTest {
                                                 1,
                                                 2,
                                                 Instant.parse("2026-08-23T00:59:00Z"),
-                                                List.of("DLQ_NEEDS_ATTENTION")))));
+                                                List.of("DLQ_NEEDS_ATTENTION")),
+                                        new AdminAuditReportService.Check(
+                                                "MODEL_COST_INTEGRITY",
+                                                "attention",
+                                                3,
+                                                1,
+                                                Instant.parse("2026-08-23T00:58:00Z"),
+                                                List.of("MISSING_MODEL_COST")))));
 
         mvc.perform(
                         get("/api/admin/audit-reports/current")
@@ -64,6 +71,9 @@ class AdminAuditReportControllerTest {
                 .andExpect(jsonPath("$.data.quality_window_minutes", is(60)))
                 .andExpect(jsonPath("$.data.checks[0].code", is("RUNTIME_DLQ")))
                 .andExpect(jsonPath("$.data.checks[0].reason_codes[0]", is("DLQ_NEEDS_ATTENTION")))
+                .andExpect(jsonPath("$.data.checks[1].code", is("MODEL_COST_INTEGRITY")))
+                .andExpect(jsonPath("$.data.checks[1].pending_count", is(3)))
+                .andExpect(jsonPath("$.data.checks[1].reason_codes[0]", is("MISSING_MODEL_COST")))
                 .andExpect(jsonPath("$.data.checks[0].raw_payload_json").doesNotExist());
     }
 

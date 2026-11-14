@@ -3,6 +3,7 @@ package com.foodmate.infrastructure.persistence.runtime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.FeedbackQualitySummary;
+import com.foodmate.application.account.port.out.AdminAuditReportRepository.ModelCostIntegritySummary;
 import com.foodmate.application.account.port.out.AdminDashboardRepository;
 import com.foodmate.application.account.port.out.AdminManagementRepository;
 import com.foodmate.application.account.port.out.AdminOperationalQueryRepository;
@@ -376,6 +377,10 @@ public class LocalStubPersistenceConfig {
 
             public FeedbackQualitySummary feedbackQuality(java.time.Instant since) {
                 return new FeedbackQualitySummary(0, 0, null);
+            }
+
+            public ModelCostIntegritySummary modelCostIntegrity() {
+                return new ModelCostIntegritySummary(0, 0, 0, 0, 0, null);
             }
         };
     }

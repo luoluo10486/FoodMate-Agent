@@ -123,6 +123,7 @@ class V1ModelUsageAuditTest {
         assertEquals("route-v1", persisted.path("route_version").asText());
         assertEquals("price-v1", persisted.path("price_version").asText());
         assertEquals("budget-v1", persisted.path("budget_policy_version").asText());
+        assertEquals("CNY", persisted.path("currency").asText());
     }
 
     private static RuntimeEventRepository store() {

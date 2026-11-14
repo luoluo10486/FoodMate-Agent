@@ -20,6 +20,8 @@ public interface AdminAuditReportRepository {
 
     FeedbackQualitySummary feedbackQuality(Instant since);
 
+    ModelCostIntegritySummary modelCostIntegrity();
+
     record OperationAuditSummary(long pendingCount, long failedCount, Instant oldestPendingAt) {}
 
     record OutboxSummary(long staleCount, long failedCount, Instant oldestStaleAt) {}
@@ -30,4 +32,12 @@ public interface AdminAuditReportRepository {
 
     record FeedbackQualitySummary(
             long highRiskCount, long unhelpfulCount, Instant oldestQualityAt) {}
+
+    record ModelCostIntegritySummary(
+            long missingTokenCount,
+            long missingPriceCount,
+            long missingCostCount,
+            long invalidCostCount,
+            long currencyMismatchCount,
+            Instant oldestIssueAt) {}
 }
