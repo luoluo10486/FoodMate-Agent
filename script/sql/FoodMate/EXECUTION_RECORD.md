@@ -3328,3 +3328,15 @@
 | 完整门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
 | 数据与费用边界 | 未修改数据库、Docker 数据卷或业务数据；未发起真实 Chat/Embedding、付费 SQL Agent 请求，未执行在线 OWASP、生产 JWT/账单/人工校准、长稳容量或跨节点门禁。 |
 | 后续边界 | 本轮只统一 Java 缺少传输属性时的默认语义，不替代目标环境配置验收、真实 provider、生产治理或跨节点容量证据。 |
+
+## D232 Java Runtime HTTP 缺省装配收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(runtime): 禁止缺省回退HTTP传输`；代码、契约测试、实施方案和本执行台账同步提交。 |
+| 代码范围 | `RuntimeClientConfiguration.v1RuntimeClient` 的 `@ConditionalOnProperty` 明确设置 `matchIfMissing=false`；只有显式 `foodmate.runtime.transport=http` 才装配 HTTP Runtime 客户端，缺省配置不再隐式回退 HTTP。 |
+| 兼容边界 | 显式 `transport=http` 仍保留给兼容契约测试和人工回滚窗口；正式 Java-only Compose 继续使用 RocketMQ，未改变消息协议或业务状态机。 |
+| 定向验证 | `RuntimeTransportConfigurationTest` 通过，结果为 `1/1`；测试锁定条件名称、值和缺省不匹配规则。 |
+| 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `78`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
+| 外部门禁 | 真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按用户授权跳过；不把本地结果写成外部通过。 |
+| 数据边界 | 未修改数据库、Docker 数据卷或业务数据。 |

@@ -65,7 +65,7 @@ public class RuntimeClientConfiguration {
     @ConditionalOnProperty(
             name = "foodmate.runtime.transport",
             havingValue = "http",
-            matchIfMissing = true)
+            matchIfMissing = false)
     RuntimeClientPort v1RuntimeClient(
             @Value("${foodmate.runtime.agent-base-url}") URI baseUrl,
             @Value("${foodmate.runtime.service-jwt.enabled:false}") boolean jwtEnabled,

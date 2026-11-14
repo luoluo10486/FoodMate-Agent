@@ -25,6 +25,7 @@
 - Prometheus 告警规则契约收敛（2026-11-14，代码提交 `210b9455`）：新增 `docker/prometheus/foodmate-agent-runtime-alerts.yml`，覆盖 Eval 失败/降级比例、Eval P95 延迟、固定标签队列深度和 Agent 操作失败比例；失败率带低流量保护，规则只使用既有低基数标签并保留 `for` 持续窗口。新增 `script/ops/prometheus-alert-rules.tests.ps1` 检查告警名称、指标、阈值、固定标签和敏感字段边界；Docker 与部署文档明确由外部 Prometheus 加载、生产 ACL 和 staging 校准要求。本轮不自动启动监控系统、不把本地规则检查视为生产告警或容量验收。
 - 模型成本账单抽样对账契约收敛（2026-11-14，代码提交 `887f732b`）：新增 `script/ops/model-cost-billing-reconciliation.ps1` 只读入口和契约测试；结构化 CSV 按 provider/model/price_version/currency 与成功/降级模型用量聚合事实对比，检查成本缺失、币种差异、未匹配用量、价格版本和 `model.price.create` 成功审计证据。`-ValidateOnly` 只校验账单文件，真实查询默认拒绝 production/staging 数据库名并只通过 Docker PostgreSQL 执行 SELECT；任何差异返回 `attention` 和非零退出码。本轮不导入真实供应商账单、不修改数据库、不把本地空库结果写成对账完成。
 - JWT 重叠轮换预检收敛（2026-11-14，代码提交 `760c8097`）：`secret-rotation-check.ps1` 在启用 Service JWT 时强制检查签发私钥、当前 `RUNTIME_JAVA_KID` 和公钥配置；支持旧的 `RUNTIME_JAVA_PUBLIC_KEY` 单键兼容路径，`-RequireJwtOverlap` 则要求至少两把 `RUNTIME_JAVA_PUBLIC_KEYS` 公钥且当前 `kid` 在环中。新增失败分支和兼容路径契约测试，真实生产 Secret 替换、旧键撤销和回滚窗口仍需目标环境证据。
+- Java Runtime HTTP 缺省装配收口（2026-11-14）：`RuntimeClientConfiguration.v1RuntimeClient` 仅在显式设置 `foodmate.runtime.transport=http` 时装配，`matchIfMissing=false`，缺少传输属性时不再隐式回退 HTTP；新增 `RuntimeTransportConfigurationTest` 锁定该条件。显式 HTTP 仍保留给兼容测试和回滚窗口，正式 Java-only 链路继续使用 RocketMQ。
 
 - 知识 Worker 确定性门禁收敛（2026-11-14，代码提交 `400d5b38`）：`deterministic-knowledge-e2e.ps1` 在临时 MinIO readiness 后使用签名 PUT 创建隔离 bucket，并显式清空 Compose 环境可能继承的 Chat/Embedding provider 地址和密钥；契约测试锁定这些边界。`VectorBackend=memory` 完整执行已通过，40 个数据库迁移、上传/索引/Outbox/公开检索/禁用可见性/删除链路均通过，临时资源无清理错误，成本为 0。真实 provider、漏洞库和其他付费/外部门禁继续按授权跳过。
 - Milvus 确定性知识门禁复验（2026-11-14）：在现有 healthy Milvus 上使用唯一 collection `foodmate_knowledge_it_1aba8fb05b48` 完成同一 Java Knowledge Worker 上传、索引、公开检索、禁用可见性和删除清理闭环；40 个迁移、成本为 0、collection 清理和临时资源均无错误。该结果补齐本地 Milvus backend 证据，不替代真实 provider、生产容量或跨环境验收。
@@ -1889,3 +1890,25 @@ git diff --check
 验证结果：受影响模块测试和全量 Maven 门禁均通过；Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `77`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 和 Compose 配置校验通过。代码中不再存在 `foodmate.runtime.transport:http` 形式的 Java 缺省值。
 
 本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点验收；未修改数据库、Docker 数据卷或业务数据，按当前授权继续保留这些外部门禁边界。
+
+## 63. Java Runtime HTTP 缺省装配收口（2026-11-14）
+
+本轮修复 HTTP Runtime 客户端条件装配的缺省行为，消除配置缺失时对历史 HTTP 通道的隐式回退：
+
+- `RuntimeClientConfiguration.v1RuntimeClient` 的 `@ConditionalOnProperty` 明确设置 `matchIfMissing=false`；只有显式配置 `foodmate.runtime.transport=http` 时才创建 `V1HttpRuntimeClient`。
+- 未配置 `foodmate.runtime.transport` 时不再装配 HTTP Runtime 客户端，由正式 RocketMQ 配置承担 Java Runtime 业务派发；显式 `http` 仍可用于兼容契约测试和人工回滚窗口。
+- 新增 `RuntimeTransportConfigurationTest`，通过反射锁定条件名称、值及缺省不匹配规则，防止后续配置回退。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am "-Dtest=RuntimeTransportConfigurationTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+验证结果：`RuntimeTransportConfigurationTest` 为 `1/1` 通过；全量 Maven 门禁通过，Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `78`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 和 Compose 配置校验通过。
+
+本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点验收；按用户授权跳过，未修改数据库、Docker 数据卷或业务数据。
