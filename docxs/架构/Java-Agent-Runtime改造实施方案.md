@@ -25,16 +25,16 @@
 - Prometheus 告警规则契约收敛（2026-11-14，代码提交 `210b9455`）：新增 `docker/prometheus/foodmate-agent-runtime-alerts.yml`，覆盖 Eval 失败/降级比例、Eval P95 延迟、固定标签队列深度和 Agent 操作失败比例；失败率带低流量保护，规则只使用既有低基数标签并保留 `for` 持续窗口。新增 `script/ops/prometheus-alert-rules.tests.ps1` 检查告警名称、指标、阈值、固定标签和敏感字段边界；Docker 与部署文档明确由外部 Prometheus 加载、生产 ACL 和 staging 校准要求。本轮不自动启动监控系统、不把本地规则检查视为生产告警或容量验收。
 - 模型成本账单抽样对账契约收敛（2026-11-14，代码提交 `887f732b`）：新增 `script/ops/model-cost-billing-reconciliation.ps1` 只读入口和契约测试；结构化 CSV 按 provider/model/price_version/currency 与成功/降级模型用量聚合事实对比，检查成本缺失、币种差异、未匹配用量、价格版本和 `model.price.create` 成功审计证据。`-ValidateOnly` 只校验账单文件，真实查询默认拒绝 production/staging 数据库名并只通过 Docker PostgreSQL 执行 SELECT；任何差异返回 `attention` 和非零退出码。本轮不导入真实供应商账单、不修改数据库、不把本地空库结果写成对账完成。
 - JWT 重叠轮换预检收敛（2026-11-14，代码提交 `760c8097`）：`secret-rotation-check.ps1` 在启用 Service JWT 时强制检查签发私钥、当前 `RUNTIME_JAVA_KID` 和公钥配置；支持旧的 `RUNTIME_JAVA_PUBLIC_KEY` 单键兼容路径，`-RequireJwtOverlap` 则要求至少两把 `RUNTIME_JAVA_PUBLIC_KEYS` 公钥且当前 `kid` 在环中。新增失败分支和兼容路径契约测试，真实生产 Secret 替换、旧键撤销和回滚窗口仍需目标环境证据。
-- Java Runtime HTTP 缺省装配收口（2026-11-14）：`RuntimeClientConfiguration.v1RuntimeClient` 仅在显式设置 `foodmate.runtime.transport=http` 时装配，`matchIfMissing=false`，缺少传输属性时不再隐式回退 HTTP；新增 `RuntimeTransportConfigurationTest` 锁定该条件。显式 HTTP 仍保留给兼容测试和回滚窗口，正式 Java-only 链路继续使用 RocketMQ。
-- Java Runtime 传输配置 fail-closed 收口（2026-11-14）：`M03ConfigurationValidator` 只接受 `rocketmq`、`http` 和受控测试用 `disabled`，缺少属性按正式默认 `rocketmq` 处理，未知或大小写不一致的值直接拒绝启动，生产环境禁止 `disabled`；`RuntimeRocketMqConfiguration` 以 `matchIfMissing=true` 锁定 RocketMQ 缺省装配。
-- Java Runtime Outbox 默认传输迁移收口（2026-11-14）：新增人工迁移 V43，将 `runtime_dispatch_outbox.transport` 的新记录默认值从历史 HTTP 兼容值改为 `rocketmq`；只读 validation/rollback precheck 和脚本契约测试已补齐，既有传输事实不回写，迁移未在本轮执行。
+- Java Runtime HTTP 缺省装配收口（2026-11-14，提交 `728d3b93`）：`RuntimeClientConfiguration.v1RuntimeClient` 仅在显式设置 `foodmate.runtime.transport=http` 时装配，`matchIfMissing=false`，缺少传输属性时不再隐式回退 HTTP；新增 `RuntimeTransportConfigurationTest` 锁定该条件。显式 HTTP 仍保留给兼容测试和回滚窗口，正式 Java-only 链路继续使用 RocketMQ。
+- Java Runtime 传输配置 fail-closed 收口（2026-11-14，提交 `03be92c7`）：`M03ConfigurationValidator` 只接受 `rocketmq`、`http` 和受控测试用 `disabled`，缺少属性按正式默认 `rocketmq` 处理，未知或大小写不一致的值直接拒绝启动，生产环境禁止 `disabled`；`RuntimeRocketMqConfiguration` 以 `matchIfMissing=true` 锁定 RocketMQ 缺省装配。
+- Java Runtime Outbox 默认传输迁移收口（2026-11-14，提交 `2b320ab4`）：新增人工迁移 V43，将 `runtime_dispatch_outbox.transport` 的新记录默认值从历史 HTTP 兼容值改为 `rocketmq`；只读 validation/rollback precheck 和脚本契约测试已补齐，既有传输事实不回写，迁移未在本轮执行。
 
 - 知识 Worker 确定性门禁收敛（2026-11-14，代码提交 `400d5b38`）：`deterministic-knowledge-e2e.ps1` 在临时 MinIO readiness 后使用签名 PUT 创建隔离 bucket，并显式清空 Compose 环境可能继承的 Chat/Embedding provider 地址和密钥；契约测试锁定这些边界。`VectorBackend=memory` 完整执行已通过，40 个数据库迁移、上传/索引/Outbox/公开检索/禁用可见性/删除链路均通过，临时资源无清理错误，成本为 0。真实 provider、漏洞库和其他付费/外部门禁继续按授权跳过。
 - Milvus 确定性知识门禁复验（2026-11-14）：在现有 healthy Milvus 上使用唯一 collection `foodmate_knowledge_it_1aba8fb05b48` 完成同一 Java Knowledge Worker 上传、索引、公开检索、禁用可见性和删除清理闭环；40 个迁移、成本为 0、collection 清理和临时资源均无错误。该结果补齐本地 Milvus backend 证据，不替代真实 provider、生产容量或跨环境验收。
 - 全量 Java 门禁复验（2026-11-14）：在当前 `main` 工作区重新执行 `mvnw.cmd -B -ntp verify -Palibaba-code-style`，Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）全部通过；Spotless、Alibaba Checkstyle `0 violations` 和 ArchUnit 通过。该复验不包含真实 provider、付费 SQL Agent、在线 OWASP 漏洞库、生产长稳或跨节点验收，按当前授权继续保留为后续边界。
-- Legacy HTTP 兼容入口显式开关（2026-11-14）：`RuntimeGatewayController` 和 `RuntimeProposalController` 增加 `foodmate.runtime.legacy-http.enabled` 条件装配，Compose 与 `application.yml` 默认关闭；只有兼容契约测试或人工回滚窗口才允许显式设置 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=true`。RocketMQ 仍是默认业务通道，新增默认关闭守卫测试和兼容测试显式开关配置；全量 Java 门禁继续通过。
-- Java Runtime HTTP 兼容面统一收口（2026-11-14）：`JavaRuntimeController` 同样纳入 `foodmate.runtime.legacy-http.enabled` 条件装配，默认 Compose 不再注册三类 Runtime HTTP 兼容 Controller；V1 消息字段和 RocketMQ 主通道不变，默认关闭守卫测试扩展覆盖三类 Controller，Java-only 活跃契约注释同步移除 Python 运行时方向。
-- Java Runtime 默认传输配置统一收口（2026-11-14）：正式 `application.yml` 的运行时传输默认值为 `rocketmq`；Bootstrap readiness、Runtime dispatch/DLQ、Knowledge outbox 和 Data Retention publisher 的 8 个 `@Value` 注入点同步以 `rocketmq` 作为缺省值，避免配置缺失时误走 HTTP 语义。`local-stub`、HTTP 兼容测试和取消测试仍显式使用 `http` 或 `disabled`，未改变显式配置行为。
+- Legacy HTTP 兼容入口显式开关（2026-11-14，提交 `cac303ac`）：`RuntimeGatewayController` 和 `RuntimeProposalController` 增加 `foodmate.runtime.legacy-http.enabled` 条件装配，Compose 与 `application.yml` 默认关闭；只有兼容契约测试或人工回滚窗口才允许显式设置 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=true`。RocketMQ 仍是默认业务通道，新增默认关闭守卫测试和兼容测试显式开关配置；全量 Java 门禁继续通过。
+- Java Runtime HTTP 兼容面统一收口（2026-11-14，提交 `c1d377ab`）：`JavaRuntimeController` 同样纳入 `foodmate.runtime.legacy-http.enabled` 条件装配，默认 Compose 不再注册三类 Runtime HTTP 兼容 Controller；V1 消息字段和 RocketMQ 主通道不变，默认关闭守卫测试扩展覆盖三类 Controller，Java-only 活跃契约注释同步移除 Python 运行时方向。
+- Java Runtime 默认传输配置统一收口（2026-11-14，提交 `eea00b22`）：正式 `application.yml` 的运行时传输默认值为 `rocketmq`；Bootstrap readiness、Runtime dispatch/DLQ、Knowledge outbox 和 Data Retention publisher 的 8 个 `@Value` 注入点同步以 `rocketmq` 作为缺省值，避免配置缺失时误走 HTTP 语义。`local-stub`、HTTP 兼容测试和取消测试仍显式使用 `http` 或 `disabled`，未改变显式配置行为。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1915,30 +1915,7 @@ git diff --check
 
 本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点验收；按用户授权跳过，未修改数据库、Docker 数据卷或业务数据。
 
-## 65. Java Runtime Outbox 默认传输迁移收口（2026-11-14）
-
-本轮修正历史 V6 迁移留下的 Outbox 列默认值，使数据库新记录与 Java-only 正式 RocketMQ 通道保持一致：
-
-- 新增 `script/sql/FoodMate/migration/V43__m1_4_rocketmq_transport_default.sql`，将 `runtime_dispatch_outbox.transport` 的列默认值改为 `rocketmq`；迁移只影响后续省略该列的新记录，不回写已有 HTTP/RocketMQ 传输事实。
-- 新增 `validation/V43__m1_4_rocketmq_transport_default_validation.sql`，只读检查列默认表达式和既有传输值；新增 `rollback/R43__m1_4_rocketmq_transport_default_precheck.sql`，只读统计仍处于发送状态且使用 RocketMQ 默认值的记录，回滚不自动执行。
-- `FlywayV43MigrationScriptTest` 锁定迁移不包含删除/清空操作，且 validation、rollback 均为只读配套；SQL 目录 README、迁移矩阵和变更说明同步更新到 V43。
-- 本轮不执行 V43 数据库迁移，不修改 PostgreSQL、Docker 数据卷或业务数据；目标环境仍需按备份、人工执行、validation 和台账流程落地。
-
-本轮验证命令：
-
-```powershell
-.\mvnw.cmd -B -ntp -pl foodmate-infra -am spotless:apply
-.\mvnw.cmd -B -ntp -pl foodmate-infra -am "-Dtest=FlywayV43MigrationScriptTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
-.\mvnw.cmd -B -ntp verify -Palibaba-code-style
-docker compose --env-file .env -f docker/compose.yml config --quiet
-git diff --check
-```
-
-验证结果：`FlywayV43MigrationScriptTest` 为 `2/2` 通过；全量 Maven 门禁通过，Shared `15`、Application `367`、Infrastructure `153`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `83`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 和 Compose 配置校验通过。
-
-本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点验收；按用户授权跳过，未执行 V43 迁移或修改业务数据。
-
-## 64. Java Runtime 传输配置 fail-closed 收口（2026-11-14）
+## 64. Java Runtime 传输配置 fail-closed 收口（2026-11-14，提交 `03be92c7`）
 
 本轮把 Runtime 传输配置从“依赖默认值和条件分支”收敛为启动期可验证的显式契约，避免未知值静默进入 HTTP 兼容路径：
 
@@ -1960,3 +1937,26 @@ git diff --check
 验证结果：定向测试 `10/10` 通过；全量 Maven 门禁通过，Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `83`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 和 Compose 配置校验通过。
 
 本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点验收；按用户授权跳过，未修改数据库、Docker 数据卷或业务数据。
+
+## 65. Java Runtime Outbox 默认传输迁移收口（2026-11-14，提交 `2b320ab4`）
+
+本轮修正历史 V6 迁移留下的 Outbox 列默认值，使数据库新记录与 Java-only 正式 RocketMQ 通道保持一致：
+
+- 新增 `script/sql/FoodMate/migration/V43__m1_4_rocketmq_transport_default.sql`，将 `runtime_dispatch_outbox.transport` 的列默认值改为 `rocketmq`；迁移只影响后续省略该列的新记录，不回写已有 HTTP/RocketMQ 传输事实。
+- 新增 `validation/V43__m1_4_rocketmq_transport_default_validation.sql`，只读检查列默认表达式和既有传输值；新增 `rollback/R43__m1_4_rocketmq_transport_default_precheck.sql`，只读统计仍处于发送状态且使用 RocketMQ 默认值的记录，回滚不自动执行。
+- `FlywayV43MigrationScriptTest` 锁定迁移不包含删除/清空操作，且 validation、rollback 均为只读配套；SQL 目录 README、迁移矩阵和变更说明同步更新到 V43。
+- 本轮不执行 V43 数据库迁移，不修改 PostgreSQL、Docker 数据卷或业务数据；目标环境仍需按备份、人工执行、validation 和台账流程落地。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-infra -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-infra -am "-Dtest=FlywayV43MigrationScriptTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+验证结果：`FlywayV43MigrationScriptTest` 为 `2/2` 通过；全量 Maven 门禁通过，Shared `15`、Application `367`、Infrastructure `153`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `83`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 和 Compose 配置校验通过。
+
+本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点验收；按用户授权跳过，未执行 V43 迁移或修改业务数据。

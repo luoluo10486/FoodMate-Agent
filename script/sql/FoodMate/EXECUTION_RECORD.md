@@ -3297,7 +3297,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `fix(runtime): 默认关闭兼容HTTP入口`；代码、配置、测试和文档在本轮统一提交。 |
+| 提交说明 | `cac303ac fix(runtime): 默认关闭兼容HTTP入口`；代码、配置、测试和文档在本轮统一提交。 |
 | 代码范围 | `RuntimeGatewayController`、`RuntimeProposalController` 增加 `foodmate.runtime.legacy-http.enabled` 条件装配；`application.yml`、Compose 和 `.env.example` 默认关闭 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED`。 |
 | 兼容测试 | `RuntimeGatewayControllerTest` 和 `M15FoodLogWriterHttpE2ETest` 显式启用开关；新增 `RuntimeLegacyHttpGuardTest` 验证默认配置下两个 Controller 不注册。 |
 | 格式与完整验证 | `spotless:apply` 后，`mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `77`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations` 和 ArchUnit 通过。 |
@@ -3309,7 +3309,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `fix(runtime): 统一Java HTTP兼容开关`；Java Runtime 入口、契约注释、配置文档和执行台账同步提交。 |
+| 提交说明 | `c1d377ab fix(runtime): 统一Java HTTP兼容开关`；Java Runtime 入口、契约注释、配置文档和执行台账同步提交。 |
 | 代码范围 | `JavaRuntimeController` 与 `RuntimeGatewayController`、`RuntimeProposalController` 共用 `foodmate.runtime.legacy-http.enabled` 条件装配；默认 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=false`，RocketMQ 为正式业务通道。 |
 | 契约与注释 | V1 Runtime 公共契约 Javadoc 统一描述 Java 控制面、Java Runtime 与 Java Tool Gateway；Milvus 适配器注释改为兼容既有 collection 语义，未改变 JSON 字段、Schema 版本或序列化兼容性。 |
 | 默认关闭验证 | `RuntimeLegacyHttpGuardTest` 同时断言三类 Controller 在默认配置下均未注册；JavaRuntime、RuntimeGateway 兼容测试仍显式开启开关。定向测试共 `5/5` 通过。 |
@@ -3321,7 +3321,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `fix(runtime): 统一RocketMQ默认传输配置`（本轮提交）。 |
+| 提交说明 | `eea00b22 fix(runtime): 统一RocketMQ默认传输配置`。 |
 | 代码范围 | `FoodMateReadinessHealthIndicator`、`RuntimeDispatchPublisher`、`RuntimeDlqReplayPublisher`、`KnowledgeOutboxPublisher`、`DataRetentionTaskPublisher` 共 8 个 `@Value` 注入点的缺省传输值统一为 `rocketmq`。 |
 | 配置边界 | 正式 `application.yml` 和 Compose 继续使用 RocketMQ；`application-local-stub.yml`、HTTP 兼容测试和取消测试显式保留 `http` 或 `disabled`，显式配置行为不变。 |
 | 受影响模块验证 | `mvnw.cmd -B -ntp -pl foodmate-application,foodmate-bootstrap -am test` 通过：Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `77`（跳过 `43` 个环境依赖测试）。 |
@@ -3333,7 +3333,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `fix(runtime): 禁止缺省回退HTTP传输`；代码、契约测试、实施方案和本执行台账同步提交。 |
+| 提交说明 | `728d3b93 fix(runtime): 禁止缺省回退HTTP传输`；代码、契约测试、实施方案和本执行台账同步提交。 |
 | 代码范围 | `RuntimeClientConfiguration.v1RuntimeClient` 的 `@ConditionalOnProperty` 明确设置 `matchIfMissing=false`；只有显式 `foodmate.runtime.transport=http` 才装配 HTTP Runtime 客户端，缺省配置不再隐式回退 HTTP。 |
 | 兼容边界 | 显式 `transport=http` 仍保留给兼容契约测试和人工回滚窗口；正式 Java-only Compose 继续使用 RocketMQ，未改变消息协议或业务状态机。 |
 | 定向验证 | `RuntimeTransportConfigurationTest` 通过，结果为 `1/1`；测试锁定条件名称、值和缺省不匹配规则。 |
@@ -3345,7 +3345,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `fix(config): 收紧Runtime传输配置`；代码、契约测试、实施方案和本执行台账同步提交。 |
+| 提交说明 | `03be92c7 fix(config): 收紧Runtime传输配置`；代码、契约测试、实施方案和本执行台账同步提交。 |
 | 代码范围 | `M03ConfigurationValidator` 只接受小写 `rocketmq`、`http`、`disabled`；缺少属性按 `rocketmq` 处理，未知、空值和大小写不一致值拒绝启动，生产 profile 拒绝 `disabled`。 |
 | 条件装配 | `RuntimeRocketMqConfiguration` 设置 `matchIfMissing=true`；HTTP 客户端继续 `matchIfMissing=false`，缺省配置只选择正式 RocketMQ 通道。 |
 | 定向验证 | `M03ConfigurationValidatorTest` 与 `RuntimeTransportConfigurationTest` 共 `10/10` 通过，覆盖缺省、非法值、生产禁用和两条条件装配规则。 |
@@ -3357,7 +3357,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `fix(sql): 收口Runtime Outbox默认传输`；V43 迁移、只读配套脚本、契约测试、实施方案和 SQL 台账同步提交。 |
+| 提交说明 | `2b320ab4 fix(sql): 收口Runtime Outbox默认传输`；V43 迁移、只读配套脚本、契约测试、实施方案和 SQL 台账同步提交。 |
 | 代码范围 | 新增 `migration/V43__m1_4_rocketmq_transport_default.sql`，将 `runtime_dispatch_outbox.transport` 的新记录默认值改为 `rocketmq`；不回写已有传输事实。 |
 | SQL 配套 | 新增 `validation/V43__m1_4_rocketmq_transport_default_validation.sql` 与 `rollback/R43__m1_4_rocketmq_transport_default_precheck.sql`，均只读；README、迁移矩阵和 CHANGELOG 已登记 V43。 |
 | 定向验证 | `FlywayV43MigrationScriptTest` 通过，结果为 `2/2`；覆盖默认值、中文注释、非破坏迁移和只读配套边界。 |
