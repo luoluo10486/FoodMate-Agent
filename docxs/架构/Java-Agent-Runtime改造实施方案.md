@@ -22,6 +22,7 @@
 - 模型成本完整性审计收敛（2026-11-14，代码提交 `f1b56c80`）：管理员运营审计报告新增 `MODEL_COST_INTEGRITY` 只读检查，按成功/降级模型调用聚合 Token、价格版本、成本非空性、成本非负性和币种一致性；非 deterministic provider 必须具备可回溯价格版本，deterministic provider 保留本地零成本例外。模型用量持久化摘要同步保存成本币种，报告只返回计数、最早问题时间和稳定原因码，不读取 Prompt、请求/响应正文、授权上下文或密钥。未新增数据库字段、迁移或历史回填；真实付费 provider 门禁按当前授权跳过。
 - Prometheus 告警规则契约收敛（2026-11-14，代码提交 `210b9455`）：新增 `docker/prometheus/foodmate-agent-runtime-alerts.yml`，覆盖 Eval 失败/降级比例、Eval P95 延迟、固定标签队列深度和 Agent 操作失败比例；失败率带低流量保护，规则只使用既有低基数标签并保留 `for` 持续窗口。新增 `script/ops/prometheus-alert-rules.tests.ps1` 检查告警名称、指标、阈值、固定标签和敏感字段边界；Docker 与部署文档明确由外部 Prometheus 加载、生产 ACL 和 staging 校准要求。本轮不自动启动监控系统、不把本地规则检查视为生产告警或容量验收。
 - 模型成本账单抽样对账契约收敛（2026-11-14，代码提交 `887f732b`）：新增 `script/ops/model-cost-billing-reconciliation.ps1` 只读入口和契约测试；结构化 CSV 按 provider/model/price_version/currency 与成功/降级模型用量聚合事实对比，检查成本缺失、币种差异、未匹配用量、价格版本和 `model.price.create` 成功审计证据。`-ValidateOnly` 只校验账单文件，真实查询默认拒绝 production/staging 数据库名并只通过 Docker PostgreSQL 执行 SELECT；任何差异返回 `attention` 和非零退出码。本轮不导入真实供应商账单、不修改数据库、不把本地空库结果写成对账完成。
+- JWT 重叠轮换预检收敛（2026-11-14）：`secret-rotation-check.ps1` 在启用 Service JWT 时强制检查签发私钥、当前 `RUNTIME_JAVA_KID` 和公钥配置；支持旧的 `RUNTIME_JAVA_PUBLIC_KEY` 单键兼容路径，`-RequireJwtOverlap` 则要求至少两把 `RUNTIME_JAVA_PUBLIC_KEYS` 公钥且当前 `kid` 在环中。新增失败分支和兼容路径契约测试，真实生产 Secret 替换、旧键撤销和回滚窗口仍需目标环境证据。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1699,3 +1700,22 @@ git diff --check
 ```
 
 契约测试通过；当前本地数据库的模型用量和价格表为空，未导入真实供应商账单，因此未执行出“对账通过”结论。真实账单授权、目标环境只读连接、人工价格核准、账单差异解释、生产长稳/跨节点容量和正式发布验收仍需目标环境证据。
+
+## 54. JWT 重叠轮换预检收敛（2026-11-14）
+
+本轮把 Service JWT 轮换从“公钥环格式可解析”推进到可阻断错误发布的配置预检，不读取或输出真实密钥：
+
+- `script/security/secret-rotation-check.ps1` 纳入 `RUNTIME_JAVA_PRIVATE_KEY`、单公钥兼容项和 legacy 公钥项的环境文件白名单；启用 `RUNTIME_SERVICE_JWT_ENABLED=true` 时，签发私钥、`RUNTIME_JAVA_KID` 和公钥配置缺一项即失败，当前 `kid` 必须精确存在于公钥环或兼容单键映射中。
+- `-RequireJwtOverlap` 作为发布前显式门禁，要求至少两把 Java 公钥并再次确认当前 `kid` 在环中；默认本地 JWT 关闭时仍只输出跳过，不把关闭状态当作轮换通过。
+- `secret-rotation-check.tests.ps1` 新增双键重叠正例、旧单公钥兼容正例，以及缺私钥、单键和未知当前 `kid` 的失败正例；测试 fixture 只使用占位字符串，不调用真实签名服务、不读取供应商 Secret。
+
+本轮验证命令：
+
+```powershell
+pwsh -NoProfile -File script/security/secret-rotation-check.tests.ps1
+pwsh -NoProfile -Command '$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile("script/security/secret-rotation-check.ps1",[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count -gt 0){$errors | ForEach-Object { $_.Message }; exit 1}; Write-Output "secret_rotation_ast=passed"'
+pwsh -NoProfile -File script/security/secret-rotation-check.ps1
+git diff --check
+```
+
+契约、PowerShell AST 和默认本地预检通过；当前本地 `RUNTIME_SERVICE_JWT_ENABLED=false`，因此真实重叠门禁未执行。生产 Secret 注入、旧键撤销、重叠窗口、回滚演练、依赖漏洞数据库扫描、长稳/跨节点容量和正式发布验收仍需目标环境证据。

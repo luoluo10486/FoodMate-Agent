@@ -3222,3 +3222,14 @@
 | 定向验证 | `pwsh -NoProfile -File script/ops/model-cost-billing-reconciliation.tests.ps1` 通过，覆盖合法 CSV、币种标准化、负金额拒绝、只读关键字和数据库表引用。 |
 | 数据与费用边界 | 当前本地模型治理表和用量事实为空，未导入真实供应商账单，未产生“对账通过”结论；未修改数据库、Docker 数据卷或业务数据，真实付费 Chat、Embedding、SQL Agent 请求按授权跳过。 |
 | 后续边界 | 真实账单获取与授权、目标环境只读连接、人工价格核准、差异解释、生产告警通知、长稳/跨节点容量和正式发布验收仍需单独证据。 |
+
+## D223 JWT 重叠轮换预检收敛（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(security): 收紧JWT重叠轮换预检`；方案文档和部署回滚文档同步提交。 |
+| 代码范围 | `secret-rotation-check.ps1` 增加 Service JWT 私钥、当前 `kid` 和公钥配置存在性检查，保留 `RUNTIME_JAVA_PUBLIC_KEY` 单键兼容；`-RequireJwtOverlap` 要求至少两把 Java 公钥并确认当前 `kid` 在环中；环境文件白名单补齐 Java/legacy 公钥项。 |
+| 失败边界 | Service JWT 开启但缺私钥、缺当前 `kid`、公钥环为空或当前 `kid` 不在环中时返回非零；轮换门禁开启时单键返回非零；JWT 关闭时默认只记录跳过。 |
+| 定向验证 | `secret-rotation-check.tests.ps1` 通过；覆盖双键重叠、旧单公钥兼容正例，以及缺私钥、单键和未知当前 `kid` 失败分支；PowerShell AST 通过；默认预检仅输出状态，不泄露 fixture 或本地密钥。 |
+| 数据与费用边界 | 未读取或替换真实生产 Secret，未执行旧键撤销、重叠 TTL、回滚窗口或真实 provider 请求；未修改数据库、Docker 数据卷或业务数据。 |
+| 后续边界 | 目标环境 Secret 注入、旧键撤销、JWT 重叠窗口和回滚演练、依赖漏洞数据库扫描、生产长稳/跨节点容量及正式发布验收仍需独立证据。 |

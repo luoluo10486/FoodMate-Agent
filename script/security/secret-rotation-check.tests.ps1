@@ -3,7 +3,10 @@ $ErrorActionPreference = "Stop"
 $target = Join-Path $PSScriptRoot "secret-rotation-check.ps1"
 $names = @(
     "RUNTIME_SERVICE_JWT_ENABLED",
+    "RUNTIME_JAVA_PRIVATE_KEY",
+    "RUNTIME_JAVA_PUBLIC_KEY",
     "RUNTIME_JAVA_PUBLIC_KEYS",
+    "RUNTIME_LEGACY_PUBLIC_KEY",
     "RUNTIME_LEGACY_PUBLIC_KEYS",
     "RUNTIME_JAVA_KID",
     "RUNTIME_LEGACY_KID",
@@ -29,7 +32,7 @@ $names = @(
     "FOODMATE_DOCKER_MODEL_PROVIDER_SILICONFLOW_API_KEY"
 )
 
-function Invoke-Preflight([hashtable]$Values) {
+function Invoke-Preflight([hashtable]$Values, [switch]$RequireJwtOverlap) {
     $old = @{}
     try {
         foreach ($name in $names) {
@@ -40,7 +43,11 @@ function Invoke-Preflight([hashtable]$Values) {
             [Environment]::SetEnvironmentVariable($entry.Key, [string]$entry.Value)
         }
         try {
-            $output = (& $target 2>&1 | Out-String)
+            if ($RequireJwtOverlap) {
+                $output = (& $target -RequireJwtOverlap 2>&1 | Out-String)
+            } else {
+                $output = (& $target 2>&1 | Out-String)
+            }
             $exitCode = $LASTEXITCODE
         }
         catch {
@@ -56,15 +63,19 @@ function Invoke-Preflight([hashtable]$Values) {
     }
 }
 
-function Assert-Failure([hashtable]$Values, [string]$ExpectedText) {
-    $result = Invoke-Preflight $Values
+function Assert-Failure(
+    [hashtable]$Values,
+    [string]$ExpectedText,
+    [switch]$RequireJwtOverlap
+) {
+    $result = Invoke-Preflight $Values -RequireJwtOverlap:$RequireJwtOverlap
     if ($result.ExitCode -eq 0 -or $result.Output -notmatch [regex]::Escape($ExpectedText)) {
         throw "Expected preflight failure '$ExpectedText', got exit=$($result.ExitCode)"
     }
 }
 
-function Assert-Success([hashtable]$Values) {
-    $result = Invoke-Preflight $Values
+function Assert-Success([hashtable]$Values, [switch]$RequireJwtOverlap) {
+    $result = Invoke-Preflight $Values -RequireJwtOverlap:$RequireJwtOverlap
     if ($result.ExitCode -ne 0 -or $result.Output -notmatch "secret_rotation_preflight=passed") {
         throw "Expected preflight success, got exit=$($result.ExitCode): $($result.Output)"
     }
@@ -151,6 +162,38 @@ $dockerReused["FOODMATE_DOCKER_RAG_EMBEDDING_API_KEY"] = ""
 $dockerReused["FOODMATE_DOCKER_MODEL_PROVIDER_SILICONFLOW_API_KEY"] = "chat-only-test-key"
 Assert-Failure $dockerReused "Docker RAG embedding API key is missing"
 Assert-Success $dockerCommon
+
+$jwtOverlap = @{
+    RUNTIME_SERVICE_JWT_ENABLED = "true"
+    RUNTIME_JAVA_PRIVATE_KEY = "private-key-fixture"
+    RUNTIME_JAVA_PUBLIC_KEYS = "java-old=old-public-fixture,java-current=current-public-fixture"
+    RUNTIME_JAVA_KID = "java-current"
+}
+Assert-Success $jwtOverlap -RequireJwtOverlap
+
+$jwtLegacy = @{
+    RUNTIME_SERVICE_JWT_ENABLED = "true"
+    RUNTIME_JAVA_PRIVATE_KEY = "private-key-fixture"
+    RUNTIME_JAVA_PUBLIC_KEY = "legacy-public-fixture"
+    RUNTIME_JAVA_KID = "java-current"
+}
+Assert-Success $jwtLegacy
+Assert-Failure $jwtLegacy "JWT overlap requires at least two Java public keys" -RequireJwtOverlap
+
+$jwtMissingPrivate = @{}
+$jwtOverlap.GetEnumerator() | ForEach-Object { $jwtMissingPrivate[$_.Key] = $_.Value }
+$jwtMissingPrivate["RUNTIME_JAVA_PRIVATE_KEY"] = ""
+Assert-Failure $jwtMissingPrivate "Java service JWT private key is missing"
+
+$jwtSingleKey = @{}
+$jwtOverlap.GetEnumerator() | ForEach-Object { $jwtSingleKey[$_.Key] = $_.Value }
+$jwtSingleKey["RUNTIME_JAVA_PUBLIC_KEYS"] = "java-current=current-public-fixture"
+Assert-Failure $jwtSingleKey "JWT overlap requires at least two Java public keys" -RequireJwtOverlap
+
+$jwtMissingCurrent = @{}
+$jwtOverlap.GetEnumerator() | ForEach-Object { $jwtMissingCurrent[$_.Key] = $_.Value }
+$jwtMissingCurrent["RUNTIME_JAVA_KID"] = "java-unknown"
+Assert-Failure $jwtMissingCurrent "RUNTIME_JAVA_KID is not present in its configured public key ring"
 
 $envFile = [IO.Path]::GetTempFileName()
 try {

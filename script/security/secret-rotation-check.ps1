@@ -11,7 +11,10 @@ $failures = [System.Collections.Generic.List[string]]::new()
 $skipped = [System.Collections.Generic.List[string]]::new()
 $environmentNames = @(
     "RUNTIME_SERVICE_JWT_ENABLED",
+    "RUNTIME_JAVA_PRIVATE_KEY",
+    "RUNTIME_JAVA_PUBLIC_KEY",
     "RUNTIME_JAVA_PUBLIC_KEYS",
+    "RUNTIME_LEGACY_PUBLIC_KEY",
     "RUNTIME_LEGACY_PUBLIC_KEYS",
     "RUNTIME_JAVA_KID",
     "RUNTIME_LEGACY_KID",
@@ -192,23 +195,33 @@ Push-Location $repoRoot
 try {
     $loadedEnvironmentNames = Import-EnvironmentFile $EnvFile
     $enabled = $env:RUNTIME_SERVICE_JWT_ENABLED -eq "true"
-    $javaRing = Get-KeyRing $env:RUNTIME_JAVA_PUBLIC_KEYS
+    $javaRingValue = Get-EnvironmentValue "RUNTIME_JAVA_PUBLIC_KEYS"
+    $javaRing = Get-KeyRing $javaRingValue
+    if ($null -eq $javaRing -and -not (Test-NonEmpty $javaRingValue)) {
+        $javaRing = @()
+    }
+    $javaLegacyPublicKey = Get-EnvironmentValue "RUNTIME_JAVA_PUBLIC_KEY"
+    if ($null -ne $javaRing -and $javaRing.Count -eq 0 -and (Test-NonEmpty $javaLegacyPublicKey)) {
+        $legacyKid = Get-EnvironmentValue "RUNTIME_JAVA_KID"
+        $javaRing = if (Test-NonEmpty $legacyKid) { @($legacyKid) } else { @("*") }
+    }
     $legacyRing = Get-KeyRing $env:RUNTIME_LEGACY_PUBLIC_KEYS
 
     if ($enabled) {
+        if (-not (Test-NonEmpty (Get-EnvironmentValue "RUNTIME_JAVA_PRIVATE_KEY"))) {
+            $failures.Add("Java service JWT private key is missing")
+        }
         if ($null -eq $javaRing) {
             $failures.Add("Java service JWT public key ring has invalid kid=key entries")
         } elseif ($javaRing.Count -eq 0) {
             $failures.Add("Java service JWT is enabled but its public key ring is empty")
         }
 
-        foreach ($pair in @(
-                @{ Name = "RUNTIME_JAVA_KID"; Ring = $javaRing }
-            )) {
-            $currentKid = [Environment]::GetEnvironmentVariable($pair.Name)
-            if ($pair.Ring -and $pair.Ring -notcontains $currentKid) {
-                $failures.Add("$($pair.Name) is not present in its configured public key ring")
-            }
+        $currentKid = Get-EnvironmentValue "RUNTIME_JAVA_KID"
+        if (-not (Test-NonEmpty $currentKid)) {
+            $failures.Add("RUNTIME_JAVA_KID is missing")
+        } elseif ($javaRing -and $javaRing -notcontains $currentKid) {
+            $failures.Add("RUNTIME_JAVA_KID is not present in its configured public key ring")
         }
     } else {
         $skipped.Add("service JWT rotation: RUNTIME_SERVICE_JWT_ENABLED is not true")
@@ -219,6 +232,9 @@ try {
             $failures.Add("JWT overlap was required while service JWT is disabled")
         } elseif ($null -eq $javaRing -or $javaRing.Count -lt 2) {
             $failures.Add("JWT overlap requires at least two Java public keys")
+        } elseif (-not (Test-NonEmpty (Get-EnvironmentValue "RUNTIME_JAVA_KID")) -or
+            $javaRing -notcontains (Get-EnvironmentValue "RUNTIME_JAVA_KID")) {
+            $failures.Add("JWT overlap requires the active RUNTIME_JAVA_KID in the public key ring")
         }
     }
 
