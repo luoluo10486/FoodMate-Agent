@@ -36,6 +36,24 @@ public final class JavaRuntimeCommandServiceImpl implements JavaRuntimeCommandSe
         this(publisherProvider, eventProvider, eventTopic, proposalTopic, null, false);
     }
 
+    public JavaRuntimeCommandServiceImpl(
+            ObjectProvider<MessagePublisherPort> publisherProvider,
+            ObjectProvider<V1RuntimeEventService> eventProvider,
+            String eventTopic,
+            String proposalTopic,
+            ObjectProvider<ModelInvocationService> modelProvider,
+            boolean modelEnabled) {
+        this(
+                publisherProvider,
+                eventProvider,
+                eventTopic,
+                proposalTopic,
+                modelProvider,
+                modelEnabled,
+                2048,
+                150);
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public JavaRuntimeCommandServiceImpl(
             ObjectProvider<MessagePublisherPort> publisherProvider,
@@ -45,7 +63,9 @@ public final class JavaRuntimeCommandServiceImpl implements JavaRuntimeCommandSe
             @Value("${foodmate.runtime.rocketmq.proposal-topic:foodmate-agent-proposal-v1}")
                     String proposalTopic,
             ObjectProvider<ModelInvocationService> modelProvider,
-            @Value("${foodmate.runtime.model.enabled:false}") boolean modelEnabled) {
+            @Value("${foodmate.runtime.model.enabled:false}") boolean modelEnabled,
+            @Value("${foodmate.runtime.stream.chunk-max-bytes:2048}") int streamChunkMaxBytes,
+            @Value("${foodmate.runtime.stream.chunk-interval-ms:150}") long streamChunkIntervalMs) {
         this.stateMachine =
                 new RuntimeStateMachine(
                         publisherProvider,
@@ -53,7 +73,9 @@ public final class JavaRuntimeCommandServiceImpl implements JavaRuntimeCommandSe
                         eventTopic,
                         proposalTopic,
                         modelProvider,
-                        modelEnabled);
+                        modelEnabled,
+                        streamChunkMaxBytes,
+                        streamChunkIntervalMs);
     }
 
     @Override

@@ -2,6 +2,7 @@ package com.foodmate.application.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -11,6 +12,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.foodmate.application.runtime.engine.RuntimeModelNodeService;
+import com.foodmate.application.runtime.engine.RuntimeStateMachine;
 import com.foodmate.application.runtime.model.DeterministicChatModelPort;
 import com.foodmate.application.runtime.model.ModelBudgetGuard;
 import com.foodmate.application.runtime.port.out.ChatModelPort;
@@ -26,6 +28,7 @@ import com.foodmate.shared.runtime.V1SkipCommand;
 import com.foodmate.shared.runtime.V1ToolProposal;
 import com.foodmate.shared.runtime.V1ToolResult;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -95,9 +98,41 @@ class RuntimeStateMachineTest {
                         "run.tool_finished",
                         "run.task_completed",
                         "run.eval_decided",
+                        "run.answer_stream",
                         "run.completed"),
                 eventTypes());
         assertEquals("计算结果：22.0", completed().path("payload").path("answer").asText());
+        assertEquals("计算结果：22.0", eventPayload("run.answer_stream").path("text").asText());
+    }
+
+    @Test
+    void answerChunksRespectUtf8ByteLimitWithoutSplittingCodePoints() {
+        List<String> chunks = RuntimeStateMachine.splitAnswer("营养".repeat(10), 8);
+
+        assertTrue(
+                chunks.stream()
+                        .allMatch(chunk -> chunk.getBytes(StandardCharsets.UTF_8).length <= 8));
+        assertEquals("营养", chunks.getFirst());
+        assertEquals("营养", chunks.getLast());
+        assertEquals("营养".repeat(10), String.join("", chunks));
+    }
+
+    @Test
+    void answerStreamConfigurationRejectsUnsafeValues() {
+        assertThrows(
+                IllegalArgumentException.class, () -> RuntimeStateMachine.splitAnswer("answer", 3));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        new RuntimeStateMachine(
+                                provider(null),
+                                provider(null),
+                                "event-topic",
+                                "proposal-topic",
+                                null,
+                                false,
+                                2048,
+                                -1));
     }
 
     @Test

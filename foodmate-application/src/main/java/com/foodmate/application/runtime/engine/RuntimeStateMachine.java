@@ -43,12 +43,19 @@ import org.springframework.beans.factory.ObjectProvider;
 public final class RuntimeStateMachine {
     private static final String SCHEMA_VERSION = "v1";
     private static final String SIMPLE_ANSWER = "已收到请求，Java Runtime 已完成基础处理。";
+    private static final int DEFAULT_STREAM_CHUNK_MAX_BYTES = 2048;
+    private static final long DEFAULT_STREAM_CHUNK_INTERVAL_MS = 150;
+    private static final int MIN_STREAM_CHUNK_MAX_BYTES = 4;
+    private static final int MAX_STREAM_CHUNK_MAX_BYTES = 262_144;
+    private static final long MAX_STREAM_CHUNK_INTERVAL_MS = 10_000;
 
     private final MessagePublisherPort publisher;
     private final V1RuntimeEventService eventService;
     private final String eventTopic;
     private final String proposalTopic;
     private final ObjectMapper mapper;
+    private final int streamChunkMaxBytes;
+    private final long streamChunkIntervalMs;
     private final RouterNode router = new RouterNode();
     private final PlannerNode planner = new PlannerNode();
     private final ContextAssemblerNode contextAssembler = new ContextAssemblerNode();
@@ -64,7 +71,15 @@ public final class RuntimeStateMachine {
             ObjectProvider<V1RuntimeEventService> eventProvider,
             String eventTopic,
             String proposalTopic) {
-        this(publisherProvider, eventProvider, eventTopic, proposalTopic, null, false);
+        this(
+                publisherProvider,
+                eventProvider,
+                eventTopic,
+                proposalTopic,
+                null,
+                false,
+                DEFAULT_STREAM_CHUNK_MAX_BYTES,
+                DEFAULT_STREAM_CHUNK_INTERVAL_MS);
     }
 
     public RuntimeStateMachine(
@@ -74,11 +89,34 @@ public final class RuntimeStateMachine {
             String proposalTopic,
             ObjectProvider<ModelInvocationService> modelProvider,
             boolean modelEnabled) {
+        this(
+                publisherProvider,
+                eventProvider,
+                eventTopic,
+                proposalTopic,
+                modelProvider,
+                modelEnabled,
+                DEFAULT_STREAM_CHUNK_MAX_BYTES,
+                DEFAULT_STREAM_CHUNK_INTERVAL_MS);
+    }
+
+    public RuntimeStateMachine(
+            ObjectProvider<MessagePublisherPort> publisherProvider,
+            ObjectProvider<V1RuntimeEventService> eventProvider,
+            String eventTopic,
+            String proposalTopic,
+            ObjectProvider<ModelInvocationService> modelProvider,
+            boolean modelEnabled,
+            int streamChunkMaxBytes,
+            long streamChunkIntervalMs) {
         this.publisher = publisherProvider == null ? null : publisherProvider.getIfAvailable();
         this.eventService = eventProvider == null ? null : eventProvider.getIfAvailable();
         this.eventTopic = eventTopic;
         this.proposalTopic = proposalTopic;
         this.mapper = new ObjectMapper().findAndRegisterModules();
+        validateStreamConfiguration(streamChunkMaxBytes, streamChunkIntervalMs);
+        this.streamChunkMaxBytes = streamChunkMaxBytes;
+        this.streamChunkIntervalMs = streamChunkIntervalMs;
         ModelInvocationService models =
                 modelEnabled && modelProvider != null ? modelProvider.getIfAvailable() : null;
         this.modelNodes = models == null ? null : new RuntimeModelNodeService(models);
@@ -432,7 +470,10 @@ public final class RuntimeStateMachine {
     private JavaRuntimeCommandService.Result finishCompleted(RuntimeExecutionContext context) {
         try {
             String answer = answer(context, null);
-            emit(context, "run.eval_decided", evalPayload(context));
+            ObjectNode evaluation = evalPayload(context);
+            emit(context, "run.eval_decided", evaluation);
+            if ("pass".equals(evaluation.path("eval_result").asText()))
+                emitAnswerStream(context, answer);
             emit(context, "run.completed", completedPayload(context, null, answer));
             return finish(context, "completed");
         } catch (RuntimeModelNodeService.NodeInvocationException failure) {
@@ -503,6 +544,10 @@ public final class RuntimeStateMachine {
             String answer = answer(context, null);
             emit(context, "run.routed", object().put("route", "deterministic-java-runtime"));
             emit(context, "run.context_assembled", contextAssembler.execute(context).value());
+            ObjectNode evaluation = evalPayload(context);
+            emit(context, "run.eval_decided", evaluation);
+            if ("pass".equals(evaluation.path("eval_result").asText()))
+                emitAnswerStream(context, answer);
             emit(
                     context,
                     "run.completed",
@@ -513,6 +558,64 @@ public final class RuntimeStateMachine {
         } catch (RuntimeModelNodeService.NodeInvocationException failure) {
             return failModelNode(context, failure);
         }
+    }
+
+    private void emitAnswerStream(RuntimeExecutionContext context, String answer) {
+        List<String> chunks = splitAnswer(answer, streamChunkMaxBytes);
+        for (int index = 0; index < chunks.size(); index++) {
+            emit(
+                    context,
+                    "run.answer_stream",
+                    object().put("text", chunks.get(index)).put("status", "validating"));
+            if (index + 1 < chunks.size() && streamChunkIntervalMs > 0) sleepBetweenChunks();
+        }
+    }
+
+    private void sleepBetweenChunks() {
+        try {
+            Thread.sleep(streamChunkIntervalMs);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(
+                    "RUNTIME_CANCELLED", "answer stream interrupted while awaiting next chunk");
+        }
+    }
+
+    /** 按 UTF-8 字节上限切分回答，保证不会拆分 Unicode code point。 */
+    public static List<String> splitAnswer(String answer, int maxBytes) {
+        validateStreamMaxBytes(maxBytes);
+        if (answer == null || answer.isEmpty()) return List.of();
+        List<String> chunks = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        int currentBytes = 0;
+        for (int offset = 0; offset < answer.length(); ) {
+            int codePoint = answer.codePointAt(offset);
+            int codePointBytes =
+                    new String(Character.toChars(codePoint))
+                            .getBytes(StandardCharsets.UTF_8)
+                            .length;
+            if (currentBytes > 0 && currentBytes + codePointBytes > maxBytes) {
+                chunks.add(current.toString());
+                current.setLength(0);
+                currentBytes = 0;
+            }
+            current.appendCodePoint(codePoint);
+            currentBytes += codePointBytes;
+            offset += Character.charCount(codePoint);
+        }
+        if (current.length() > 0) chunks.add(current.toString());
+        return List.copyOf(chunks);
+    }
+
+    private static void validateStreamConfiguration(int maxBytes, long intervalMs) {
+        validateStreamMaxBytes(maxBytes);
+        if (intervalMs < 0 || intervalMs > MAX_STREAM_CHUNK_INTERVAL_MS)
+            throw new IllegalArgumentException("invalid answer stream chunk interval");
+    }
+
+    private static void validateStreamMaxBytes(int maxBytes) {
+        if (maxBytes < MIN_STREAM_CHUNK_MAX_BYTES || maxBytes > MAX_STREAM_CHUNK_MAX_BYTES)
+            throw new IllegalArgumentException("invalid answer stream chunk size");
     }
 
     private JavaRuntimeCommandService.Result failModelNode(

@@ -3076,3 +3076,15 @@
 | 规范门禁 | `spotless:apply` 通过；全量 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。 |
 | 数据与费用边界 | 未修改数据库、Docker 数据卷或业务数据；未发起真实 Chat、Embedding、SQL Agent 请求。 |
 | 后续边界 | 真实生产 Secret 替换、JWT 重叠窗口、旧键撤销、供应商价格/账单对账、漏洞数据库扫描和长稳/跨节点门禁仍未完成。 |
+
+## D212 Java Runtime 回答分片契约收敛（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(runtime): 接入Java回答分片节流` |
+| 代码范围 | `RuntimeStateMachine` 在 Eval 通过后发布 `run.answer_stream`；按 UTF-8 code point 切片，默认上限 `2048` 字节、相邻分片默认等待 `150` 毫秒；Spring/Compose 配置映射已补齐。 |
+| 安全边界 | 分片字节上限限制为 `4..262144`，间隔限制为 `0..10000` 毫秒；Eval 非 `pass` 不发布候选正文；事件继续使用既有 `event_seq/event_id/request_hash`。 |
+| 定向验证 | `RuntimeStateMachineTest` `12/12`、`JavaRuntimeCommandServiceImplTest` `3/3` 通过；覆盖简单请求、工具完成、UTF-8 边界、非法配置和事件顺序。 |
+| 规范门禁 | `spotless:apply`、Compose 配置和全量 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 均通过：Shared `15`、Application `359`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。 |
+| 数据与费用边界 | 未修改数据库、Docker 数据卷或业务数据；未发起真实 Chat、Embedding、SQL Agent 请求。 |
+| 后续边界 | 生产长稳分片延迟、跨节点 SSE/MQ 容量、供应商价格/账单对账、漏洞数据库扫描和正式发布验收仍未完成。 |

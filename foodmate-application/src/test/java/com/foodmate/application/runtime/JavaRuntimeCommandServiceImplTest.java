@@ -49,9 +49,15 @@ class JavaRuntimeCommandServiceImplTest {
 
         assertEquals("completed", result.status());
         assertEquals(
-                List.of("run.accepted", "run.routed", "run.context_assembled", "run.completed"),
+                List.of(
+                        "run.accepted",
+                        "run.routed",
+                        "run.context_assembled",
+                        "run.eval_decided",
+                        "run.answer_stream",
+                        "run.completed"),
                 eventTypes());
-        assertEquals(List.of(1L, 2L, 3L, 4L), eventSequences());
+        assertEquals(List.of(1L, 2L, 3L, 4L, 5L, 6L), eventSequences());
         JsonNode completed = mapper.readTree(published.getLast().body());
         assertEquals("completed", completed.path("payload").path("status").asText());
     }

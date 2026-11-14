@@ -12,6 +12,7 @@
 - 当前状态文档收口（2026-11-13）：README、Docker 运维说明、项目路线图和总 TODO 的当前入口已同步为 Java-only、9 场景故障矩阵和 Java-only 安全门禁；迁移前 Python/LangGraph 内容保留为历史审计事实，并在入口处明确禁止作为新增实现依据。生产长稳、跨节点容量、价格对账、生产 Secret/JWT 轮换和漏洞数据库扫描仍保持未完成边界。
 - 取消可靠性收敛（2026-11-13）：取消请求的绝对 `deadline_at` 已纳入 Java application port、PostgreSQL V42 迁移和 Runtime cancel command；reconciler 按持久化 deadline 对账，重启或配置变化不会重新解释历史取消请求。V42 迁移脚本已新增，并已在本地 Docker PostgreSQL 按备份、临时恢复校验、迁移、validation 顺序落地；目标环境仍需按发布审批执行。
 - JWT 轮换配置一致性收敛（2026-11-14）：生产启动校验现在要求 `RUNTIME_JAVA_KID` 在非空 `RUNTIME_JAVA_PUBLIC_KEYS` 公钥环中存在；旧单公钥兼容路径保留。该门禁只证明配置 fail-closed 和本地新旧密钥重叠校验，真实生产 Secret 替换、重叠窗口和回滚演练仍未完成。
+- Java 回答分片收敛（2026-11-14）：Java Runtime 已在 Eval 决策后发布 `run.answer_stream`，按 UTF-8 code point 和 `FOODMATE_AGENT_STREAM_CHUNK_MAX_BYTES` 切片，并按 `FOODMATE_AGENT_STREAM_CHUNK_INTERVAL_MS` 等待相邻分片；非法范围启动失败。简单请求和工具结果完成路径统一执行该契约，Eval 非 pass 不发布候选正文。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1450,3 +1451,25 @@ git diff --check
 ```
 
 定向测试 `ServiceJwtTest` `3/3`、Bootstrap 配置校验与生产启动矩阵 `9/9` 通过；全量 `verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。真实生产 Secret 替换、JWT 重叠窗口、旧键撤销、供应商价格/账单对账、漏洞数据库扫描和长稳/跨节点门禁仍未由本轮完成。
+
+## 43. Java Runtime 回答分片契约收敛（2026-11-14）
+
+本轮提交说明：`feat(runtime): 接入Java回答分片节流`。
+
+本轮修复 Java-only Runtime 与现行 V1/ADR 契约之间的实现缺口：状态机此前只发布 `run.eval_decided` 和 `run.completed`，没有在 Eval 决策后发布 `run.answer_stream`。现在简单请求和工具结果完成路径都在 Eval 通过后按 UTF-8 code point 切片发布回答正文；Eval 为 `degrade` 时不发布候选正文，最终结果仍由 `run.completed` 承载。
+
+- `RuntimeStateMachine` 增加 `FOODMATE_AGENT_STREAM_CHUNK_MAX_BYTES`（默认 `2048`）和 `FOODMATE_AGENT_STREAM_CHUNK_INTERVAL_MS`（默认 `150`）的注入、范围校验和分片等待；分片范围分别限制为 `4..262144` 字节和 `0..10000` 毫秒。
+- `run.answer_stream` 的事件序列继续由现有 `event_seq`、`event_id` 和 `request_hash` 生成，避免为分片引入另一套消息身份；不会逐 Token 发布 RocketMQ 消息。
+- Spring 配置和 Compose 环境映射已补齐；新增 UTF-8 字节边界、非法配置和事件顺序测试。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-application -am '-Dtest=RuntimeStateMachineTest,JavaRuntimeCommandServiceImplTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+docker compose --env-file .env -f docker/compose.yml config --quiet
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+```
+
+定向测试 `RuntimeStateMachineTest` `12/12`、`JavaRuntimeCommandServiceImplTest` `3/3` 通过；受影响模块全量测试 shared `15`、application `359` 通过；全量 `verify -Palibaba-code-style` 通过：shared `15`、application `359`、infra `149`（跳过 `26` 个环境依赖测试）、api `100`、bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit、Compose 配置和 `git diff --check` 均通过。真实付费 Chat、Embedding、SQL Agent 请求未执行；生产长稳、跨节点容量、价格/账单对账和目标环境发布验收仍未由本轮完成。
