@@ -42,7 +42,7 @@ public interface AdminDashboardMapper {
     List<ToolRow> tools();
 
     @Select(
-            "SELECT provider_code AS provider,model_name AS model,scene,COALESCE((usage_json->>'total_tokens'),'0') AS tokens,cost_amount AS cost,latency_ms,status FROM model_usage_logs WHERE is_deleted=FALSE ORDER BY created_at DESC LIMIT 100")
+            "SELECT provider_code AS provider,model_name AS model,scene,COALESCE((usage_json->>'total_tokens'),'0') AS tokens,cost_amount AS cost,latency_ms,status,route_version AS routeVersion,price_version AS priceVersion,budget_policy_version AS budgetPolicyVersion,usage_json->>'eval_id' AS evalId,usage_json->>'prompt_version' AS promptVersion,usage_json->>'rubric_version' AS rubricVersion FROM model_usage_logs WHERE is_deleted=FALSE ORDER BY created_at DESC LIMIT 100")
     List<UsageRow> usage();
 
     @Select(

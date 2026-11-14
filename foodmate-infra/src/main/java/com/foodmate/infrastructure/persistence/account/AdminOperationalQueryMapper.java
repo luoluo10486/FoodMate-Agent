@@ -231,7 +231,11 @@ public interface AdminOperationalQueryMapper {
     @Select(
             "<script>SELECT provider_code AS provider,model_name AS"
                     + " model,scene,COALESCE((usage_json->>'total_tokens'),'0') AS"
-                    + " tokens,cost_amount AS cost,latency_ms,status FROM model_usage_logs WHERE"
+                    + " tokens,cost_amount AS cost,latency_ms,status,route_version AS routeVersion,"
+                    + "price_version AS priceVersion,budget_policy_version AS budgetPolicyVersion,"
+                    + "usage_json-&gt;&gt;'eval_id' AS evalId,usage_json-&gt;&gt;'prompt_version' AS"
+                    + " promptVersion,usage_json-&gt;&gt;'rubric_version' AS rubricVersion FROM"
+                    + " model_usage_logs WHERE"
                     + " is_deleted=FALSE<if test='q.text != null and q.text != &quot;&quot;'> AND"
                     + " (provider_code ILIKE CONCAT('%',#{q.text},'%') OR model_name ILIKE"
                     + " CONCAT('%',#{q.text},'%') OR scene ILIKE CONCAT('%',#{q.text},'%'))</if><if"

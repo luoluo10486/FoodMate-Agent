@@ -188,6 +188,42 @@ class AdminOperationalQueryServiceImplTest {
     }
 
     @Test
+    void mapsUsageModelVersionSnapshot() {
+        when(store.usage(any()))
+                .thenReturn(
+                        List.of(
+                                new AdminOperationalQueryRepository.UsageRow(
+                                        "cloud_primary",
+                                        "deepseek-v4",
+                                        "composer",
+                                        "42",
+                                        new BigDecimal("0.0012"),
+                                        120L,
+                                        "success",
+                                        "route-v2",
+                                        "price-v3",
+                                        "budget-v4",
+                                        "eval-1",
+                                        "prompt-v5",
+                                        "rubric-v6")));
+        when(store.countUsage(any())).thenReturn(1L);
+
+        var result =
+                service.query(
+                        "usage",
+                        new AdminOperationalQueryService.Request(
+                                1, 20, null, null, null, null, null));
+
+        var row = (AdminOperationalQueryService.Usage) result.items().getFirst();
+        assertEquals("route-v2", row.routeVersion());
+        assertEquals("price-v3", row.priceVersion());
+        assertEquals("budget-v4", row.budgetPolicyVersion());
+        assertEquals("eval-1", row.evalId());
+        assertEquals("prompt-v5", row.promptVersion());
+        assertEquals("rubric-v6", row.rubricVersion());
+    }
+
+    @Test
     void exposesDlqIdentityAndReconciliationWithoutPayload() {
         when(store.dlq(any()))
                 .thenReturn(

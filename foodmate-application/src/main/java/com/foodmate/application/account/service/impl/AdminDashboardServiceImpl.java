@@ -90,7 +90,13 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
                 row.tokens(),
                 row.cost(),
                 row.latencyMs(),
-                row.status());
+                row.status(),
+                row.routeVersion(),
+                row.priceVersion(),
+                row.budgetPolicyVersion(),
+                row.evalId(),
+                row.promptVersion(),
+                row.rubricVersion());
     }
 
     private static Knowledge knowledge(AdminDashboardRepository.KnowledgeRow row) {

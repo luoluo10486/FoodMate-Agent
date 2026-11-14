@@ -86,7 +86,13 @@ public record AdminDashboardResponse(
                                                 item.tokens(),
                                                 item.cost(),
                                                 item.latencyMs(),
-                                                item.status()))
+                                                item.status(),
+                                                item.routeVersion(),
+                                                item.priceVersion(),
+                                                item.budgetPolicyVersion(),
+                                                item.evalId(),
+                                                item.promptVersion(),
+                                                item.rubricVersion()))
                         .toList(),
                 value.knowledge().stream()
                         .map(
@@ -172,7 +178,13 @@ public record AdminDashboardResponse(
             String tokens,
             BigDecimal cost,
             Long latencyMs,
-            String status) {}
+            String status,
+            String routeVersion,
+            String priceVersion,
+            String budgetPolicyVersion,
+            String evalId,
+            String promptVersion,
+            String rubricVersion) {}
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Knowledge(

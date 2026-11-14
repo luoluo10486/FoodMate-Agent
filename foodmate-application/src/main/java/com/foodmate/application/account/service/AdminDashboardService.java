@@ -57,7 +57,13 @@ public interface AdminDashboardService {
             String tokens,
             BigDecimal cost,
             Long latencyMs,
-            String status) {}
+            String status,
+            String routeVersion,
+            String priceVersion,
+            String budgetPolicyVersion,
+            String evalId,
+            String promptVersion,
+            String rubricVersion) {}
 
     record Knowledge(
             Long documentId,

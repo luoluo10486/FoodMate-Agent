@@ -265,7 +265,13 @@ public class AdminOperationalQueryServiceImpl implements AdminOperationalQuerySe
                 row.tokens(),
                 row.cost(),
                 row.latencyMs(),
-                row.status());
+                row.status(),
+                row.routeVersion(),
+                row.priceVersion(),
+                row.budgetPolicyVersion(),
+                row.evalId(),
+                row.promptVersion(),
+                row.rubricVersion());
     }
 
     private Knowledge knowledge(AdminOperationalQueryRepository.KnowledgeRow row) {
