@@ -3141,3 +3141,17 @@
 | 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Bootstrap `75`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
 | 数据与费用边界 | 未新增数据库迁移、未回填历史用量、未修改业务数据或 Docker 数据卷；真实付费 Chat、Embedding、SQL Agent 请求按授权跳过。 |
 | 后续边界 | 统一指标后端、人工校准、质量告警阈值、价格核准、账单抽样对账、生产长稳、跨节点容量和正式发布验收仍需在目标环境单独完成。 |
+
+## D217 运营用量分页与概览版本审计（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(runtime): 完善模型版本审计查询`，提交 `c8e67b11`；文档同步提交随后完成。 |
+| 代码范围 | 运营审计分页和后台概览用量的 Repository、Service、MyBatis Mapper、Dashboard API 响应统一增加 `route_version`、`price_version`、`budget_policy_version`、`eval_id`、`prompt_version`、`rubric_version`；新增 application 映射测试和两组 Mapper SQL 契约测试。 |
+| 查询口径 | 结构化路由、价格、预算版本直接读取列；Eval、Prompt、rubric 版本从脱敏 `usage_json` 读取；历史记录缺失字段保持 `null`，列表排序、过滤、分页和汇总口径不变。 |
+| 安全边界 | 只返回版本标识、provider/model、token、成本、延迟和状态等既有摘要；不返回 Prompt 正文、授权上下文、API Key、用户标识；不新增数据库迁移或回填。 |
+| 定向验证 | `AdminOperationalQueryServiceImplTest` `12/12`、`AdminDashboardServiceImplTest` `1/1`、`AdminOperationalQueryMapperContractTest` `3/3`、`AdminDashboardMapperContractTest` `1/1` 通过。 |
+| 受影响模块全量测试 | `mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra,foodmate-api -am test` 通过：Shared `15/15`、Application `364/364`、Infrastructure `151/151`（跳过 `26` 个环境依赖测试）、API `100/100`。 |
+| 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Bootstrap `75`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
+| 数据与费用边界 | 未新增数据库迁移、未回填历史用量、未修改业务数据或 Docker 数据卷；真实付费 Chat、Embedding、SQL Agent 请求按用户要求跳过。 |
+| 后续边界 | 统一指标后端、人工校准、质量告警阈值、价格核准、账单抽样对账、生产长稳、跨节点容量和正式发布验收仍需在目标环境单独完成。 |

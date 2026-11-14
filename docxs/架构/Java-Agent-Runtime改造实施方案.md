@@ -1572,3 +1572,26 @@ git diff --check
 ```
 
 定向测试 `V1ModelUsageAuditTest` `3/3`、`ModelGovernanceAdminServiceImplTest` `4/4`、`ModelGovernanceAdminMapperContractTest` `1/1`、`ModelGovernanceControllerTest` `5/5` 通过。受影响模块全量测试 Shared `15/15`、Application `362/362`、Infrastructure `150/150`（跳过 `26` 个环境依赖测试）、API `100/100`；全量 `verify -Palibaba-code-style` 通过，Bootstrap `75`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。真实付费 Chat、Embedding、SQL Agent 请求按授权跳过；未新增数据库迁移、未回填历史数据、未修改 Docker 数据卷或业务数据。
+
+## 48. 完善运营用量版本审计查询（2026-11-14）
+
+本轮提交说明：`feat(runtime): 完善模型版本审计查询`，提交 `c8e67b11`。
+
+本轮将第 47 节的版本快照字段补齐到管理后台两条只读用量查询链：
+
+- `AdminOperationalQueryRepository.UsageRow`、`AdminOperationalQueryService.Usage` 和 `AdminDashboardRepository.UsageRow`、`AdminDashboardService.Usage` 统一返回 `route_version`、`price_version`、`budget_policy_version`、`eval_id`、`prompt_version`、`rubric_version` 六类版本快照。
+- `AdminOperationalQueryMapper` 的分页运营审计和 `AdminDashboardMapper` 的概览列表从结构化列及脱敏 `usage_json` 读取同名别名；应用层映射与 `AdminDashboardResponse` 保持字段顺序一致，API 直接序列化为 snake_case。
+- 历史用量没有版本值时继续返回 `null`；不新增数据库字段、不执行数据回填、不暴露 Prompt 正文、授权上下文、密钥或用户标识。
+- 新增分页用量服务映射、概览用量服务映射及两组 MyBatis SQL 契约测试，锁定六类版本字段的查询别名。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra,foodmate-api -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra,foodmate-api -am test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+验证结果：`AdminOperationalQueryServiceImplTest` `12/12`、`AdminDashboardServiceImplTest` `1/1`、`AdminOperationalQueryMapperContractTest` `3/3`、`AdminDashboardMapperContractTest` `1/1` 通过；受影响模块全量测试 Shared `15/15`、Application `364/364`、Infrastructure `151/151`（跳过 `26` 个环境依赖测试）、API `100/100`；全量 `verify -Palibaba-code-style` 通过，Bootstrap `75`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。真实付费 Chat、Embedding、SQL Agent 请求按用户要求跳过；未新增数据库迁移、未回填历史用量、未修改业务数据或 Docker 数据卷。
