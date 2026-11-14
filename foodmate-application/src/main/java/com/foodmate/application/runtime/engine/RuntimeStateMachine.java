@@ -48,6 +48,7 @@ public final class RuntimeStateMachine {
     private static final int MIN_STREAM_CHUNK_MAX_BYTES = 4;
     private static final int MAX_STREAM_CHUNK_MAX_BYTES = 262_144;
     private static final long MAX_STREAM_CHUNK_INTERVAL_MS = 10_000;
+    private static final String DEFAULT_EVAL_RUBRIC_VERSION = "foodmate-eval-rubric-v1";
 
     private final MessagePublisherPort publisher;
     private final V1RuntimeEventService eventService;
@@ -56,6 +57,7 @@ public final class RuntimeStateMachine {
     private final ObjectMapper mapper;
     private final int streamChunkMaxBytes;
     private final long streamChunkIntervalMs;
+    private final String evalRubricVersion;
     private final RouterNode router = new RouterNode();
     private final PlannerNode planner = new PlannerNode();
     private final ContextAssemblerNode contextAssembler = new ContextAssemblerNode();
@@ -79,7 +81,8 @@ public final class RuntimeStateMachine {
                 null,
                 false,
                 DEFAULT_STREAM_CHUNK_MAX_BYTES,
-                DEFAULT_STREAM_CHUNK_INTERVAL_MS);
+                DEFAULT_STREAM_CHUNK_INTERVAL_MS,
+                DEFAULT_EVAL_RUBRIC_VERSION);
     }
 
     public RuntimeStateMachine(
@@ -97,7 +100,8 @@ public final class RuntimeStateMachine {
                 modelProvider,
                 modelEnabled,
                 DEFAULT_STREAM_CHUNK_MAX_BYTES,
-                DEFAULT_STREAM_CHUNK_INTERVAL_MS);
+                DEFAULT_STREAM_CHUNK_INTERVAL_MS,
+                DEFAULT_EVAL_RUBRIC_VERSION);
     }
 
     public RuntimeStateMachine(
@@ -109,6 +113,28 @@ public final class RuntimeStateMachine {
             boolean modelEnabled,
             int streamChunkMaxBytes,
             long streamChunkIntervalMs) {
+        this(
+                publisherProvider,
+                eventProvider,
+                eventTopic,
+                proposalTopic,
+                modelProvider,
+                modelEnabled,
+                streamChunkMaxBytes,
+                streamChunkIntervalMs,
+                DEFAULT_EVAL_RUBRIC_VERSION);
+    }
+
+    public RuntimeStateMachine(
+            ObjectProvider<MessagePublisherPort> publisherProvider,
+            ObjectProvider<V1RuntimeEventService> eventProvider,
+            String eventTopic,
+            String proposalTopic,
+            ObjectProvider<ModelInvocationService> modelProvider,
+            boolean modelEnabled,
+            int streamChunkMaxBytes,
+            long streamChunkIntervalMs,
+            String evalRubricVersion) {
         this.publisher = publisherProvider == null ? null : publisherProvider.getIfAvailable();
         this.eventService = eventProvider == null ? null : eventProvider.getIfAvailable();
         this.eventTopic = eventTopic;
@@ -117,6 +143,7 @@ public final class RuntimeStateMachine {
         validateStreamConfiguration(streamChunkMaxBytes, streamChunkIntervalMs);
         this.streamChunkMaxBytes = streamChunkMaxBytes;
         this.streamChunkIntervalMs = streamChunkIntervalMs;
+        this.evalRubricVersion = requiredVersion(evalRubricVersion, "eval rubric version");
         ModelInvocationService models =
                 modelEnabled && modelProvider != null ? modelProvider.getIfAvailable() : null;
         this.modelNodes = models == null ? null : new RuntimeModelNodeService(models);
@@ -548,12 +575,12 @@ public final class RuntimeStateMachine {
             emit(context, "run.eval_decided", evaluation);
             if ("pass".equals(evaluation.path("eval_result").asText()))
                 emitAnswerStream(context, answer);
-            emit(
-                    context,
-                    "run.completed",
+            ObjectNode completed =
                     object().put("answer", answer)
                             .put("status", "completed")
-                            .put("result_type", "normal"));
+                            .put("result_type", "normal");
+            evaluationVersionPayload(completed, context);
+            emit(context, "run.completed", completed);
             return finish(context, "completed");
         } catch (RuntimeModelNodeService.NodeInvocationException failure) {
             return failModelNode(context, failure);
@@ -649,6 +676,7 @@ public final class RuntimeStateMachine {
         payload.put("latency_ms", latency(failure));
         payload.put("started_at", failure.startedAt().toString());
         payload.put("finished_at", failure.finishedAt().toString());
+        modelVersionPayload(payload, context, failure.node());
         payload.putNull("provider_request_id");
         if (failure.attempts().size() == 1)
             payload.put("provider_attempt_id", modelCallId + "-attempt-1");
@@ -830,6 +858,7 @@ public final class RuntimeStateMachine {
         payload.put("model_name", invocation.policy().modelName());
         payload.put("node", node);
         payload.put("status", "success");
+        modelVersionPayload(payload, context, node);
         payload.put("route_version", invocation.policy().routeVersion());
         payload.put("price_version", invocation.policy().priceVersion());
         payload.put("budget_policy_version", invocation.policy().budgetPolicyVersion());
@@ -858,6 +887,23 @@ public final class RuntimeStateMachine {
                                 value.put("total_tokens", attempt.usage().totalTokens());
                         });
         emit(context, "run.model_usage", payload);
+    }
+
+    private void modelVersionPayload(
+            ObjectNode payload, RuntimeExecutionContext context, String node) {
+        putIfPresent(payload, "prompt_version", promptVersion(context));
+        if ("eval".equals(node)) {
+            payload.put("eval_id", evalId(context));
+            payload.put("rubric_version", evalRubricVersion);
+        }
+        V1RunCommand.ModelSnapshot snapshot = context.command().runtimeOptions().modelSnapshot();
+        if (snapshot == null) return;
+        putIfPresent(payload, "route_version", snapshot.routeVersion());
+        putIfPresent(payload, "price_version", snapshot.priceVersion());
+        putIfPresent(payload, "budget_policy_version", snapshot.budgetPolicyVersion());
+        if (!payload.has("provider_code"))
+            putIfPresent(payload, "provider_code", snapshot.providerCode());
+        if (!payload.has("model_name")) putIfPresent(payload, "model_name", snapshot.modelName());
     }
 
     private int latency(ModelInvocationService.ChatInvocation invocation) {
@@ -955,6 +1001,7 @@ public final class RuntimeStateMachine {
         ObjectNode payload = object();
         payload.put("answer", answer == null ? answer(context, latest) : answer);
         payload.put("status", "completed");
+        evaluationVersionPayload(payload, context);
         long completed = context.taskStates().values().stream().filter("completed"::equals).count();
         long failed = context.taskStates().values().stream().filter("failed"::equals).count();
         long skipped = context.taskStates().values().stream().filter("skipped"::equals).count();
@@ -1030,7 +1077,38 @@ public final class RuntimeStateMachine {
                             .put("eval_reason", result.value().reason());
         }
         payload.put("latency_ms", elapsedMillis(startedAt));
+        evaluationVersionPayload(payload, context);
         return payload;
+    }
+
+    private void evaluationVersionPayload(ObjectNode payload, RuntimeExecutionContext context) {
+        payload.put("eval_id", evalId(context));
+        putIfPresent(payload, "prompt_version", promptVersion(context));
+        payload.put("rubric_version", evalRubricVersion);
+        V1RunCommand.ModelSnapshot snapshot = context.command().runtimeOptions().modelSnapshot();
+        if (snapshot == null) return;
+        putIfPresent(payload, "route_version", snapshot.routeVersion());
+        putIfPresent(payload, "price_version", snapshot.priceVersion());
+        putIfPresent(payload, "provider_code", snapshot.providerCode());
+        putIfPresent(payload, "model_name", snapshot.modelName());
+    }
+
+    private String evalId(RuntimeExecutionContext context) {
+        return "eval-"
+                + digest(
+                                context.command().dispatchId()
+                                        + ":"
+                                        + context.command().attempt()
+                                        + ":eval")
+                        .substring("sha256:".length());
+    }
+
+    private String promptVersion(RuntimeExecutionContext context) {
+        return context.command().runtimeOptions().promptSetVersion();
+    }
+
+    private static void putIfPresent(ObjectNode payload, String field, String value) {
+        if (value != null && !value.isBlank()) payload.put(field, value);
     }
 
     private int elapsedMillis(Instant startedAt) {
@@ -1083,6 +1161,11 @@ public final class RuntimeStateMachine {
 
     private static boolean blank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private static String requiredVersion(String value, String label) {
+        if (blank(value)) throw new IllegalArgumentException(label + " must not be blank");
+        return value.trim();
     }
 
     private static String digest(String value) {

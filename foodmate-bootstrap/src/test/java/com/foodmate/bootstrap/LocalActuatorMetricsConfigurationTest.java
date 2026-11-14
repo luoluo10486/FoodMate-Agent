@@ -50,6 +50,18 @@ class LocalActuatorMetricsConfigurationTest {
     }
 
     @Test
+    void runtimeEvalRubricVersionIsExplicitlyConfigurable() throws IOException {
+        List<PropertySource<?>> sources =
+                new YamlPropertySourceLoader()
+                        .load("application", new ClassPathResource("application.yml"));
+
+        assertThat(sources).isNotEmpty();
+        PropertySource<?> properties = sources.get(0);
+        assertThat(properties.getProperty("foodmate.runtime.eval.rubric-version"))
+                .isEqualTo("${FOODMATE_AGENT_EVAL_RUBRIC_VERSION:foodmate-eval-rubric-v1}");
+    }
+
+    @Test
     void uploadContainerLimitMatchesKnowledgeBatchContract() throws IOException {
         List<PropertySource<?>> sources =
                 new YamlPropertySourceLoader()

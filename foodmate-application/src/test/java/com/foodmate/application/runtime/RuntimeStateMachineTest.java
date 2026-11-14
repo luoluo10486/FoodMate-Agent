@@ -103,7 +103,13 @@ class RuntimeStateMachineTest {
                 eventTypes());
         assertEquals("计算结果：22.0", completed().path("payload").path("answer").asText());
         assertEquals("计算结果：22.0", eventPayload("run.answer_stream").path("text").asText());
-        assertTrue(eventPayload("run.eval_decided").path("latency_ms").isIntegralNumber());
+        JsonNode eval = eventPayload("run.eval_decided");
+        assertTrue(eval.path("latency_ms").isIntegralNumber());
+        assertEquals("prompt-v1", eval.path("prompt_version").asText());
+        assertEquals("foodmate-eval-rubric-v1", eval.path("rubric_version").asText());
+        assertEquals(
+                eval.path("eval_id").asText(),
+                completed().path("payload").path("eval_id").asText());
     }
 
     @Test
@@ -134,6 +140,19 @@ class RuntimeStateMachineTest {
                                 false,
                                 2048,
                                 -1));
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        new RuntimeStateMachine(
+                                provider(null),
+                                provider(null),
+                                "event-topic",
+                                "proposal-topic",
+                                null,
+                                false,
+                                2048,
+                                150,
+                                " "));
     }
 
     @Test
@@ -395,7 +414,8 @@ class RuntimeStateMachineTest {
                         "proposal-topic",
                         provider(models),
                         true);
-        V1RunCommand command = command("20 * 1.1", calculatorRequest("20 * 1.1"));
+        V1RunCommand command =
+                withModelSnapshot(command("20 * 1.1", calculatorRequest("20 * 1.1")));
 
         assertEquals("waiting_result", modeled.dispatch(command).status());
         V1ToolProposal proposal = proposals().getFirst();
@@ -416,6 +436,10 @@ class RuntimeStateMachineTest {
                         .findFirst()
                         .orElseThrow();
         assertEquals("planner", usage.path("payload").path("node").asText());
+        assertEquals("prompt-v1", usage.path("payload").path("prompt_version").asText());
+        assertEquals("route-v1", usage.path("payload").path("route_version").asText());
+        assertEquals("price-v1", usage.path("payload").path("price_version").asText());
+        assertEquals("stub-chat-v1", usage.path("payload").path("model_name").asText());
         assertTrue(!usage.path("payload").has("prompt"));
         assertEquals("已完成请求处理。", completed().path("payload").path("answer").asText());
     }
@@ -456,11 +480,16 @@ class RuntimeStateMachineTest {
                         provider(models),
                         true);
 
-        assertEquals("failed", modeled.dispatch(command("hello", null, 1)).status());
+        assertEquals(
+                "failed", modeled.dispatch(withModelSnapshot(command("hello", null, 1))).status());
         assertEquals(List.of("run.accepted", "run.model_usage", "run.failed"), eventTypes());
         JsonNode usage = eventPayload("run.model_usage");
         assertEquals("timeout", usage.path("status").asText());
         assertEquals("MODEL_TIMEOUT", usage.path("error_code").asText());
+        assertEquals("prompt-v1", usage.path("prompt_version").asText());
+        assertEquals("route-v1", usage.path("route_version").asText());
+        assertEquals("price-v1", usage.path("price_version").asText());
+        assertEquals("stub-chat-v1", usage.path("model_name").asText());
         assertTrue(usage.path("cost").path("amount").isNull());
         assertTrue(usage.path("cost").path("currency").isNull());
         JsonNode failed = eventPayload("run.failed");
@@ -489,9 +518,15 @@ class RuntimeStateMachineTest {
                         provider(models),
                         true);
 
-        assertEquals("failed", modeled.dispatch(command("hello", null, 1)).status());
+        assertEquals(
+                "failed", modeled.dispatch(withModelSnapshot(command("hello", null, 1))).status());
         assertEquals(List.of("run.accepted", "run.model_usage", "run.failed"), eventTypes());
-        assertEquals("failed", eventPayload("run.model_usage").path("status").asText());
+        JsonNode usage = eventPayload("run.model_usage");
+        assertEquals("failed", usage.path("status").asText());
+        assertEquals("prompt-v1", usage.path("prompt_version").asText());
+        assertEquals("route-v1", usage.path("route_version").asText());
+        assertEquals("price-v1", usage.path("price_version").asText());
+        assertEquals("stub-chat-v1", usage.path("model_name").asText());
         assertTrue(eventPayload("run.failed").path("retryable").asBoolean());
     }
 
@@ -581,6 +616,40 @@ class RuntimeStateMachineTest {
                         BigDecimal.ZERO,
                         BigDecimal.ZERO);
         return new ModelInvocationService(governance, List.of(port), List.of());
+    }
+
+    private V1RunCommand withModelSnapshot(V1RunCommand command) {
+        V1RunCommand.RuntimeOptions options = command.runtimeOptions();
+        return new V1RunCommand(
+                command.schemaVersion(),
+                command.runId(),
+                command.dispatchId(),
+                command.attempt(),
+                command.requestId(),
+                command.traceId(),
+                command.requestHash(),
+                command.deadlineAt(),
+                command.message(),
+                command.authorizedContext(),
+                new V1RunCommand.RuntimeOptions(
+                        options.promptSetVersion(),
+                        options.maxSteps(),
+                        options.streamAnswer(),
+                        options.budgetSnapshot(),
+                        new V1RunCommand.ModelSnapshot(
+                                "agent_run",
+                                "chat",
+                                "route-v1",
+                                "deterministic",
+                                "stub-chat-v1",
+                                null,
+                                null,
+                                "price-v1",
+                                BigDecimal.ZERO,
+                                BigDecimal.ZERO,
+                                "budget-v1",
+                                1000)),
+                command.recoveryContext());
     }
 
     private ObjectNode task(

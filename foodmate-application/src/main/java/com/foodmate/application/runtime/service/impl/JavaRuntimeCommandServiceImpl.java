@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 @Service
 @ConditionalOnProperty(name = "foodmate.runtime.java.enabled", havingValue = "true")
 public final class JavaRuntimeCommandServiceImpl implements JavaRuntimeCommandService {
+    private static final String DEFAULT_EVAL_RUBRIC_VERSION = "foodmate-eval-rubric-v1";
     private final RuntimeStateMachine stateMachine;
 
     /** 保持 Phase 1 测试和 HTTP 兼容入口的构造方式。 */
@@ -51,7 +52,8 @@ public final class JavaRuntimeCommandServiceImpl implements JavaRuntimeCommandSe
                 modelProvider,
                 modelEnabled,
                 2048,
-                150);
+                150,
+                DEFAULT_EVAL_RUBRIC_VERSION);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -65,7 +67,9 @@ public final class JavaRuntimeCommandServiceImpl implements JavaRuntimeCommandSe
             ObjectProvider<ModelInvocationService> modelProvider,
             @Value("${foodmate.runtime.model.enabled:false}") boolean modelEnabled,
             @Value("${foodmate.runtime.stream.chunk-max-bytes:2048}") int streamChunkMaxBytes,
-            @Value("${foodmate.runtime.stream.chunk-interval-ms:150}") long streamChunkIntervalMs) {
+            @Value("${foodmate.runtime.stream.chunk-interval-ms:150}") long streamChunkIntervalMs,
+            @Value("${foodmate.runtime.eval.rubric-version:foodmate-eval-rubric-v1}")
+                    String evalRubricVersion) {
         this.stateMachine =
                 new RuntimeStateMachine(
                         publisherProvider,
@@ -75,7 +79,8 @@ public final class JavaRuntimeCommandServiceImpl implements JavaRuntimeCommandSe
                         modelProvider,
                         modelEnabled,
                         streamChunkMaxBytes,
-                        streamChunkIntervalMs);
+                        streamChunkIntervalMs,
+                        evalRubricVersion);
     }
 
     @Override

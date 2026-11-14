@@ -3115,3 +3115,15 @@
 | 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `361`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 通过。 |
 | 数据与费用边界 | 未新增数据库迁移、未修改业务数据或 Docker 数据卷；未发起真实付费 Chat、Embedding、SQL Agent 请求，按当前授权继续跳过。 |
 | 后续边界 | 本轮只把结构化反馈信号纳入 Micrometer 观测；统一指标后端、人工 reviewed calibration、通过率/降级率/失败率 P95/P99 告警、价格核准、账单抽样对账、生产长稳和跨节点容量仍未完成。 |
+
+## D215 Eval 与模型路由版本快照（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(runtime): 固化Eval版本快照` |
+| 代码范围 | `RuntimeStateMachine` 增加可配置 Eval rubric 版本；`run.eval_decided`、`run.completed` 和成功/失败 `run.model_usage` 固化 `eval_id`、Prompt、rubric、route、price、provider、model 等可追溯字段；模型节点测试注入 `ModelSnapshot` 并覆盖成功、超时失败和 provider 失败用量。 |
+| 配置 | `FOODMATE_AGENT_EVAL_RUBRIC_VERSION`，默认 `foodmate-eval-rubric-v1`；空值启动构造失败。 |
+| 定向验证 | `RuntimeStateMachineTest` `12/12`、`JavaRuntimeCommandServiceImplTest` `3/3` 通过；成功和失败 `run.model_usage` 均验证 `prompt_version`、`route_version`、`price_version`、`model_name`。 |
+| 完整验证 | `mvnw.cmd -B -ntp -pl foodmate-application,foodmate-bootstrap -am test` 通过：Shared `15`、Application `361`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `75`（跳过 `43` 个环境依赖测试）；`mvnw.cmd -B -ntp -pl foodmate-application -am test` 通过：Shared `15`、Application `361`；`mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过，Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 均通过；Compose 配置和 `git diff --check` 通过。 |
+| 数据与费用边界 | 未新增数据库迁移、未修改业务数据或 Docker 数据卷；未发起真实付费 Chat、Embedding、SQL Agent 请求，按用户授权继续跳过。 |
+| 后续边界 | 统一指标后端、人工校准、价格核准、账单抽样对账、生产长稳、跨节点容量和正式发布验收仍需在目标环境单独完成。 |

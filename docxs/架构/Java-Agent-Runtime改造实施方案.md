@@ -15,6 +15,7 @@
 - Java 回答分片收敛（2026-11-14）：Java Runtime 已在 Eval 决策后发布 `run.answer_stream`，按 UTF-8 code point 和 `FOODMATE_AGENT_STREAM_CHUNK_MAX_BYTES` 切片，并按 `FOODMATE_AGENT_STREAM_CHUNK_INTERVAL_MS` 等待相邻分片；非法范围启动失败。简单请求和工具结果完成路径统一执行该契约，Eval 非 pass 不发布候选正文。
 - Java Eval 质量观测收敛（2026-11-14）：Java Runtime 已对 `run.eval_decided` 和 Eval 相关模型失败事件记录低基数结果、原因和延迟指标；指标只保留 `pass/degrade/failed` 及固定失败原因，并在事件持久化与 SSE 序列更新成功后记录，避免无效事件提前计数。真实付费 Chat、Embedding、SQL Agent 门禁继续按授权跳过。
 - 结构化反馈质量观测收敛（2026-11-14）：新建的 Agent 反馈已纳入 `foodmate.agent.eval.feedback` Counter，结果固定为 `helpful/unhelpful`，风险固定为 `normal/high`；只有反馈事实成功插入并完成成功审计后计数，幂等重放、并发复用和失败提交不重复计数。该指标仍使用现有 Micrometer 注册表，未宣称已完成统一指标后端、人工校准或生产告警。
+- Eval 与模型版本快照收敛（2026-11-14）：Java Runtime 已在 `run.eval_decided`、`run.completed` 和成功/失败 `run.model_usage` 中固化 `eval_id`、`prompt_version`、`rubric_version`、`route_version`、`price_version`、`provider_code`、`model_name` 等可追溯字段；模型失败用量与成功用量复用同一版本元数据逻辑。该阶段不新增数据库迁移，不发起真实付费 provider 请求，反馈指标可从 Java 完成事实读取版本信息。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1522,3 +1523,28 @@ git diff --check
 ```
 
 定向反馈测试 `9/9` 通过；受影响模块全量测试和全量规范门禁的最终结果以本阶段执行记录为准。真实付费 Chat、Embedding、SQL Agent 请求未执行；生产指标后端、人工校准、质量告警阈值、长稳/跨节点容量和正式发布验收仍需在目标环境单独完成。
+
+## 46. Eval 与模型路由版本快照（2026-11-14）
+
+本轮提交说明：`feat(runtime): 固化Eval版本快照`。
+
+本轮将 Eval、Prompt、模型路由和价格配置从运行时隐含状态提升为事件事实，保证反馈、审计和后续质量分析可以按同一 Run 的版本信息回溯：
+
+- `RuntimeStateMachine` 增加可配置的 `evalRubricVersion`，默认值为 `foodmate-eval-rubric-v1`，通过 `FOODMATE_AGENT_EVAL_RUBRIC_VERSION` 注入；空值在启动构造阶段拒绝。
+- `run.eval_decided` 和 `run.completed` 统一写入 `eval_id`、`prompt_version`、`rubric_version`；存在 Run 接受时模型快照时，同时写入 `route_version`、`price_version`、`provider_code` 和 `model_name`。
+- 成功和失败的 `run.model_usage` 均写入 `prompt_version`、路由/价格/预算版本；Eval 节点额外写入 `eval_id` 和 `rubric_version`。失败事件保留实际 provider attempt 的脱敏用量、成本、延迟和错误码。
+- 模型快照只读取既有 `V1RunCommand.RuntimeOptions.model_snapshot`，不扩大 Runtime 的授权上下文，不写入 Prompt、密钥或用户标识；本轮不新增数据库字段和迁移。
+- 反馈质量指标仍沿用既有结构化反馈事实和 Micrometer Counter，版本字段从 Java Runtime 完成/Eval 事件读取；统一指标后端、人工校准、价格核准和账单对账不在本轮宣称完成。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-bootstrap -am test
+.\mvnw.cmd -B -ntp -pl foodmate-application -am test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+定向验证已通过：`RuntimeStateMachineTest` `12/12`、`JavaRuntimeCommandServiceImplTest` `3/3`；模型成功和失败用量均断言 Prompt、route、price、model 快照字段。完整模块测试、规范门禁和 Compose 配置结果以 `script/sql/FoodMate/EXECUTION_RECORD.md` 的 D215 记录为准。真实付费 Chat、Embedding、SQL Agent 请求未执行，未修改数据库、Docker 数据卷或业务数据。

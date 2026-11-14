@@ -107,6 +107,8 @@ foodmate:
     stream:
       chunk-max-bytes: ${FOODMATE_AGENT_STREAM_CHUNK_MAX_BYTES:2048}
       chunk-interval-ms: ${FOODMATE_AGENT_STREAM_CHUNK_INTERVAL_MS:150}
+    eval:
+      rubric-version: ${FOODMATE_AGENT_EVAL_RUBRIC_VERSION:foodmate-eval-rubric-v1}
   model:
     default-chat-model: qwen-plus
     default-embed-model: text-embedding-v4

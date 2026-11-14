@@ -2,6 +2,7 @@ package com.foodmate.application.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -60,6 +61,15 @@ class JavaRuntimeCommandServiceImplTest {
         assertEquals(List.of(1L, 2L, 3L, 4L, 5L, 6L), eventSequences());
         JsonNode completed = mapper.readTree(published.getLast().body());
         assertEquals("completed", completed.path("payload").path("status").asText());
+        JsonNode eval = eventPayload("run.eval_decided");
+        assertTrue(eval.path("eval_id").asText().startsWith("eval-"));
+        assertEquals("prompt-v1", eval.path("prompt_version").asText());
+        assertEquals("foodmate-eval-rubric-v1", eval.path("rubric_version").asText());
+        assertEquals(
+                eval.path("eval_id").asText(), completed.path("payload").path("eval_id").asText());
+        assertEquals(
+                eval.path("rubric_version").asText(),
+                completed.path("payload").path("rubric_version").asText());
     }
 
     @Test
@@ -146,6 +156,22 @@ class JavaRuntimeCommandServiceImplTest {
 
     private List<Long> eventSequences() throws Exception {
         return published.stream().map(request -> read(request).eventSeq()).toList();
+    }
+
+    private JsonNode eventPayload(String eventType) throws Exception {
+        return published.stream()
+                .map(
+                        request -> {
+                            try {
+                                return mapper.readTree(request.body());
+                            } catch (Exception exception) {
+                                throw new AssertionError(exception);
+                            }
+                        })
+                .filter(node -> eventType.equals(node.path("event_type").asText()))
+                .map(node -> node.path("payload"))
+                .findFirst()
+                .orElseThrow();
     }
 
     private V1RunEvent read(MessagePublisherPort.PublishRequest request) {
