@@ -3120,7 +3120,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `feat(runtime): 固化Eval版本快照` |
+| 提交说明 | `feat(runtime): 固化Eval版本快照`，提交 `c9f6bd2e` |
 | 代码范围 | `RuntimeStateMachine` 增加可配置 Eval rubric 版本；`run.eval_decided`、`run.completed` 和成功/失败 `run.model_usage` 固化 `eval_id`、Prompt、rubric、route、price、provider、model 等可追溯字段；模型节点测试注入 `ModelSnapshot` 并覆盖成功、超时失败和 provider 失败用量。 |
 | 配置 | `FOODMATE_AGENT_EVAL_RUBRIC_VERSION`，默认 `foodmate-eval-rubric-v1`；空值启动构造失败。 |
 | 定向验证 | `RuntimeStateMachineTest` `12/12`、`JavaRuntimeCommandServiceImplTest` `3/3` 通过；成功和失败 `run.model_usage` 均验证 `prompt_version`、`route_version`、`price_version`、`model_name`。 |
