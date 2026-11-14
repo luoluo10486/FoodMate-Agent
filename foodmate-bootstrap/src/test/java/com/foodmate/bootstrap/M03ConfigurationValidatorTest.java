@@ -162,6 +162,33 @@ class M03ConfigurationValidatorTest {
     }
 
     @Test
+    void productionRequiresJavaOnlyRuntimeAndDisablesLegacyHttp() {
+        MockEnvironment environment = productionEnvironment();
+
+        environment.withProperty("foodmate.runtime.java.enabled", "false");
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+
+        environment
+                .withProperty("foodmate.runtime.java.enabled", "true")
+                .withProperty("foodmate.knowledge.java.enabled", "false");
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+
+        environment
+                .withProperty("foodmate.knowledge.java.enabled", "true")
+                .withProperty("foodmate.runtime.legacy-http.enabled", "true");
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+
+        environment.withProperty("foodmate.runtime.legacy-http.enabled", "false");
+        assertDoesNotThrow(() -> new M03ConfigurationValidator(environment).validate());
+    }
+
+    @Test
     void productionRejectsUnsafeModelEndpoint() {
         MockEnvironment environment =
                 productionModelEnvironment()
@@ -218,6 +245,16 @@ class M03ConfigurationValidatorTest {
     }
 
     private static MockEnvironment productionModelEnvironment() {
+        return productionEnvironment()
+                .withProperty("foodmate.model.http.enabled", "true")
+                .withProperty("foodmate.model.http.provider-code", "cloud_primary")
+                .withProperty("foodmate.model.http.base-url", "https://api.example.com/v1")
+                .withProperty(
+                        "foodmate.model.http.embedding-base-url",
+                        "https://embedding.example.com/v1");
+    }
+
+    private static MockEnvironment productionEnvironment() {
         return base("prod")
                 .withProperty(
                         "spring.datasource.url", "jdbc:postgresql://db.internal:5432/foodmate")
@@ -225,13 +262,7 @@ class M03ConfigurationValidatorTest {
                 .withProperty("spring.datasource.password", "strong-password")
                 .withProperty("foodmate.security.cookie-secure", "true")
                 .withProperty("foodmate.runtime.service-jwt.enabled", "false")
-                .withProperty("management.endpoints.web.exposure.include", "health,info")
-                .withProperty("foodmate.model.http.enabled", "true")
-                .withProperty("foodmate.model.http.provider-code", "cloud_primary")
-                .withProperty("foodmate.model.http.base-url", "https://api.example.com/v1")
-                .withProperty(
-                        "foodmate.model.http.embedding-base-url",
-                        "https://embedding.example.com/v1");
+                .withProperty("management.endpoints.web.exposure.include", "health,info");
     }
 
     private static MockEnvironment base(String profile) {

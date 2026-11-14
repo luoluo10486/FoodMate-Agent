@@ -45,6 +45,24 @@ class M03ProductionStartupMatrixTest {
     }
 
     @Test
+    void disabledJavaRuntimeFailsStartup() {
+        runner.withPropertyValues("foodmate.runtime.java.enabled=false")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void disabledJavaKnowledgeWorkerFailsStartup() {
+        runner.withPropertyValues("foodmate.knowledge.java.enabled=false")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void enabledLegacyHttpFailsStartup() {
+        runner.withPropertyValues("foodmate.runtime.legacy-http.enabled=true")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
     void enabledJwtWithoutKeysFailsStartup() {
         runner.withPropertyValues("foodmate.runtime.service-jwt.enabled=true")
                 .run(context -> assertThat(context).hasFailed());

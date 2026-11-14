@@ -2187,3 +2187,24 @@ git diff --check
 ```
 
 真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权继续跳过。
+
+## 77. 生产 Java-only 开关启动边界收口（2026-11-14）
+
+本轮补齐生产 profile 对 Java-only 运行时开关的启动期保护，避免通过环境变量误关闭正式 Java 链路或重新暴露旧 HTTP 入口：
+
+- `M03ConfigurationValidator` 在生产 profile 要求 `foodmate.runtime.java.enabled=true` 和 `foodmate.knowledge.java.enabled=true`；缺省值按正式配置中的 `true` 处理，显式 `false` 或非布尔值直接拒绝启动。
+- 生产 profile 要求 `foodmate.runtime.legacy-http.enabled=false`；缺省值按正式配置中的 `false` 处理，显式开启或非布尔值直接拒绝启动。兼容 HTTP 仍由非生产契约测试和人工回滚窗口显式控制。
+- 新增 `M03ConfigurationValidatorTest` 和 `M03ProductionStartupMatrixTest`，覆盖 Java Runtime、Knowledge Worker 和 legacy HTTP 三个生产开关的失败路径，同时保留缺省正式配置的通过路径。
+- 本轮只增加启动配置校验和测试，不修改消息协议、数据库、Docker 数据卷或业务数据；真实 provider、付费 SQL Agent 和生产环境门禁继续按授权跳过。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am "-Dtest=M03ConfigurationValidatorTest,M03ProductionStartupMatrixTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权继续跳过。

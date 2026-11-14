@@ -31,6 +31,7 @@ public final class M03ConfigurationValidator {
         validateRuntimeTransport();
         validateModelHttp();
         if (environment.acceptsProfiles(Profiles.of("prod"))) {
+            validateJavaOnlyRuntime();
             validateDatabase(true);
             requireBoolean("foodmate.security.cookie-secure", true, "FOODMATE_COOKIE_SECURE");
             validateActuatorExposure();
@@ -38,6 +39,18 @@ public final class M03ConfigurationValidator {
         } else if (environment.acceptsProfiles(Profiles.of("dev"))) {
             validateDatabase(false);
         }
+    }
+
+    private void validateJavaOnlyRuntime() {
+        requireBooleanWithDefault(
+                "foodmate.runtime.java.enabled", true, true, "FOODMATE_JAVA_RUNTIME_ENABLED");
+        requireBooleanWithDefault(
+                "foodmate.knowledge.java.enabled", true, true, "FOODMATE_KNOWLEDGE_JAVA_ENABLED");
+        requireBooleanWithDefault(
+                "foodmate.runtime.legacy-http.enabled",
+                false,
+                false,
+                "FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED");
     }
 
     private void validateRuntimeTransport() {
@@ -178,6 +191,20 @@ public final class M03ConfigurationValidator {
 
     private void requireBoolean(String property, boolean expected, String label) {
         if (Boolean.parseBoolean(value(property)) != expected) throw invalid(label);
+    }
+
+    private void requireBooleanWithDefault(
+            String property, boolean expected, boolean defaultValue, String label) {
+        String configured = environment.getProperty(property);
+        if (configured == null || configured.isBlank()) {
+            if (defaultValue != expected) throw invalid(label);
+            return;
+        }
+        String normalized = configured.trim();
+        if (!"true".equalsIgnoreCase(normalized) && !"false".equalsIgnoreCase(normalized)) {
+            throw invalid(label);
+        }
+        if (Boolean.parseBoolean(normalized) != expected) throw invalid(label);
     }
 
     private void requireNonBlank(String property) {
