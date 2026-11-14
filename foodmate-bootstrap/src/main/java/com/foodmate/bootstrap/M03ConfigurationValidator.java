@@ -8,6 +8,7 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 import java.util.Locale;
+import java.util.Set;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Component;
 /** 强制执行生产与开发配置边界，且不记录任何密钥。 */
 @Component
 public final class M03ConfigurationValidator {
+    private static final Set<String> RUNTIME_TRANSPORTS = Set.of("rocketmq", "http", "disabled");
     private final Environment environment;
 
     public M03ConfigurationValidator(Environment environment) {
@@ -23,6 +25,7 @@ public final class M03ConfigurationValidator {
 
     @PostConstruct
     void validate() {
+        validateRuntimeTransport();
         if (environment.acceptsProfiles(Profiles.of("prod"))) {
             validateDatabase(true);
             requireBoolean("foodmate.security.cookie-secure", true, "FOODMATE_COOKIE_SECURE");
@@ -30,6 +33,15 @@ public final class M03ConfigurationValidator {
             validateRuntimeKeysIfEnabled();
         } else if (environment.acceptsProfiles(Profiles.of("dev"))) {
             validateDatabase(false);
+        }
+    }
+
+    private void validateRuntimeTransport() {
+        String configured = environment.getProperty("foodmate.runtime.transport");
+        String transport = configured == null ? "rocketmq" : configured.trim();
+        if (!RUNTIME_TRANSPORTS.contains(transport)) throw invalid("runtime transport");
+        if (environment.acceptsProfiles(Profiles.of("prod")) && "disabled".equals(transport)) {
+            throw invalid("runtime transport disabled in production");
         }
     }
 

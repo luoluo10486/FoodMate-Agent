@@ -3340,3 +3340,15 @@
 | 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `78`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
 | 外部门禁 | 真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按用户授权跳过；不把本地结果写成外部通过。 |
 | 数据边界 | 未修改数据库、Docker 数据卷或业务数据。 |
+
+## D233 Java Runtime 传输配置 fail-closed 收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(config): 收紧Runtime传输配置`；代码、契约测试、实施方案和本执行台账同步提交。 |
+| 代码范围 | `M03ConfigurationValidator` 只接受小写 `rocketmq`、`http`、`disabled`；缺少属性按 `rocketmq` 处理，未知、空值和大小写不一致值拒绝启动，生产 profile 拒绝 `disabled`。 |
+| 条件装配 | `RuntimeRocketMqConfiguration` 设置 `matchIfMissing=true`；HTTP 客户端继续 `matchIfMissing=false`，缺省配置只选择正式 RocketMQ 通道。 |
+| 定向验证 | `M03ConfigurationValidatorTest` 与 `RuntimeTransportConfigurationTest` 共 `10/10` 通过，覆盖缺省、非法值、生产禁用和两条条件装配规则。 |
+| 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `83`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
+| 外部门禁 | 真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按用户授权跳过；不把本地结果写成外部通过。 |
+| 数据边界 | 未修改数据库、Docker 数据卷或业务数据。 |

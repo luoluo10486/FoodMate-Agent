@@ -24,4 +24,15 @@ class RuntimeTransportConfigurationTest {
         assertThat(condition.havingValue()).isEqualTo("http");
         assertThat(condition.matchIfMissing()).isFalse();
     }
+
+    @Test
+    void rocketMqRuntimeClientUsesFormalDefaultTransport() {
+        ConditionalOnProperty condition =
+                RuntimeRocketMqConfiguration.class.getAnnotation(ConditionalOnProperty.class);
+
+        assertThat(condition).isNotNull();
+        assertThat(condition.name()).containsExactly("foodmate.runtime.transport");
+        assertThat(condition.havingValue()).isEqualTo("rocketmq");
+        assertThat(condition.matchIfMissing()).isTrue();
+    }
 }

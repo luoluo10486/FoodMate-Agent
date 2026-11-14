@@ -10,6 +10,41 @@ import org.springframework.mock.env.MockEnvironment;
 
 class M03ConfigurationValidatorTest {
     @Test
+    void missingRuntimeTransportUsesRocketMqDefault() {
+        assertDoesNotThrow(() -> new M03ConfigurationValidator(new MockEnvironment()).validate());
+    }
+
+    @Test
+    void unknownRuntimeTransportIsRejected() {
+        MockEnvironment environment =
+                new MockEnvironment().withProperty("foodmate.runtime.transport", "python");
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+    }
+
+    @Test
+    void mixedCaseRuntimeTransportIsRejected() {
+        MockEnvironment environment =
+                new MockEnvironment().withProperty("foodmate.runtime.transport", "RocketMQ");
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+    }
+
+    @Test
+    void productionCannotDisableRuntimeTransport() {
+        MockEnvironment environment =
+                base("prod").withProperty("foodmate.runtime.transport", "disabled");
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+    }
+
+    @Test
     void productionRejectsMissingDatabaseConfiguration() {
         MockEnvironment environment = base("prod");
         assertThrows(

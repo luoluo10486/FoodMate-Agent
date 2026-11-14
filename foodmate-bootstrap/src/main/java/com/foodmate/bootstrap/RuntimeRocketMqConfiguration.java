@@ -33,7 +33,10 @@ import org.springframework.context.annotation.Configuration;
  * readiness 失败」的架构规则。
  */
 @Configuration
-@ConditionalOnProperty(name = "foodmate.runtime.transport", havingValue = "rocketmq")
+@ConditionalOnProperty(
+        name = "foodmate.runtime.transport",
+        havingValue = "rocketmq",
+        matchIfMissing = true)
 public class RuntimeRocketMqConfiguration {
 
     @Bean
