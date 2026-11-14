@@ -18,6 +18,8 @@ public interface AdminAuditReportRepository {
 
     DlqSummary dlq();
 
+    FeedbackQualitySummary feedbackQuality(Instant since);
+
     record OperationAuditSummary(long pendingCount, long failedCount, Instant oldestPendingAt) {}
 
     record OutboxSummary(long staleCount, long failedCount, Instant oldestStaleAt) {}
@@ -25,4 +27,7 @@ public interface AdminAuditReportRepository {
     record KnowledgeImportSummary(long pendingCount, long failedCount, Instant oldestFailureAt) {}
 
     record DlqSummary(long pendingCount, long needsAttentionCount, Instant oldestPendingAt) {}
+
+    record FeedbackQualitySummary(
+            long highRiskCount, long unhelpfulCount, Instant oldestQualityAt) {}
 }

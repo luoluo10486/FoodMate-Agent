@@ -11,7 +11,16 @@ public interface AdminAuditReportService {
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     record Report(
-            Instant generatedAt, int staleThresholdMinutes, String status, List<Check> checks) {}
+            Instant generatedAt,
+            int staleThresholdMinutes,
+            int qualityWindowMinutes,
+            String status,
+            List<Check> checks) {
+        public Report(
+                Instant generatedAt, int staleThresholdMinutes, String status, List<Check> checks) {
+            this(generatedAt, staleThresholdMinutes, 60, status, checks);
+        }
+    }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     record Check(

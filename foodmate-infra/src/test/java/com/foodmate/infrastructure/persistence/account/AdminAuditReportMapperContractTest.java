@@ -22,6 +22,10 @@ class AdminAuditReportMapperContractTest {
         assertTrue(sql.contains("count(*)"));
         assertTrue(sql.contains("operation_audits"));
         assertTrue(sql.contains("runtime_message_dlq"));
+        assertTrue(sql.contains("agent_feedback"));
+        assertTrue(sql.contains("high_risk"));
+        assertTrue(sql.contains("helpful"));
+        assertTrue(sql.contains("created_at>=#{since}"));
         assertFalse(sql.contains("raw_payload_json"));
         assertFalse(sql.contains("last_error"));
         assertFalse(sql.contains("request_json"));

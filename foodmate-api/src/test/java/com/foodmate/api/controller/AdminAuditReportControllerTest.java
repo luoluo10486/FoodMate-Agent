@@ -61,6 +61,7 @@ class AdminAuditReportControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status", is("attention")))
                 .andExpect(jsonPath("$.data.stale_threshold_minutes", is(15)))
+                .andExpect(jsonPath("$.data.quality_window_minutes", is(60)))
                 .andExpect(jsonPath("$.data.checks[0].code", is("RUNTIME_DLQ")))
                 .andExpect(jsonPath("$.data.checks[0].reason_codes[0]", is("DLQ_NEEDS_ATTENTION")))
                 .andExpect(jsonPath("$.data.checks[0].raw_payload_json").doesNotExist());

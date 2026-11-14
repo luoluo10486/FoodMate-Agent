@@ -9,11 +9,16 @@ import java.util.List;
 /** 管理员运营审计报告响应；仅包含聚合状态和稳定原因码。 */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record AdminAuditReportResponse(
-        Instant generatedAt, int staleThresholdMinutes, String status, List<Check> checks) {
+        Instant generatedAt,
+        int staleThresholdMinutes,
+        int qualityWindowMinutes,
+        String status,
+        List<Check> checks) {
     public static AdminAuditReportResponse from(AdminAuditReportService.Report report) {
         return new AdminAuditReportResponse(
                 report.generatedAt(),
                 report.staleThresholdMinutes(),
+                report.qualityWindowMinutes(),
                 report.status(),
                 report.checks().stream()
                         .map(

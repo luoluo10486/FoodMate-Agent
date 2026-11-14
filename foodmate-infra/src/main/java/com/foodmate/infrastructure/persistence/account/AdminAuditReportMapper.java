@@ -1,6 +1,7 @@
 package com.foodmate.infrastructure.persistence.account;
 
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.DlqSummary;
+import com.foodmate.application.account.port.out.AdminAuditReportRepository.FeedbackQualitySummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.KnowledgeImportSummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.OperationAuditSummary;
 import com.foodmate.application.account.port.out.AdminAuditReportRepository.OutboxSummary;
@@ -71,4 +72,12 @@ public interface AdminAuditReportMapper {
                     + "(WHERE reconciliation_state='pending') AS oldest_pending_at "
                     + "FROM runtime_message_dlq")
     DlqSummary dlq();
+
+    @Select(
+            "SELECT COUNT(*) FILTER (WHERE high_risk=TRUE AND created_at>=#{since}) AS"
+                    + " high_risk_count,COUNT(*) FILTER (WHERE helpful=FALSE AND"
+                    + " created_at>=#{since}) AS unhelpful_count,MIN(created_at) FILTER (WHERE"
+                    + " (high_risk=TRUE OR helpful=FALSE) AND created_at>=#{since}) AS"
+                    + " oldest_quality_at FROM agent_feedback WHERE is_deleted=FALSE")
+    FeedbackQualitySummary feedbackQuality(@Param("since") Instant since);
 }
