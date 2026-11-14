@@ -1,7 +1,9 @@
 # ADR-0001：Java 与 Python 双运行时
 
-- Status: Accepted
+- Status: Superseded (2026-11-14)
 - Date: 2026-07-11
+
+> 本 ADR 记录迁移前的双运行时决策，仅用于协议、数据迁移和历史执行记录对账。当前 Java-only 架构由[Java-Agent-Runtime 改造实施方案](../架构/Java-Agent-Runtime改造实施方案.md)定义；不得依据本 ADR 新建 Python Runtime、LangGraph 或双运行时部署。
 
 ## 背景
 

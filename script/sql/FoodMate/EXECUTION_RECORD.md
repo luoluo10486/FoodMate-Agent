@@ -3364,3 +3364,13 @@
 | 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `153`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `83`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
 | 数据与执行边界 | V43 本轮未在 PostgreSQL 执行，未修改数据库、Docker 数据卷或业务数据；目标环境必须按备份、人工执行、validation 和发布台账流程落地。 |
 | 外部门禁 | 真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按用户授权跳过；不把本地脚本测试写成迁移已执行或外部通过。 |
+
+## D235 历史双运行时决策收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `docs(架构): 收口历史双运行时决策`；总设计文档、ADR、Java Runtime 实施方案和本执行台账同步更新。 |
+| 当前架构 | 总设计文档第 15 节明确 Java Agent Runtime、固定 Java 状态机和无 LangGraph；第 21-23 节标记为迁移前历史，不作为新增实现或部署依据。 |
+| ADR 状态 | ADR-0001（Java/Python 双运行时）和 ADR-0002（Python 技术状态所有权）标记为 `Superseded`，当前依据切换到 Java-Agent-Runtime 改造实施方案。 |
+| 数据与运行边界 | 未修改 Java 业务代码、数据库、Docker 数据卷或业务数据；未引入 Python Runtime、LangGraph 或新的运行时依赖。 |
+| 验证 | `git diff --check` 通过；本轮为文档状态收口，沿用最近一次全量 Java 门禁结果，不把文档变更重复计为新的业务测试证据。 |

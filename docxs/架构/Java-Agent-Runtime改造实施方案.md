@@ -28,6 +28,7 @@
 - Java Runtime HTTP 缺省装配收口（2026-11-14，提交 `728d3b93`）：`RuntimeClientConfiguration.v1RuntimeClient` 仅在显式设置 `foodmate.runtime.transport=http` 时装配，`matchIfMissing=false`，缺少传输属性时不再隐式回退 HTTP；新增 `RuntimeTransportConfigurationTest` 锁定该条件。显式 HTTP 仍保留给兼容测试和回滚窗口，正式 Java-only 链路继续使用 RocketMQ。
 - Java Runtime 传输配置 fail-closed 收口（2026-11-14，提交 `03be92c7`）：`M03ConfigurationValidator` 只接受 `rocketmq`、`http` 和受控测试用 `disabled`，缺少属性按正式默认 `rocketmq` 处理，未知或大小写不一致的值直接拒绝启动，生产环境禁止 `disabled`；`RuntimeRocketMqConfiguration` 以 `matchIfMissing=true` 锁定 RocketMQ 缺省装配。
 - Java Runtime Outbox 默认传输迁移收口（2026-11-14，提交 `2b320ab4`）：新增人工迁移 V43，将 `runtime_dispatch_outbox.transport` 的新记录默认值从历史 HTTP 兼容值改为 `rocketmq`；只读 validation/rollback precheck 和脚本契约测试已补齐，既有传输事实不回写，迁移未在本轮执行。
+- 历史双运行时决策收口（2026-11-14）：总设计文档第 15 节改为 Java Agent Runtime 当前技术栈，第 21-23 节和 ADR-0001/0002 明确标记为迁移前历史；新增实现、配置和部署不再从 Python/LangGraph 双运行时内容推导。
 
 - 知识 Worker 确定性门禁收敛（2026-11-14，代码提交 `400d5b38`）：`deterministic-knowledge-e2e.ps1` 在临时 MinIO readiness 后使用签名 PUT 创建隔离 bucket，并显式清空 Compose 环境可能继承的 Chat/Embedding provider 地址和密钥；契约测试锁定这些边界。`VectorBackend=memory` 完整执行已通过，40 个数据库迁移、上传/索引/Outbox/公开检索/禁用可见性/删除链路均通过，临时资源无清理错误，成本为 0。真实 provider、漏洞库和其他付费/外部门禁继续按授权跳过。
 - Milvus 确定性知识门禁复验（2026-11-14）：在现有 healthy Milvus 上使用唯一 collection `foodmate_knowledge_it_1aba8fb05b48` 完成同一 Java Knowledge Worker 上传、索引、公开检索、禁用可见性和删除清理闭环；40 个迁移、成本为 0、collection 清理和临时资源均无错误。该结果补齐本地 Milvus backend 证据，不替代真实 provider、生产容量或跨环境验收。
