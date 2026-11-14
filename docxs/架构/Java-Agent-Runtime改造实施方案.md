@@ -18,6 +18,7 @@
 - Eval 与模型版本快照收敛（2026-11-14，提交 `c9f6bd2e`）：Java Runtime 已在 `run.eval_decided`、`run.completed` 和成功/失败 `run.model_usage` 中固化 `eval_id`、`prompt_version`、`rubric_version`、`route_version`、`price_version`、`provider_code`、`model_name` 等可追溯字段；模型失败用量与成功用量复用同一版本元数据逻辑。该阶段不新增数据库迁移，不发起真实付费 provider 请求，反馈指标可从 Java 完成事实读取版本信息。
 - 模型用量版本审计查询收敛（2026-11-14，提交 `1bb1ff42`）：`run.model_usage` 持久化时将 `eval_id`、`prompt_version`、`rubric_version` 与既有路由、价格、预算版本一并复制到 `usage_json`；模型治理只读汇总按完整版本维度分组，并通过管理 API 返回这些字段。该阶段不新增表字段、不回填历史记录，历史用量缺失的版本字段保持 `null`。
 - 质量反馈审计阈值收敛（2026-11-14，提交 `910367ba`）：管理员运营审计报告新增 `agent_feedback` 质量窗口聚合，默认统计最近 60 分钟，允许配置范围为 1-10080 分钟；高风险反馈默认 1 条触发，不满意反馈默认 3 条触发，均拒绝非正数和超大值。报告新增 `quality_window_minutes`，检查项 `AGENT_FEEDBACK_QUALITY` 使用稳定原因码 `HIGH_RISK_FEEDBACK`、`UNHELPFUL_FEEDBACK_THRESHOLD`；只读查询过滤软删除事实，不新增表字段、不回填历史数据或改变反馈写入语义。
+- 统一指标暴露收敛（2026-11-14）：Bootstrap 增加 Micrometer Prometheus registry；`local` profile 默认暴露 `/actuator/metrics` 和 `/actuator/prometheus`，`prod` profile 默认只暴露 `health,info`，必须同时设置 `FOODMATE_MANAGEMENT_ENDPOINTS` 和 `FOODMATE_MANAGEMENT_PROMETHEUS_ENABLED=true` 才启用 Prometheus 抓取。生产启动校验拒绝 `*` 通配符暴露，部署文档要求通过网络 ACL 限制抓取来源；本轮不把本地端点当作生产监控平台、告警阈值或长稳容量证据。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1615,3 +1616,24 @@ git diff --check
 ```
 
 受影响模块全量测试通过：Shared `15`、Application `366`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`；Spotless、Alibaba Checkstyle、ArchUnit、Compose 配置和 `git diff --check` 的最终门禁结果以执行记录 D218 为准。真实付费 provider 请求按授权跳过。
+
+## 50. 统一指标暴露与生产默认关闭（2026-11-14）
+
+本轮把 Java Runtime 已有的 Eval、反馈、延迟和运行操作指标接入 Prometheus 格式出口，并收紧 profile 级暴露边界：
+
+- `foodmate-bootstrap` 增加 `micrometer-registry-prometheus`，使 Actuator `/actuator/prometheus` 能够读取同一 Micrometer 注册表；不新增动态标签，不改变既有指标名称、标签集合或计数时机。
+- `application-local.yml` 将暴露列表固定为 `health,info,metrics,prometheus`，Prometheus exporter 默认开启，并允许通过 `FOODMATE_MANAGEMENT_PROMETHEUS_ENABLED` 显式关闭。
+- `application-prod.yml` 默认只暴露 `health,info`，Prometheus exporter 默认关闭；生产接入内部抓取时必须同时设置 `FOODMATE_MANAGEMENT_ENDPOINTS=health,info,prometheus` 与 `FOODMATE_MANAGEMENT_PROMETHEUS_ENABLED=true`，并由部署网络 ACL 限制来源。禁止设置 `*` 暴露全部 Actuator 端点。
+- 配置契约测试覆盖 local 的 metrics/prometheus 开关、prod 的默认关闭值和生产通配符拒绝；Docker 运维文档补充启用条件和安全边界。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am '-Dtest=LocalActuatorMetricsConfigurationTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+定向配置测试 `5/5`、M03 配置校验 `4/4`、生产启动矩阵 `6/6` 通过；local-stub 打包应用临时启动后 `/actuator/metrics` 和 `/actuator/prometheus` 均返回 HTTP `200`，Prometheus 响应包含标准 `# HELP` 和 JVM 指标。完整测试、Spotless、Alibaba Checkstyle、ArchUnit、Compose 配置和 `git diff --check` 的最终结果以执行台账 D219 为准。未启动真实生产监控系统，未配置或验证生产告警阈值，未执行真实付费 Chat、Embedding、SQL Agent 请求，也未修改数据库、Docker 数据卷或业务数据。

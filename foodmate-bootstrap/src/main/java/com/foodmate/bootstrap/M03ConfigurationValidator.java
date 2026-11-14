@@ -26,6 +26,7 @@ public final class M03ConfigurationValidator {
         if (environment.acceptsProfiles(Profiles.of("prod"))) {
             validateDatabase(true);
             requireBoolean("foodmate.security.cookie-secure", true, "FOODMATE_COOKIE_SECURE");
+            validateActuatorExposure();
             validateRuntimeKeysIfEnabled();
         } else if (environment.acceptsProfiles(Profiles.of("dev"))) {
             validateDatabase(false);
@@ -49,6 +50,13 @@ public final class M03ConfigurationValidator {
             if ("postgres".equalsIgnoreCase(username) && "postgres".equalsIgnoreCase(password)) {
                 throw invalid("database default credentials");
             }
+        }
+    }
+
+    private void validateActuatorExposure() {
+        String exposure = value("management.endpoints.web.exposure.include");
+        for (String endpoint : exposure.split(",")) {
+            if ("*".equals(endpoint.trim())) throw invalid("management endpoint exposure");
         }
     }
 

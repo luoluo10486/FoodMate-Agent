@@ -76,6 +76,24 @@ class M03ConfigurationValidatorTest {
         assertDoesNotThrow(() -> new M03ConfigurationValidator(environment).validate());
     }
 
+    @Test
+    void productionRejectsWildcardActuatorExposure() {
+        MockEnvironment environment =
+                base("prod")
+                        .withProperty(
+                                "spring.datasource.url",
+                                "jdbc:postgresql://db.internal:5432/foodmate")
+                        .withProperty("spring.datasource.username", "foodmate")
+                        .withProperty("spring.datasource.password", "strong-password")
+                        .withProperty("foodmate.security.cookie-secure", "true")
+                        .withProperty("foodmate.runtime.service-jwt.enabled", "false")
+                        .withProperty("management.endpoints.web.exposure.include", "health,info,*");
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+    }
+
     private static MockEnvironment base(String profile) {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles(profile);

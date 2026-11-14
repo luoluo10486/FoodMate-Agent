@@ -20,13 +20,32 @@ class LocalActuatorMetricsConfigurationTest {
         PropertySource<?> properties = sources.get(0);
         assertThat(properties.getProperty("management.endpoints.web.exposure.include"))
                 .as("local Actuator web exposure")
-                .isEqualTo("health,info,metrics");
+                .isEqualTo("health,info,metrics,prometheus");
         assertThat(properties.getProperty("management.endpoint.health.probes.enabled"))
                 .as("local liveness/readiness probes")
                 .isEqualTo(true);
         assertThat(properties.getProperty("management.metrics.tags.application"))
                 .as("local metrics application tag")
                 .isEqualTo("${spring.application.name:foodmate}");
+        assertThat(properties.getProperty("management.metrics.export.prometheus.enabled"))
+                .as("local Prometheus exporter")
+                .isEqualTo("${FOODMATE_MANAGEMENT_PROMETHEUS_ENABLED:true}");
+    }
+
+    @Test
+    void productionProfileKeepsMetricsOptIn() throws IOException {
+        List<PropertySource<?>> sources =
+                new YamlPropertySourceLoader()
+                        .load("application-prod", new ClassPathResource("application-prod.yml"));
+
+        assertThat(sources).isNotEmpty();
+        PropertySource<?> properties = sources.get(0);
+        assertThat(properties.getProperty("management.endpoints.web.exposure.include"))
+                .as("production Actuator web exposure")
+                .isEqualTo("${FOODMATE_MANAGEMENT_ENDPOINTS:health,info}");
+        assertThat(properties.getProperty("management.metrics.export.prometheus.enabled"))
+                .as("production Prometheus exporter")
+                .isEqualTo("${FOODMATE_MANAGEMENT_PROMETHEUS_ENABLED:false}");
     }
 
     @Test

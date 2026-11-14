@@ -3170,3 +3170,16 @@
 | 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Bootstrap `75`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
 | 数据与费用边界 | 未执行数据库迁移、业务数据修改、Docker 数据卷操作或真实付费 Chat、Embedding、SQL Agent 请求；按当前授权跳过真实 provider 门禁。 |
 | 后续边界 | 统一指标后端、人工质量校准、生产告警阈值验收、价格核准、账单抽样对账、长稳/跨节点容量和正式发布验收仍需目标环境证据。 |
+
+## D219 统一指标暴露与生产默认关闭（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(ops): 暴露Prometheus指标端点` |
+| 代码范围 | `foodmate-bootstrap` 增加 `micrometer-registry-prometheus`；local profile 默认暴露 `health,info,metrics,prometheus` 并开启 exporter；prod profile 默认只暴露 `health,info`，通过 `FOODMATE_MANAGEMENT_ENDPOINTS` 和 `FOODMATE_MANAGEMENT_PROMETHEUS_ENABLED` 双开关显式启用。 |
+| 安全边界 | 生产启动校验拒绝以 `*` 暴露全部 Actuator 端点；生产文档要求启用后由部署网络 ACL 限制抓取来源。指标继续使用既有低基数标签，不新增用户、Run、Session、模型调用 ID 或异常正文标签。 |
+| 定向验证 | `LocalActuatorMetricsConfigurationTest` `5/5`、`M03ConfigurationValidatorTest` `4/4`、`M03ProductionStartupMatrixTest` `6/6` 通过；覆盖 local 端点开关、prod 默认值和 `*` 通配符拒绝。 |
+| 运行时 smoke | 使用打包后的 `local-stub` 应用临时启动并显式打开指标端点：`GET /actuator/metrics` HTTP `200`、`GET /actuator/prometheus` HTTP `200`；响应包含标准 `# HELP` 和 JVM 指标，验证后已停止进程。 |
+| 规范门禁 | `mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply` 通过；完整 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `366`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
+| 数据与费用边界 | 未修改数据库、Docker 数据卷或业务数据；未发起真实付费 Chat、Embedding、SQL Agent 请求，按当前授权跳过真实 provider 门禁。 |
+| 后续边界 | 本轮仅完成本地指标出口和生产默认关闭配置，不代表生产监控平台接入、告警阈值验收、人工质量校准、价格核准/账单对账、长稳/跨节点容量或正式发布验收。 |

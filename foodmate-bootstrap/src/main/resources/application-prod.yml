@@ -7,6 +7,19 @@ spring:
   flyway:
     enabled: false
 
+management:
+  endpoints:
+    web:
+      # 生产默认不公开指标；由部署网络 ACL 和显式环境变量共同开启。
+      exposure:
+        include: ${FOODMATE_MANAGEMENT_ENDPOINTS:health,info}
+  metrics:
+    tags:
+      application: ${spring.application.name:foodmate}
+    export:
+      prometheus:
+        enabled: ${FOODMATE_MANAGEMENT_PROMETHEUS_ENABLED:false}
+
 foodmate:
   runtime:
     stub-enabled: false
