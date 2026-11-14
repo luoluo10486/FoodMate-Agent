@@ -3039,3 +3039,15 @@
 | 规范门禁 | 全量 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 通过 |
 | 数据与费用边界 | 未删除业务数据、数据卷或临时恢复以外的数据库；未执行 `TRUNCATE`、`FLUSHDB`、迁移回滚或真实付费 Chat/Embedding/SQL Agent 请求 |
 | 后续边界 | 目标环境仍需独立备份、发布审批、迁移和 validation；生产消息延迟、多实例取消竞态、跨节点长稳和回滚演练仍未由本地证据覆盖 |
+
+## D209 取消 deadline 真实 PostgreSQL 门禁实现（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `test(runtime): 增加取消截止时间真实门禁` |
+| 代码范围 | 新增 `foodmate-bootstrap/src/test/java/com/foodmate/bootstrap/e2e/M14CancellationDeadlineE2ETest.java`；使用真实账户、Run、取消服务、`CancellationMapper` 和 PostgreSQL 验证绝对 deadline 的落库和过期扫描，测试数据按随机用户、会话和 Run 定向清理。 |
+| 编译与跳过验证 | `mvnw.cmd -B -ntp -pl foodmate-bootstrap -am test-compile` 通过；`-Dfoodmate.local-e2e=false -Dtest=M14CancellationDeadlineE2ETest` 按预期跳过 `1` 项。 |
+| 全量规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `72`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 通过。 |
+| 真实 E2E 状态 | 未执行 `-Dfoodmate.local-e2e=true`。Docker Desktop 当前无法连接 `dockerDesktopLinuxEngine` pipe，`docker info` 报 `The system cannot find the file specified`；真实 PostgreSQL E2E 不能记为通过。 |
+| 数据与费用边界 | 未执行新的数据库迁移、validation、回滚、删除、`TRUNCATE`、`FLUSHDB` 或数据卷操作；真实付费 Chat、Embedding、SQL Agent 门禁继续按授权跳过。 |
+| 后续动作 | Docker Desktop 恢复后，执行 `M14CancellationDeadlineE2ETest` 的 `foodmate.local-e2e=true` 门禁，并记录真实 PostgreSQL 连接、测试结果和定向清理证据；生产消息延迟、多实例取消竞态、跨节点长稳和目标环境验收仍需单独完成。 |

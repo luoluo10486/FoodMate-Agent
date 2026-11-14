@@ -1384,3 +1384,22 @@ git diff --check
 - R42 只读回滚前检查确认活动取消记录 `0`、已有 deadline 记录 `0`；本轮没有执行回滚、删除、`TRUNCATE`、`FLUSHDB` 或数据卷操作。
 
 本轮受影响契约测试共 `11/11` 通过：Application `6/6`，Infrastructure `5/5`。全量 `verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `71`（跳过 `42` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。真实付费 Chat、Embedding、SQL Agent 门禁继续按授权跳过；目标环境迁移仍需独立备份、发布审批和 validation 记录，不能由本地执行替代。
+
+## 40. 取消 deadline 真实门禁实现（2026-11-14）
+
+本轮补齐取消请求 deadline 的真实 PostgreSQL 门禁代码，并把执行状态与环境事实分开记录。门禁代码已提交到 Bootstrap 测试源集，默认不改变现有测试执行策略。
+
+- 新增 `foodmate-bootstrap/src/test/java/com/foodmate/bootstrap/e2e/M14CancellationDeadlineE2ETest.java`。测试使用真实 `UserAccountService`、`AgentRunCommandService`、`RuntimeCancellationService`、`CancellationMapper` 和 PostgreSQL：创建隔离用户与 Run，发送取消请求，断言持久化 `deadline_at - requested_at` 等于配置的 `17` 秒；再将该测试记录的 deadline 调整到过去时间，断言 `CancellationMapper.findDrainExpired` 能查到该记录。
+- 测试清理仅按本次随机用户、会话和 Run 的 ID 删除关联测试事实；不执行 `TRUNCATE`、`FLUSHDB`、宽泛清理或数据卷操作。真实 Runtime、Redis admission 和消息发送由测试专用无副作用端口隔离。
+- Bootstrap `test-compile` 通过；使用 `-Dfoodmate.local-e2e=false` 执行该测试时按预期跳过 `1` 项。全量 `verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `72`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。
+- Docker Desktop 当前仍无法提供 `dockerDesktopLinuxEngine` pipe（`docker info` 报 `The system cannot find the file specified`），因此没有使用 `-Dfoodmate.local-e2e=true` 运行真实 PostgreSQL E2E，也没有把该门禁记为通过。恢复 Docker Desktop 后，应先执行该测试，再补录 PostgreSQL、备份和清理结果。
+- 真实付费 Chat、Embedding、SQL Agent 门禁继续按授权跳过；生产消息延迟、多实例取消竞态、跨节点长稳和目标环境迁移仍需独立验收。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am test-compile
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am -Dfoodmate.local-e2e=false -Dtest=M14CancellationDeadlineE2ETest -Dsurefire.failIfNoSpecifiedTests=false test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+```

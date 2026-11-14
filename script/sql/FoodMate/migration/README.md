@@ -71,7 +71,7 @@ V33 不属于 Flyway 迁移，而是人工执行的生成式 seed：`seed/genera
 
 `V41__m2_2_tool_sql_invocation_control.sql`：为 Tool/SQL invocation 增加请求与结果摘要、唯一幂等键、pending/leased/terminal 执行状态、owner lease、Run admission/cancellation epoch 和 dispatch fence 快照。迁移只追加列、索引和约束，历史 V1 记录按已有终态回填；配套校验为 `validation/V41__m2_2_tool_sql_invocation_control_validation.sql`，回滚为只读前置检查 `rollback/R41__m2_2_tool_sql_invocation_control_precheck.sql`。本地 `FoodMate` 已于 2026-11-12 执行并通过 validation；其他环境仍需按备份、迁移、validation 顺序执行。
 
-`V42__m1_3_cancel_deadline.sql`：为 `agent_run_cancellations` 增加绝对 `deadline_at`，历史记录按 `requested_at + 30 seconds` 回填并设置非空约束，reconciler 以后按持久化 deadline 扫描活动取消请求。配套校验为 `validation/V42__m1_3_cancel_deadline_validation.sql`，回滚为只读前置检查 `rollback/R42__m1_3_cancel_deadline_precheck.sql`；当前本地库未执行，目标环境必须先完成备份并保存 validation 结果。
+`V42__m1_3_cancel_deadline.sql`：为 `agent_run_cancellations` 增加绝对 `deadline_at`，历史记录按 `requested_at + 30 seconds` 回填并设置非空约束，reconciler 以后按持久化 deadline 扫描活动取消请求。配套校验为 `validation/V42__m1_3_cancel_deadline_validation.sql`，回滚为只读前置检查 `rollback/R42__m1_3_cancel_deadline_precheck.sql`；本地 `FoodMate` 已于 2026-11-14 按备份、临时恢复校验、迁移、validation 和 rollback precheck 顺序执行并通过，备份与输出详见 `../EXECUTION_RECORD.md`；目标环境仍必须独立完成备份、审批和 validation。
 
 ## 配套文件矩阵
 
