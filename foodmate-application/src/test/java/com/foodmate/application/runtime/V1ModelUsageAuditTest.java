@@ -90,6 +90,41 @@ class V1ModelUsageAuditTest {
         assertTrue(!requestId.getValue().equals("run-request"));
     }
 
+    @Test
+    void copiesVersionSnapshotIntoUsageJson() throws Exception {
+        RuntimeEventRepository store = store();
+        V1RuntimeEventServiceImpl service = service(store);
+        when(store.eventHash(7L, "event-versioned-usage")).thenReturn(null);
+        when(store.dispatch(7L, "dispatch-1"))
+                .thenReturn(new RuntimeEventRepository.DispatchRow(1L, 0L, "active", 1));
+
+        service.accept(event(1, "event-versioned-usage", usagePayload("model-versioned")));
+
+        ArgumentCaptor<String> usage = ArgumentCaptor.forClass(String.class);
+        verify(store)
+                .insertUsage(
+                        anyLong(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        usage.capture(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any());
+        JsonNode persisted = MAPPER.readTree(usage.getValue());
+        assertEquals("eval-1", persisted.path("eval_id").asText());
+        assertEquals("prompt-v1", persisted.path("prompt_version").asText());
+        assertEquals("rubric-v1", persisted.path("rubric_version").asText());
+        assertEquals("route-v1", persisted.path("route_version").asText());
+        assertEquals("price-v1", persisted.path("price_version").asText());
+        assertEquals("budget-v1", persisted.path("budget_policy_version").asText());
+    }
+
     private static RuntimeEventRepository store() {
         RuntimeEventRepository store = mock(RuntimeEventRepository.class);
         when(store.runExists(7L)).thenReturn(true);
@@ -125,6 +160,12 @@ class V1ModelUsageAuditTest {
         payload.put("scene", "agent_run");
         payload.put("provider_code", "deterministic");
         payload.put("model_name", "deterministic-local-v1");
+        payload.put("eval_id", "eval-1");
+        payload.put("prompt_version", "prompt-v1");
+        payload.put("rubric_version", "rubric-v1");
+        payload.put("route_version", "route-v1");
+        payload.put("price_version", "price-v1");
+        payload.put("budget_policy_version", "budget-v1");
         payload.put("status", "success");
         payload.put("latency_ms", 1);
         payload.putObject("usage")

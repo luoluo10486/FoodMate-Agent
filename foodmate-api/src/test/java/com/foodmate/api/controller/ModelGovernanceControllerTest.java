@@ -63,7 +63,24 @@ class ModelGovernanceControllerTest {
                                 List.of(),
                                 List.of(),
                                 List.of(),
-                                List.of()));
+                                List.of(
+                                        new ModelGovernanceAdminService.UsageView(
+                                                "cloud_primary",
+                                                "deepseek-v4",
+                                                "agent_run",
+                                                "route-v2",
+                                                "price-v3",
+                                                "budget-v4",
+                                                "eval-7",
+                                                "prompt-v5",
+                                                "rubric-v2",
+                                                "success",
+                                                2L,
+                                                30L,
+                                                new BigDecimal("0.12"),
+                                                new BigDecimal("18.5"),
+                                                Instant.parse("2026-11-14T00:00:00Z"),
+                                                Instant.parse("2026-11-14T00:05:00Z")))));
 
         mvc.perform(
                         get("/api/admin/model-governance")
@@ -74,6 +91,9 @@ class ModelGovernanceControllerTest {
                 .andExpect(jsonPath("$.data.providers[0].provider_code", is("openai")))
                 .andExpect(jsonPath("$.data.providers[0].configured", is(true)))
                 .andExpect(jsonPath("$.data.providers[0].fingerprint", is("sha256:fingerprint")))
+                .andExpect(jsonPath("$.data.usage[0].route_version", is("route-v2")))
+                .andExpect(jsonPath("$.data.usage[0].prompt_version", is("prompt-v5")))
+                .andExpect(jsonPath("$.data.usage[0].rubric_version", is("rubric-v2")))
                 .andExpect(jsonPath("$.data.providers[0].api_key").doesNotExist());
     }
 

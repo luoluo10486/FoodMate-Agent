@@ -3127,3 +3127,17 @@
 | 完整验证 | `mvnw.cmd -B -ntp -pl foodmate-application,foodmate-bootstrap -am test` 通过：Shared `15`、Application `361`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `75`（跳过 `43` 个环境依赖测试）；`mvnw.cmd -B -ntp -pl foodmate-application -am test` 通过：Shared `15`、Application `361`；`mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过，Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 均通过；Compose 配置和 `git diff --check` 通过。 |
 | 数据与费用边界 | 未新增数据库迁移、未修改业务数据或 Docker 数据卷；未发起真实付费 Chat、Embedding、SQL Agent 请求，按用户授权继续跳过。 |
 | 后续边界 | 统一指标后端、人工校准、价格核准、账单抽样对账、生产长稳、跨节点容量和正式发布验收仍需在目标环境单独完成。 |
+
+## D216 模型用量版本审计查询（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(runtime): 补齐模型版本审计查询` |
+| 代码范围 | `V1RuntimeEventServiceImpl` 将 Eval、Prompt、rubric 版本复制到 `usage_json`；模型治理 Repository/Service、MyBatis 汇总查询和 API 响应新增路由、价格、预算、Eval、Prompt、rubric 快照维度；新增 application、infra、API 契约测试。 |
+| 查询口径 | 用量汇总按 provider、model、scene、状态及 `route_version`、`price_version`、`budget_policy_version`、`eval_id`、`prompt_version`、`rubric_version` 分组；历史记录不回填，缺失版本字段返回 `null`。 |
+| 安全边界 | 只保存脱敏版本标识和既有成本/用量事实；不保存 Prompt 正文、授权上下文、API Key、用户标识；不新增数据库字段或迁移。 |
+| 定向验证 | `V1ModelUsageAuditTest` `3/3`、`ModelGovernanceAdminServiceImplTest` `4/4`、`ModelGovernanceAdminMapperContractTest` `1/1`、`ModelGovernanceControllerTest` `5/5` 通过。 |
+| 受影响模块全量测试 | `mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra,foodmate-api -am test` 通过：Shared `15/15`、Application `362/362`、Infrastructure `150/150`（跳过 `26` 个环境依赖测试）、API `100/100`。 |
+| 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Bootstrap `75`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
+| 数据与费用边界 | 未新增数据库迁移、未回填历史用量、未修改业务数据或 Docker 数据卷；真实付费 Chat、Embedding、SQL Agent 请求按授权跳过。 |
+| 后续边界 | 统一指标后端、人工校准、质量告警阈值、价格核准、账单抽样对账、生产长稳、跨节点容量和正式发布验收仍需在目标环境单独完成。 |

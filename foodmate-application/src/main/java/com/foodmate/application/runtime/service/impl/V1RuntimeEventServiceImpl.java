@@ -910,6 +910,9 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
         usage.put("model_call_id", modelCallId);
         copyField(usage, payload, "provider_attempt_id");
         copyField(usage, payload, "provider_request_id");
+        copyField(usage, payload, "eval_id");
+        copyField(usage, payload, "prompt_version");
+        copyField(usage, payload, "rubric_version");
         copyField(usage, payload, "price_version");
         copyField(usage, payload, "route_version");
         copyField(usage, payload, "budget_policy_version");

@@ -22,6 +22,8 @@ import com.foodmate.shared.account.enums.UserRole;
 import com.foodmate.shared.error.BusinessException;
 import com.foodmate.shared.error.ErrorCode;
 import com.foodmate.shared.id.IdGenerator;
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -181,12 +183,36 @@ class ModelGovernanceAdminServiceImplTest {
                                 List.of(),
                                 List.of(),
                                 List.of(),
-                                List.of()));
+                                List.of(
+                                        new ModelGovernanceAdminRepository.UsageAggregate(
+                                                "cloud_primary",
+                                                "deepseek-v4",
+                                                "agent_run",
+                                                "route-v2",
+                                                "price-v3",
+                                                "budget-v4",
+                                                "eval-7",
+                                                "prompt-v5",
+                                                "rubric-v2",
+                                                "success",
+                                                2L,
+                                                30L,
+                                                new BigDecimal("0.12"),
+                                                new BigDecimal("18.5"),
+                                                Instant.parse("2026-11-14T00:00:00Z"),
+                                                Instant.parse("2026-11-14T00:05:00Z")))));
 
         ModelGovernanceAdminService.GovernanceView view = service.view(null);
 
         assertEquals(true, view.providers().getFirst().configured());
         assertEquals("sha256:fingerprint", view.providers().getFirst().fingerprint());
+        ModelGovernanceAdminService.UsageView usage = view.usage().getFirst();
+        assertEquals("route-v2", usage.routeVersion());
+        assertEquals("price-v3", usage.priceVersion());
+        assertEquals("budget-v4", usage.budgetPolicyVersion());
+        assertEquals("eval-7", usage.evalId());
+        assertEquals("prompt-v5", usage.promptVersion());
+        assertEquals("rubric-v2", usage.rubricVersion());
     }
 
     private static AdminWriteCommand command(

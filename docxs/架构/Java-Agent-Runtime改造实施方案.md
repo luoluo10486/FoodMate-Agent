@@ -16,6 +16,7 @@
 - Java Eval 质量观测收敛（2026-11-14）：Java Runtime 已对 `run.eval_decided` 和 Eval 相关模型失败事件记录低基数结果、原因和延迟指标；指标只保留 `pass/degrade/failed` 及固定失败原因，并在事件持久化与 SSE 序列更新成功后记录，避免无效事件提前计数。真实付费 Chat、Embedding、SQL Agent 门禁继续按授权跳过。
 - 结构化反馈质量观测收敛（2026-11-14）：新建的 Agent 反馈已纳入 `foodmate.agent.eval.feedback` Counter，结果固定为 `helpful/unhelpful`，风险固定为 `normal/high`；只有反馈事实成功插入并完成成功审计后计数，幂等重放、并发复用和失败提交不重复计数。该指标仍使用现有 Micrometer 注册表，未宣称已完成统一指标后端、人工校准或生产告警。
 - Eval 与模型版本快照收敛（2026-11-14，提交 `c9f6bd2e`）：Java Runtime 已在 `run.eval_decided`、`run.completed` 和成功/失败 `run.model_usage` 中固化 `eval_id`、`prompt_version`、`rubric_version`、`route_version`、`price_version`、`provider_code`、`model_name` 等可追溯字段；模型失败用量与成功用量复用同一版本元数据逻辑。该阶段不新增数据库迁移，不发起真实付费 provider 请求，反馈指标可从 Java 完成事实读取版本信息。
+- 模型用量版本审计查询收敛（2026-11-14）：`run.model_usage` 持久化时将 `eval_id`、`prompt_version`、`rubric_version` 与既有路由、价格、预算版本一并复制到 `usage_json`；模型治理只读汇总按完整版本维度分组，并通过管理 API 返回这些字段。该阶段不新增表字段、不回填历史记录，历史用量缺失的版本字段保持 `null`。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1548,3 +1549,26 @@ git diff --check
 ```
 
 定向验证已通过：`RuntimeStateMachineTest` `12/12`、`JavaRuntimeCommandServiceImplTest` `3/3`；模型成功和失败用量均断言 Prompt、route、price、model 快照字段。完整模块测试、规范门禁和 Compose 配置结果以 `script/sql/FoodMate/EXECUTION_RECORD.md` 的 D215 记录为准。真实付费 Chat、Embedding、SQL Agent 请求未执行，未修改数据库、Docker 数据卷或业务数据。
+
+## 47. 模型用量版本审计查询（2026-11-14）
+
+本轮提交说明：`feat(runtime): 补齐模型版本审计查询`。
+
+本轮把第 46 节产生的版本快照接入持久化审计和模型治理只读查询，保持现有表结构和脱敏边界：
+
+- `V1RuntimeEventServiceImpl` 将 `eval_id`、`prompt_version`、`rubric_version` 与 `route_version`、`price_version`、`budget_policy_version` 一并写入 `model_usage_logs.usage_json`；不写入 Prompt 正文、授权上下文、密钥或用户标识。
+- `ModelGovernanceAdminMapper` 的用量汇总按 provider、model、scene、状态及六类版本维度分组，application 端口和 API 响应新增同名快照字段，供管理端按版本核对调用成本和质量事实。
+- 既有 `route_version`、`price_version`、`budget_policy_version` 列继续作为结构化筛选事实； Eval/Prompt/rubric 版本仅从脱敏 `usage_json` 读取。历史记录不执行回填，缺失字段返回 `null`。
+- 新增持久化复制、汇总 SQL、application 映射和 API JSON 契约测试；不改变模型路由、预算、反馈幂等或事件顺序。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra,foodmate-api -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra,foodmate-api -am test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+定向测试 `V1ModelUsageAuditTest` `3/3`、`ModelGovernanceAdminServiceImplTest` `4/4`、`ModelGovernanceAdminMapperContractTest` `1/1`、`ModelGovernanceControllerTest` `5/5` 通过。受影响模块全量测试 Shared `15/15`、Application `362/362`、Infrastructure `150/150`（跳过 `26` 个环境依赖测试）、API `100/100`；全量 `verify -Palibaba-code-style` 通过，Bootstrap `75`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。真实付费 Chat、Embedding、SQL Agent 请求按授权跳过；未新增数据库迁移、未回填历史数据、未修改 Docker 数据卷或业务数据。
