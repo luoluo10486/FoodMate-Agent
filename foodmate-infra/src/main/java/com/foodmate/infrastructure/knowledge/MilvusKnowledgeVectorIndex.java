@@ -37,7 +37,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-/** Milvus 向量索引适配器，保持 Python collection 的字段和过滤语义。 */
+/** Milvus 向量索引适配器，保持既有 collection 字段和过滤语义。 */
 @Component
 @ConditionalOnProperty(name = "foodmate.rag.java-index.backend", havingValue = "milvus")
 public final class MilvusKnowledgeVectorIndex implements KnowledgeVectorIndexPort {

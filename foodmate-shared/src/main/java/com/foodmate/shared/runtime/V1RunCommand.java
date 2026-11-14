@@ -8,7 +8,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
-/** V1 Java 到 Python 的 RunCommand 命令信封。 */
+/** V1 Java 控制面发送给 Java Runtime 的 RunCommand 命令信封。 */
 public record V1RunCommand(
         @JsonProperty("schema_version") String schemaVersion,
         @JsonProperty("run_id") String runId,

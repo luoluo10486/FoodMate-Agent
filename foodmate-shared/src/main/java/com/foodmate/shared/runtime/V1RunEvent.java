@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
 import java.util.Objects;
 
-/** V1 Python -> Java RunEvent envelope 的不可变 Java 表示。 */
+/** V1 Java Runtime 发送给 Java 控制面的 RunEvent envelope 不可变 Java 表示。 */
 public record V1RunEvent(
         @JsonProperty("schema_version") String schemaVersion,
         @JsonProperty("run_id") String runId,

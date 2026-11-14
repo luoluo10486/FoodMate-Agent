@@ -21,9 +21,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Java Runtime Phase 1 的 V1 HTTP 兼容入口。 */
+/** Java Runtime 的 V1 HTTP 兼容入口，仅用于显式兼容、回滚和契约测试。 */
 @RestController
-@ConditionalOnProperty(name = "foodmate.runtime.java.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "foodmate.runtime.legacy-http.enabled", havingValue = "true")
 public final class JavaRuntimeController {
     private final JavaRuntimeCommandService service;
     private final String contractVersion;

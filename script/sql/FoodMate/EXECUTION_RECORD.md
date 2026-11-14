@@ -3304,3 +3304,15 @@
 | 配置与工作区 | `docker compose --env-file .env -f docker/compose.yml config --quiet` 和 `git diff --check` 通过；未修改数据库、Docker 数据卷或业务数据。 |
 | 外部门禁 | 未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量或跨节点验收；按用户授权继续跳过，不把本地门禁写成外部通过。 |
 | 运维边界 | 默认 RocketMQ 业务通道不变；仅兼容契约测试或人工回滚窗口允许显式开启 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=true`，窗口结束后必须重新创建容器关闭。 |
+
+## D230 Java Runtime HTTP 兼容面统一收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(runtime): 统一Java HTTP兼容开关`；Java Runtime 入口、契约注释、配置文档和执行台账同步提交。 |
+| 代码范围 | `JavaRuntimeController` 与 `RuntimeGatewayController`、`RuntimeProposalController` 共用 `foodmate.runtime.legacy-http.enabled` 条件装配；默认 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=false`，RocketMQ 为正式业务通道。 |
+| 契约与注释 | V1 Runtime 公共契约 Javadoc 统一描述 Java 控制面、Java Runtime 与 Java Tool Gateway；Milvus 适配器注释改为兼容既有 collection 语义，未改变 JSON 字段、Schema 版本或序列化兼容性。 |
+| 默认关闭验证 | `RuntimeLegacyHttpGuardTest` 同时断言三类 Controller 在默认配置下均未注册；JavaRuntime、RuntimeGateway 兼容测试仍显式开启开关。定向测试共 `5/5` 通过。 |
+| 格式与完整验证 | `spotless:apply`、`mvnw.cmd -B -ntp verify -Palibaba-code-style`、`docker compose --env-file .env -f docker/compose.yml config --quiet` 和 `git diff --check` 均通过；全量结果为 Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `77`（跳过 `43` 个环境依赖测试），Alibaba Checkstyle `0 violations`，ArchUnit 通过。 |
+| 外部门禁 | 本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点验收；按用户授权暂时跳过，不把本地门禁写成外部通过。 |
+| 数据与运维边界 | 未修改数据库、Docker 数据卷或业务数据；兼容入口仅供契约测试或人工回滚窗口显式开启，窗口结束后必须重新创建容器关闭。 |

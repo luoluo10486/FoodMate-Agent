@@ -12,7 +12,8 @@ import java.util.regex.Pattern;
 /**
  * V1 RunEvent 中的多意图任务契约。
  *
- * <p>该类型只描述 Python 提出的语义任务，不代表用户授权或工具批准。Java 在接收 {@code run.routed} 时重新校验任务图，避免不合法的模型结果进入后续执行链路。
+ * <p>该类型只描述 Java Runtime planner 生成的语义任务，不代表用户授权或工具批准。Java 控制面在接收 {@code run.routed}
+ * 时重新校验任务图，避免不合法的模型结果进入后续执行链路。
  */
 public record V1IntentTask(
         @JsonProperty("task_id") String taskId,

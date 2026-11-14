@@ -3,7 +3,7 @@ package com.foodmate.shared.runtime;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
 
-/** 版本化的 Java 到 Python 取消命令信封。 */
+/** 版本化的 Java 控制面发送给 Java Runtime 的取消命令信封。 */
 public record V1CancelCommand(
         @JsonProperty("schema_version") String schemaVersion,
         @JsonProperty("run_id") String runId,

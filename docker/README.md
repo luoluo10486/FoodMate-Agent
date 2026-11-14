@@ -41,7 +41,7 @@ docker compose --env-file .env -f docker/compose.yml logs -f foodmate
 
 Java 容器使用 `local` profile，Runtime 和知识 Worker 由同一 Java 进程装配。按示例配置中的 deterministic 路由启动时，不会调用付费模型或 Embedding 服务；若启用 Java HTTP provider，分析请求会调用配置的云模型。应用容器不会自动执行 `script/sql/FoodMate` 迁移，迁移必须按版本人工执行并记录。
 
-旧 HTTP Runtime/Proposal 入口默认关闭。Compose 通过
+三个旧 HTTP Runtime 兼容入口（JavaRuntime、Gateway、Proposal）默认关闭。Compose 通过
 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=false` 保持 Java 控制面只暴露正式
 RocketMQ 业务通道；MQ 不可用时不会自动回退 HTTP。只有兼容契约测试或人工回滚窗口
 才允许在当前 PowerShell 或被忽略的 `.env` 中显式设置为 `true`，并在窗口结束后重新创建

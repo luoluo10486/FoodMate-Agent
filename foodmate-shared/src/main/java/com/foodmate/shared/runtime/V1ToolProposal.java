@@ -3,7 +3,7 @@ package com.foodmate.shared.runtime;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 
-/** V1 Python 到 Java 的工具提案消息。 */
+/** V1 Java Runtime 发送给 Java Tool Gateway 的工具提案消息。 */
 public record V1ToolProposal(
         @JsonProperty("schema_version") String schemaVersion,
         @JsonProperty("proposal_id") String proposalId,

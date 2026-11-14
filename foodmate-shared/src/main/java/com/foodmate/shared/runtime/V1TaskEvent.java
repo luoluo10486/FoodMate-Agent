@@ -7,7 +7,7 @@ import java.util.Set;
 /**
  * V1 多意图任务事件的协议约束。
  *
- * <p>任务事件只描述 Python 编排器观察到的进度，不能替代 Java 对授权、确认和业务写入的裁决。
+ * <p>任务事件只描述 Java Runtime 编排器观察到的进度，不能替代 Java 控制面对授权、确认和业务写入的裁决。
  */
 public final class V1TaskEvent {
     private static final Map<String, State> EVENT_STATES =

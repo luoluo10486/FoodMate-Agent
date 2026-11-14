@@ -30,6 +30,7 @@
 - Milvus 确定性知识门禁复验（2026-11-14）：在现有 healthy Milvus 上使用唯一 collection `foodmate_knowledge_it_1aba8fb05b48` 完成同一 Java Knowledge Worker 上传、索引、公开检索、禁用可见性和删除清理闭环；40 个迁移、成本为 0、collection 清理和临时资源均无错误。该结果补齐本地 Milvus backend 证据，不替代真实 provider、生产容量或跨环境验收。
 - 全量 Java 门禁复验（2026-11-14）：在当前 `main` 工作区重新执行 `mvnw.cmd -B -ntp verify -Palibaba-code-style`，Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）全部通过；Spotless、Alibaba Checkstyle `0 violations` 和 ArchUnit 通过。该复验不包含真实 provider、付费 SQL Agent、在线 OWASP 漏洞库、生产长稳或跨节点验收，按当前授权继续保留为后续边界。
 - Legacy HTTP 兼容入口显式开关（2026-11-14）：`RuntimeGatewayController` 和 `RuntimeProposalController` 增加 `foodmate.runtime.legacy-http.enabled` 条件装配，Compose 与 `application.yml` 默认关闭；只有兼容契约测试或人工回滚窗口才允许显式设置 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=true`。RocketMQ 仍是默认业务通道，新增默认关闭守卫测试和兼容测试显式开关配置；全量 Java 门禁继续通过。
+- Java Runtime HTTP 兼容面统一收口（2026-11-14）：`JavaRuntimeController` 同样纳入 `foodmate.runtime.legacy-http.enabled` 条件装配，默认 Compose 不再注册三类 Runtime HTTP 兼容 Controller；V1 消息字段和 RocketMQ 主通道不变，默认关闭守卫测试扩展覆盖三类 Controller，Java-only 活跃契约注释同步移除 Python 运行时方向。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1826,11 +1827,11 @@ git status --short
 
 ## 60. Legacy HTTP 兼容入口显式开关（2026-11-14）
 
-本轮将迁移收尾阶段仍保留的 HTTP Runtime/Proposal 入口收敛为显式兼容能力，避免默认启动时继续暴露已由 RocketMQ 承担的内部 HTTP 派发面：
+本轮将迁移收尾阶段仍保留的三类 HTTP Runtime 入口统一收敛为显式兼容能力，避免默认启动时继续暴露已由 RocketMQ 承担的内部 HTTP 派发面：
 
-- `RuntimeGatewayController` 和 `RuntimeProposalController` 使用 `@ConditionalOnProperty`，仅在 `foodmate.runtime.legacy-http.enabled=true` 时装配；默认值来自 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=false`。
-- `docker/compose.yml` 和 `docker/.env.example` 透传该开关并保持关闭；默认 Compose 启动不会注册两个 legacy Controller，也不会因 MQ 不可用自动回退 HTTP。
-- `RuntimeGatewayControllerTest` 和 `M15FoodLogWriterHttpE2ETest` 显式打开开关，继续覆盖兼容 HTTP 契约；新增 `RuntimeLegacyHttpGuardTest` 验证默认配置下两个 Controller 均未注册。
+- `JavaRuntimeController`、`RuntimeGatewayController` 和 `RuntimeProposalController` 使用 `@ConditionalOnProperty`，仅在 `foodmate.runtime.legacy-http.enabled=true` 时装配；默认值来自 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=false`。
+- `docker/compose.yml` 和 `docker/.env.example` 透传该开关并保持关闭；默认 Compose 启动不会注册三个 Runtime HTTP 兼容 Controller，也不会因 MQ 不可用自动回退 HTTP。
+- `RuntimeGatewayControllerTest` 和 `M15FoodLogWriterHttpE2ETest` 显式打开开关，继续覆盖兼容 HTTP 契约；新增 `RuntimeLegacyHttpGuardTest` 验证默认配置下三个 Controller 均未注册。
 - 该开关不影响正式 RocketMQ consumer、Java Runtime 状态机、SSE 或模型治理链路。人工回滚窗口必须同步记录开启时间、调用方、回滚原因和关闭结果，结束后重新创建容器使配置生效。
 
 本轮验证命令：
@@ -1844,3 +1845,24 @@ git status --short
 ```
 
 验证结果：Spotless 自动修复 `RuntimeLegacyHttpGuardTest` 格式后，全量 `verify -Palibaba-code-style` 通过；Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `77`（跳过 `43` 个环境依赖测试）无失败或错误，Spotless、Alibaba Checkstyle `0 violations` 和 ArchUnit 均通过。Compose 配置和工作区空白检查通过。真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按授权继续跳过，未修改数据库、Docker 数据卷或业务数据。
+
+## 61. Java Runtime HTTP 兼容面统一收口（2026-11-14）
+
+本轮补齐上一轮开关遗漏的 Java Runtime 自身 HTTP 入口，并清理活跃 Java 契约中的 Python 运行时表述：
+
+- JavaRuntimeController 与两个 legacy Controller 共用 foodmate.runtime.legacy-http.enabled，默认 Java-only Compose 只通过 RocketMQ 处理业务派发；兼容测试或人工回滚窗口显式开启后才注册三类 Runtime HTTP 入口。
+- RuntimeLegacyHttpGuardTest 现在断言 JavaRuntimeController、RuntimeGatewayController、RuntimeProposalController 三类 Bean 在默认配置下均不存在；现有 Java Runtime 直接控制器测试不改变协议字段。
+- V1RunCommand、V1RunEvent、V1ToolProposal、V1ToolResult、V1TaskEvent、V1IntentTask、V1CancelCommand、V1SkipCommand 的公共 Javadoc 改为 Java 控制面、Java Runtime 和 Java Tool Gateway 之间的现行方向；V1 JSON 字段、Schema 版本和序列化兼容性保持不变。Milvus 适配器注释改为兼容既有 collection 语义，不再把 Python 作为当前实现依赖。
+- 配置指南补充 FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED，并将正式 transport 默认值修正为 rocketmq；历史 HTTP 兼容说明保留为显式测试/回滚边界。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-api,foodmate-shared,foodmate-infra -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-api -am "-Dtest=JavaRuntimeControllerTest,RuntimeGatewayControllerTest,RuntimeLegacyHttpGuardTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+定向测试已通过：JavaRuntime 2、RuntimeGateway 2、默认关闭守卫 1，共 5 项；完整 Maven、Spotless、Alibaba Checkstyle、ArchUnit 和 Compose 门禁在提交前执行并记录到 D230。真实 provider、付费 SQL Agent、在线 OWASP、生产治理、长稳容量和跨节点验收继续按授权跳过。
