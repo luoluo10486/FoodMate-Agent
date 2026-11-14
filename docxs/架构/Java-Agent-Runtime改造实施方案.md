@@ -41,6 +41,7 @@
 - Java Runtime 默认传输配置统一收口（2026-11-14，提交 `eea00b22`）：正式 `application.yml` 的运行时传输默认值为 `rocketmq`；Bootstrap readiness、Runtime dispatch/DLQ、Knowledge outbox 和 Data Retention publisher 的 8 个 `@Value` 注入点同步以 `rocketmq` 作为缺省值，避免配置缺失时误走 HTTP 语义。`local-stub`、HTTP 兼容测试和取消测试仍显式使用 `http` 或 `disabled`，未改变显式配置行为。
 - 双 JVM 门禁默认传输收口（2026-11-14）：`m1-6-dual-jvm.ps1` 在未传入 `-IncludeAgentRun` 时显式使用 `foodmate.runtime.transport=disabled`，只有 AgentRun 多实例门禁才使用 RocketMQ；普通会话读取基线不再默认装配遗留 HTTP Runtime 客户端。契约测试锁定该分支，兼容 HTTP 仍只由显式 HTTP 测试/回滚窗口启用。
 - Java-only Schema 注释迁移收口（2026-11-14）：新增 V44 只修改 `runtime_runs` 和 `knowledge_index_outbox` 的 PostgreSQL 表注释，消除现行数据库元数据中的 Python Runtime 归属；validation 检查缺失、非 Java 或残留 Python 注释，rollback 仅提供只读前置检查。V1/V6/V16 等已执行历史脚本不原地修改，升级环境需按备份、V44、validation 和台账顺序人工执行。
+- 前端与 SQL 运维入口 Java-only 收口（2026-11-14）：Vite 开发代理注释改为 Java API 与双 JVM 端口边界，SQL 执行说明将公共知识索引维护职责明确归于 Java Worker；当前开发、联调和运维入口不再按 RocketMQ Proxy 或 Python SDK 说明操作。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -2045,3 +2046,19 @@ git diff --check
 ```
 
 验证结果：`FlywayV44MigrationScriptTest` `2/2` 通过；两份 V44 只读 SQL 在当前 PostgreSQL 执行成功，均读取到 2 条历史 Python 注释（`invalid_java_runtime_comments=2`、`legacy_runtime_comment_rows=2`），证明升级库仍待人工执行 V44。本轮未执行 V44 数据库迁移、未修改 PostgreSQL/Docker 数据卷或业务数据，真实 provider、付费 SQL Agent、生产安全、长稳容量和跨节点门禁继续按授权跳过。
+
+## 70. 前端与 SQL 运维入口 Java-only 收口（2026-11-14）
+
+本轮修正两个仍可能误导当前操作的入口说明：
+
+- `foodmate-ui/vite.config.ts` 将本地 API 代理说明改为 Java API `8080` 与双 JVM 门禁 `18080`，不再把端口描述为 RocketMQ Proxy 占用。
+- `script/sql/FoodMate/README.md` 将公共知识索引维护职责明确为 Java Knowledge Worker、Java M3 保留任务和知识 purge Worker，Python SDK 只作为历史背景，不属于当前执行入口。
+
+本轮验证命令：
+
+```powershell
+git diff --check
+git status --short
+```
+
+验证结果：入口文本检查和空白检查通过；本轮只修改注释和运维说明，没有修改 Java、前端运行逻辑、数据库、Docker Compose 或业务数据，因此不重复执行 Maven、前端构建或外部门禁。

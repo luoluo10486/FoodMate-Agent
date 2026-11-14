@@ -3426,3 +3426,12 @@
 | 配套检查 | 新增 V44 validation、rollback precheck 和 `FlywayV44MigrationScriptTest`；迁移只执行 `COMMENT ON TABLE`，不含数据删除、结构删除或回写。 |
 | 验证 | `FlywayV44MigrationScriptTest` `2/2` 通过；validation 和 rollback precheck 在当前 PostgreSQL 只读执行成功，分别返回 `invalid_java_runtime_comments=2` 和 `legacy_runtime_comment_rows=2`；Spotless、`git diff --check` 通过。 |
 | 执行边界 | 本轮未执行 V44 数据库迁移，未修改 PostgreSQL/Docker 数据卷或业务数据；当前库仍保留 2 条历史注释，目标环境必须按备份、V44、validation 和台账流程人工执行。 |
+
+## D241 前端与 SQL 运维入口 Java-only 收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `docs(架构): 收口前端与SQL运维入口`。 |
+| 代码范围 | Vite 开发代理注释改为 Java API/双 JVM 端口边界；SQL 执行说明明确 Java Knowledge Worker、Java M3 保留任务和 purge Worker 为公共知识索引当前维护入口。 |
+| 验证 | `git diff --check` 通过；本轮未改变前端运行逻辑、Java、数据库、Docker Compose 或业务数据。 |
+| 外部门禁 | 真实 provider、付费 SQL Agent、生产安全、长稳容量和跨节点门禁继续按授权跳过。 |

@@ -39,7 +39,7 @@
 
 - `maintenance/cleanup-local-tool-registry.ps1`：删除无引用的 `e2e_tool_*` 注册残留并重放七个正式工具种子。
 - `maintenance/reset-local-business-data.ps1`：备份后清理本地业务/运行时测试事实，保留账号、参考数据和正式工具，并可重建 USDA 营养目录。
-- 公共知识 Milvus/Redis 外部索引不再由 Python SDK 维护；删除和重试统一通过 Java M3 保留任务及知识 purge Worker 执行，营养事实继续以 PostgreSQL 为准。
+- 公共知识 Milvus/Redis 外部索引统一由 Java Knowledge Worker、Java M3 保留任务和知识 purge Worker 维护，营养事实以 PostgreSQL 为准；历史 Python SDK 不属于当前执行入口。
 
 维护脚本默认只做 dry-run；执行删除前必须使用脚本要求的确认短语，并把实际输出、备份文件和保护范围追加到 `EXECUTION_RECORD.md`。
 

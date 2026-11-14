@@ -8,7 +8,7 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5173,
-    // 本地 RocketMQ Proxy 占用 8080 时，Java API 可切换到 18080；生产由部署层注入。
+    // 本地 Java API 默认使用 8080；双 JVM 门禁可切换到 18080，生产由部署层注入。
     proxy: {
       '/api': {
         target: process.env.VITE_API_PROXY_TARGET ?? 'http://127.0.0.1:8080',
