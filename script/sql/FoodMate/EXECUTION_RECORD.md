@@ -3292,3 +3292,15 @@
 | 工作区边界 | `git diff --check` 通过；未修改数据库、Docker 数据卷或业务数据。 |
 | 外部门禁 | 本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点验收；按用户授权继续跳过，不把本地门禁写成外部通过。 |
 | 后续边界 | 外部 provider、漏洞库、生产治理、长稳/跨节点容量和正式发布验收仍需目标环境独立证据。 |
+
+## D229 Legacy HTTP 兼容入口显式开关（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(runtime): 默认关闭兼容HTTP入口`；代码、配置、测试和文档在本轮统一提交。 |
+| 代码范围 | `RuntimeGatewayController`、`RuntimeProposalController` 增加 `foodmate.runtime.legacy-http.enabled` 条件装配；`application.yml`、Compose 和 `.env.example` 默认关闭 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED`。 |
+| 兼容测试 | `RuntimeGatewayControllerTest` 和 `M15FoodLogWriterHttpE2ETest` 显式启用开关；新增 `RuntimeLegacyHttpGuardTest` 验证默认配置下两个 Controller 不注册。 |
+| 格式与完整验证 | `spotless:apply` 后，`mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `77`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations` 和 ArchUnit 通过。 |
+| 配置与工作区 | `docker compose --env-file .env -f docker/compose.yml config --quiet` 和 `git diff --check` 通过；未修改数据库、Docker 数据卷或业务数据。 |
+| 外部门禁 | 未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量或跨节点验收；按用户授权继续跳过，不把本地门禁写成外部通过。 |
+| 运维边界 | 默认 RocketMQ 业务通道不变；仅兼容契约测试或人工回滚窗口允许显式开启 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=true`，窗口结束后必须重新创建容器关闭。 |

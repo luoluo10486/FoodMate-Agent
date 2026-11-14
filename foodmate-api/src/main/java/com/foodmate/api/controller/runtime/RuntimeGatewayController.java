@@ -14,6 +14,7 @@ import com.foodmate.shared.trace.TraceContextHolder;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** legacy HTTP Runtime 回调 Java 的兼容网关接口。 */
 @RestController
+@ConditionalOnProperty(name = "foodmate.runtime.legacy-http.enabled", havingValue = "true")
 public class RuntimeGatewayController {
     private final RuntimeGatewayService service;
     private final String contractVersion;

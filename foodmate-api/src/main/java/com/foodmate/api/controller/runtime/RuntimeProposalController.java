@@ -12,6 +12,7 @@ import com.foodmate.shared.security.ServiceJwt.PublicKeyRing;
 import com.foodmate.shared.trace.TraceContextHolder;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** legacy HTTP Proposal 的 Java 兼容入口；生产环境由 RocketMQ consumer 调用同一应用服务。 */
 @RestController
+@ConditionalOnProperty(name = "foodmate.runtime.legacy-http.enabled", havingValue = "true")
 public class RuntimeProposalController {
     private final RuntimeProposalService proposals;
     private final ObjectMapper mapper;

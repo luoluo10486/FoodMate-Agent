@@ -38,6 +38,7 @@ class RuntimeGatewayControllerTest {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
+        registry.add("foodmate.runtime.legacy-http.enabled", () -> true);
         registry.add("foodmate.runtime.service-jwt.enabled", () -> true);
         registry.add(
                 "foodmate.runtime.service-jwt.java-public-key",

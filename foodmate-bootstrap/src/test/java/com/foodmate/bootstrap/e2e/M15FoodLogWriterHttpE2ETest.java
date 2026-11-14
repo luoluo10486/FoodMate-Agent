@@ -30,6 +30,7 @@ import org.springframework.test.context.DynamicPropertySource;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "foodmate.runtime.transport=http",
+            "foodmate.runtime.legacy-http.enabled=true",
             "foodmate.runtime.admission.enabled=false",
             "foodmate.runtime.agent-base-url=http://localhost:9002",
             "foodmate.runtime.dispatch-poll-ms=3600000",

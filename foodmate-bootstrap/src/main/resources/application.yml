@@ -73,6 +73,9 @@ foodmate:
     # RocketMQ 是正式业务派发通道；http 仅作为显式兼容/契约测试通道。
     # 两者互斥，同一进程只能启用一个。
     transport: ${FOODMATE_AGENT_TRANSPORT:rocketmq}
+    # 旧 HTTP Runtime/Proposal 入口默认不装配，只能为兼容契约或人工回滚显式开启。
+    legacy-http:
+      enabled: ${FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED:false}
     admission:
       # 开启后必须连接 Redis；Redis 不可用时新 Run 直接返回 503，不退回进程内计数。
       enabled: ${FOODMATE_AGENT_ADMISSION_ENABLED:false}
