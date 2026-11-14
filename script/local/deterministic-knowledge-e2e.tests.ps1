@@ -35,8 +35,16 @@ if ($scriptText -notmatch 'FOODMATE_RAG_MILVUS_COLLECTION\s*=\s*\$milvusCollecti
 if ($scriptText -notmatch 'FOODMATE_MODEL_HTTP_ENABLED\s*=\s*"false"') { throw "Knowledge E2E must disable HTTP model calls" }
 if ($scriptText -notmatch 'FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_API_KEY\s*=\s*""') { throw "Knowledge E2E must clear chat model credentials" }
 if ($scriptText -notmatch 'FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_EMBEDDING_API_KEY\s*=\s*""') { throw "Knowledge E2E must clear embedding model credentials" }
+if ($scriptText -notmatch 'FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_BASE_URL\s*=\s*""') { throw "Knowledge E2E must clear chat model base URL" }
+if ($scriptText -notmatch 'FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_EMBEDDING_BASE_URL\s*=\s*""') { throw "Knowledge E2E must clear embedding model base URL" }
+if ($scriptText -notmatch 'FOODMATE_RAG_EMBEDDING_API_KEY\s*=\s*""') { throw "Knowledge E2E must clear RAG embedding credentials" }
+if ($scriptText -notmatch 'FOODMATE_RAG_EMBEDDING_BASE_URL\s*=\s*""') { throw "Knowledge E2E must clear RAG embedding base URL" }
 if ($scriptText -notmatch '\$minioUser\s*=\s*"fmit\$suffix"') { throw "Knowledge E2E MinIO root user must stay within MinIO's 20 character limit" }
 if ($scriptText -notmatch 'minio/health/ready') { throw "Knowledge E2E must wait for MinIO readiness before upload" }
+if ($scriptText -notmatch 'Ensure-MinioBucket\s+\$containerNames\.minio') { throw "Knowledge E2E must initialize its isolated MinIO bucket" }
+if ($scriptText -notmatch 'x-amz-content-sha256') { throw "Knowledge E2E MinIO bucket request must sign the payload hash" }
+if ($scriptText -notmatch '\$stage\s*=\s*"minio_bucket"') { throw "Knowledge E2E must report the MinIO bucket stage" }
+if ($scriptText -match '\$host\s*=') { throw "Knowledge E2E must not overwrite PowerShell's read-only Host variable" }
 if ($scriptText -notmatch 'FOODMATE_MODEL_GOVERNANCE_INPUT_PRICE_PER_MILLION\s*=\s*"0"') { throw "Knowledge E2E must set zero model input cost" }
 if ($scriptText -notmatch 'FOODMATE_MODEL_GOVERNANCE_OUTPUT_PRICE_PER_MILLION\s*=\s*"0"') { throw "Knowledge E2E must set zero model output cost" }
 if ($scriptText -notmatch 'tmpfs') { throw "Knowledge E2E temporary infrastructure must not use named data volumes" }

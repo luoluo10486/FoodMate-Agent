@@ -163,6 +163,87 @@ function Wait-Container([string]$Name, [scriptblock]$Probe, [int]$Seconds) {
     throw "Temporary service did not become ready: $Name"
 }
 
+function ConvertTo-HexString([byte[]]$Bytes) {
+    return [Convert]::ToHexString($Bytes).ToLowerInvariant()
+}
+
+function Get-Sha256Hex([string]$Value) {
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return ConvertTo-HexString ($sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes($Value)))
+    } finally {
+        $sha256.Dispose()
+    }
+}
+
+function Get-HmacSha256Bytes([byte[]]$Key, [string]$Value) {
+    $hmac = [System.Security.Cryptography.HMACSHA256]::new($Key)
+    try {
+        return $hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes($Value))
+    } finally {
+        $hmac.Dispose()
+    }
+}
+
+function New-MinioPutBucketRequest(
+    [string]$Bucket,
+    [string]$AccessKey,
+    [string]$SecretKey
+) {
+    if ($Bucket -notmatch '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$') {
+        throw "Temporary MinIO bucket name is invalid"
+    }
+    $region = "us-east-1"
+    $service = "s3"
+    $hostHeader = "127.0.0.1:9000"
+    $now = (Get-Date).ToUniversalTime()
+    $dateStamp = $now.ToString("yyyyMMdd", [Globalization.CultureInfo]::InvariantCulture)
+    $amzDate = $now.ToString("yyyyMMddTHHmmssZ", [Globalization.CultureInfo]::InvariantCulture)
+    $payloadHash = Get-Sha256Hex ""
+    $canonicalUri = "/$([Uri]::EscapeDataString($Bucket))"
+    $canonicalHeaders =
+        "host:$hostHeader`nx-amz-content-sha256:$payloadHash`nx-amz-date:$amzDate`n"
+    $signedHeaders = "host;x-amz-content-sha256;x-amz-date"
+    $canonicalRequest =
+        "PUT`n$canonicalUri`n`n$canonicalHeaders`n$signedHeaders`n$payloadHash"
+    $scope = "$dateStamp/$region/$service/aws4_request"
+    $stringToSign =
+        "AWS4-HMAC-SHA256`n$amzDate`n$scope`n$(Get-Sha256Hex $canonicalRequest)"
+    $dateKey = Get-HmacSha256Bytes ([Text.Encoding]::UTF8.GetBytes("AWS4$SecretKey")) $dateStamp
+    $regionKey = Get-HmacSha256Bytes $dateKey $region
+    $serviceKey = Get-HmacSha256Bytes $regionKey $service
+    $signingKey = Get-HmacSha256Bytes $serviceKey "aws4_request"
+    $signature = ConvertTo-HexString (Get-HmacSha256Bytes $signingKey $stringToSign)
+    return [ordered]@{
+        host = $hostHeader
+        date = $amzDate
+        payload_hash = $payloadHash
+        authorization =
+            "AWS4-HMAC-SHA256 Credential=$AccessKey/$scope,SignedHeaders=$signedHeaders,Signature=$signature"
+        url = "http://127.0.0.1:9000$canonicalUri"
+    }
+}
+
+function Ensure-MinioBucket(
+    [string]$MinioContainer,
+    [string]$Bucket,
+    [string]$AccessKey,
+    [string]$SecretKey
+) {
+    $request = New-MinioPutBucketRequest $Bucket $AccessKey $SecretKey
+    $curlArguments = @(
+        "exec", $MinioContainer, "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}",
+        "-X", "PUT", "-H", "Host: $($request.host)",
+        "-H", "x-amz-date: $($request.date)",
+        "-H", "x-amz-content-sha256: $($request.payload_hash)",
+        "-H", "Authorization: $($request.authorization)", $request.url
+    )
+    $status = [string]::Join("", @(& docker @curlArguments 2>$null)).Trim()
+    if ($LASTEXITCODE -ne 0 -or $status -notmatch '^(20[0-9]|409)$') {
+        throw "Temporary MinIO bucket creation failed"
+    }
+}
+
 function Initialize-TemporaryDatabase([string]$PostgresName) {
     $sqlRoot = Join-Path $repoRoot "script/sql/FoodMate"
     $baselinePath = Join-Path $sqlRoot "baseline/V1__init_core_schema.sql"
@@ -559,6 +640,8 @@ try {
                 $minioImage, "server", "/data", "--console-address", ":9001"
             ) "Temporary MinIO could not start"
         Wait-Container $containerNames.minio { (Get-ContainerHealth $containerNames.minio) -eq "healthy" } 60
+        $stage = "minio_bucket"
+        Ensure-MinioBucket $containerNames.minio "foodmate-knowledge-it" $minioUser $minioPassword
 
         $stage = "rocketmq_topology"
         $eventDlqTopic = "%DLQ%$($groups.agentEvent)"
@@ -626,6 +709,10 @@ try {
             FOODMATE_MODEL_HTTP_ENABLED = "false"
             FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_API_KEY = ""
             FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_EMBEDDING_API_KEY = ""
+            FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_BASE_URL = ""
+            FOODMATE_MODEL_PROVIDER_CLOUD_PRIMARY_EMBEDDING_BASE_URL = ""
+            FOODMATE_RAG_EMBEDDING_API_KEY = ""
+            FOODMATE_RAG_EMBEDDING_BASE_URL = ""
             FOODMATE_RUNTIME_MODEL_ENABLED = "false"
             FOODMATE_DOCKER_PAID_EXECUTION_ENABLED = "false"
             FOODMATE_MODEL_GOVERNANCE_DEFAULT_PROVIDER = "deterministic"
