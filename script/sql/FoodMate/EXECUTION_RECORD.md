@@ -3209,3 +3209,16 @@
 | 其他验证 | `docker compose --env-file .env -f docker/compose.yml config --quiet`、`git diff --check` 通过。 |
 | 部署边界 | Compose 不自动启动 Prometheus 或 Alertmanager；规则阈值需在 staging 依据质量、流量和容量基线校准，静态契约和本地指标端点不代表生产告警通知、长稳、跨节点容量或正式发布验收。 |
 | 数据与费用边界 | 未修改数据库、Docker 数据卷或业务数据；未启动 Prometheus/Alertmanager；真实付费 Chat、Embedding、SQL Agent 请求按授权跳过。 |
+
+## D222 模型成本账单抽样对账契约（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(ops): 增加模型成本账单对账契约`；方案文档、Docker 运维文档和部署回滚文档同步提交。 |
+| 代码范围 | 新增 `script/ops/model-cost-billing-reconciliation.ps1` 只读对账入口和 `script/ops/model-cost-billing-reconciliation.tests.ps1` 契约测试；账单 CSV 与 `model_usage_logs` 聚合事实按 provider/model/price_version/currency 比对。 |
+| 账单输入 | 必填 `provider_code`、`model_name`、`price_version`、`currency`、`billed_cost`、`period_start`、`period_end`；负金额、重复键、非法时间窗口、缺列直接拒绝；`-ValidateOnly` 不访问数据库。 |
+| 查询与审批证据 | 只读取未软删除的 `success/degraded` 用量、`model_price_versions` 和成功 `model.price.create` 操作审计；不执行 INSERT/UPDATE/DELETE/DDL、迁移、队列清空或 Docker 数据卷操作。 |
+| 结果契约 | `matched` 表示金额在 `-Tolerance` 内且有价格/审计证据；缺用量、成本、币种、账单、价格核准证据或金额差异均为 `attention`，退出码 `2`。 |
+| 定向验证 | `pwsh -NoProfile -File script/ops/model-cost-billing-reconciliation.tests.ps1` 通过，覆盖合法 CSV、币种标准化、负金额拒绝、只读关键字和数据库表引用。 |
+| 数据与费用边界 | 当前本地模型治理表和用量事实为空，未导入真实供应商账单，未产生“对账通过”结论；未修改数据库、Docker 数据卷或业务数据，真实付费 Chat、Embedding、SQL Agent 请求按授权跳过。 |
+| 后续边界 | 真实账单获取与授权、目标环境只读连接、人工价格核准、差异解释、生产告警通知、长稳/跨节点容量和正式发布验收仍需单独证据。 |

@@ -66,6 +66,28 @@ pwsh -NoProfile -File script/ops/prometheus-alert-rules.tests.ps1
 
 本地只做静态契约检查；若环境安装了 `promtool`，脚本会额外执行 `promtool check rules`。告警触发后的第一步应查看 readiness、应用日志、操作失败原因和队列所属操作，再按发布/故障手册处理；不得通过删除数据卷、清空队列或绕过 Java Runtime 解决积压。
 
+### 模型成本账单抽样对账
+
+供应商账单抽样对账入口为 `script/ops/model-cost-billing-reconciliation.ps1`。输入 CSV 必须包含 `provider_code`、`model_name`、`price_version`、`currency`、`billed_cost`、`period_start` 和 `period_end`；脚本按 provider/model/price_version/currency 与 PostgreSQL `model_usage_logs` 的成功/降级调用聚合比较，并检查对应价格版本和 `model.price.create` 成功审计是否存在。金额差异使用显式 `-Tolerance`，默认 `0.01`，不把四舍五入差异静默当作一致。
+
+先只做账单文件预检：
+
+```powershell
+pwsh -NoProfile -File script/ops/model-cost-billing-reconciliation.ps1 `
+  -BillingFile .\billing-sample.csv `
+  -From 2026-11-01T00:00:00Z `
+  -To 2026-11-02T00:00:00Z `
+  -ValidateOnly
+```
+
+目标环境执行只读对账时移除 `-ValidateOnly`，脚本默认只连接本地 `foodmate-postgres` 和 `FoodMate` 数据库，并拒绝 production/staging 数据库名；退出码为 `0` 才表示所有样本匹配，`2` 表示需要人工处理。脚本不打印账单原文、Prompt、用户标识或密钥，不执行迁移、写入、删除、清空队列或修改 Docker 数据卷。真实账单文件、供应商后台授权和人工复核结论不得提交仓库。
+
+契约检查：
+
+```powershell
+pwsh -NoProfile -File script/ops/model-cost-billing-reconciliation.tests.ps1
+```
+
 Java Runtime 的 planner、composer、eval 和 SQL 只复用 Java 模型治理路由；默认使用 deterministic provider。要启用真实 LLM，请在被忽略的根目录 `.env` 中设置 `FOODMATE_DOCKER_MODEL_HTTP_ENABLED=true`、provider/model、端点、API Key 和已审计价格配置。宿主机的同名非 Docker 变量不会自动进入容器，容器也不会从源码或镜像读取凭据。
 
 应用容器不会自动执行数据库迁移。启动前应确认 V16-V29 已按 `script/sql/FoodMate` 的顺序实际执行，启动后检查 Java readiness，以及应用日志中的 Outbox/Runtime/Knowledge Worker 状态。修改 Java 源码后必须重新执行 `up -d --build foodmate`，仅重启不会更新镜像内容。停止时使用 `docker compose ... down` 保留数据卷，除非明确需要销毁本地卷并另行确认。

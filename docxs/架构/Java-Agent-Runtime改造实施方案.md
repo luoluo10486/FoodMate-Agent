@@ -21,6 +21,7 @@
 - 统一指标暴露收敛（2026-11-14）：Bootstrap 增加 Micrometer Prometheus registry；`local` profile 默认暴露 `/actuator/metrics` 和 `/actuator/prometheus`，`prod` profile 默认只暴露 `health,info`，必须同时设置 `FOODMATE_MANAGEMENT_ENDPOINTS` 和 `FOODMATE_MANAGEMENT_PROMETHEUS_ENABLED=true` 才启用 Prometheus 抓取。生产启动校验拒绝 `*` 通配符暴露，部署文档要求通过网络 ACL 限制抓取来源；本轮不把本地端点当作生产监控平台、告警阈值或长稳容量证据。
 - 模型成本完整性审计收敛（2026-11-14，代码提交 `f1b56c80`）：管理员运营审计报告新增 `MODEL_COST_INTEGRITY` 只读检查，按成功/降级模型调用聚合 Token、价格版本、成本非空性、成本非负性和币种一致性；非 deterministic provider 必须具备可回溯价格版本，deterministic provider 保留本地零成本例外。模型用量持久化摘要同步保存成本币种，报告只返回计数、最早问题时间和稳定原因码，不读取 Prompt、请求/响应正文、授权上下文或密钥。未新增数据库字段、迁移或历史回填；真实付费 provider 门禁按当前授权跳过。
 - Prometheus 告警规则契约收敛（2026-11-14，代码提交 `210b9455`）：新增 `docker/prometheus/foodmate-agent-runtime-alerts.yml`，覆盖 Eval 失败/降级比例、Eval P95 延迟、固定标签队列深度和 Agent 操作失败比例；失败率带低流量保护，规则只使用既有低基数标签并保留 `for` 持续窗口。新增 `script/ops/prometheus-alert-rules.tests.ps1` 检查告警名称、指标、阈值、固定标签和敏感字段边界；Docker 与部署文档明确由外部 Prometheus 加载、生产 ACL 和 staging 校准要求。本轮不自动启动监控系统、不把本地规则检查视为生产告警或容量验收。
+- 模型成本账单抽样对账契约收敛（2026-11-14）：新增 `script/ops/model-cost-billing-reconciliation.ps1` 只读入口和契约测试；结构化 CSV 按 provider/model/price_version/currency 与成功/降级模型用量聚合事实对比，检查成本缺失、币种差异、未匹配用量、价格版本和 `model.price.create` 成功审计证据。`-ValidateOnly` 只校验账单文件，真实查询默认拒绝 production/staging 数据库名并只通过 Docker PostgreSQL 执行 SELECT；任何差异返回 `attention` 和非零退出码。本轮不导入真实供应商账单、不修改数据库、不把本地空库结果写成对账完成。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1680,3 +1681,21 @@ git diff --check
 ```
 
 规则契约脚本通过；当前环境未安装 `promtool` 时只执行静态契约检查。Compose 配置和 `git diff --check` 通过；未启动 Prometheus、未连接 Alertmanager、未执行 staging/production 告警通知或容量验收，真实付费 Chat、Embedding、SQL Agent 请求按授权跳过。
+
+## 53. 模型成本账单抽样对账契约（2026-11-14）
+
+本轮把价格核准和供应商账单对账中可以在仓库内固化的输入、查询和失败边界收敛为只读运维契约，不伪造外部账单证据：
+
+- 新增 `script/ops/model-cost-billing-reconciliation.ps1`，使用结构化 CSV 输入和 `Import-Csv` 校验 provider、model、price version、币种、非负账单金额及限定时间窗口；重复键、非法时间、负金额和缺失字段直接失败。
+- PostgreSQL 查询只统计 `model_usage_logs` 中未软删除的 `success/degraded` 调用，按 provider/model/price_version/currency 聚合成本和调用数，并通过 `model_price_versions` 与成功的 `model.price.create` `operation_audits` 检查价格事实和人工确认审计证据；脚本不执行任何写入、迁移、删除、清空队列或数据卷操作。
+- 对账状态固定为 `matched`、`cost_difference`、`missing_usage`、`missing_usage_cost`、`currency_mismatch`、`price_approval_evidence_missing` 和 `usage_without_billing`；任一非 `matched` 行返回 `billing_reconciliation_status=attention` 和退出码 `2`，避免空库或缺账单被误报为通过。
+- 新增 `script/ops/model-cost-billing-reconciliation.tests.ps1`，验证 CSV 正例、负金额拒绝、只读 SQL 关键字、模型用量/价格/审计表引用和 `ValidateOnly` 输出；Docker/部署文档补充受控账单文件、人工复核、数据库名保护和原始账单保留边界。
+
+本轮验证命令：
+
+```powershell
+pwsh -NoProfile -File script/ops/model-cost-billing-reconciliation.tests.ps1
+git diff --check
+```
+
+契约测试通过；当前本地数据库的模型用量和价格表为空，未导入真实供应商账单，因此未执行出“对账通过”结论。真实账单授权、目标环境只读连接、人工价格核准、账单差异解释、生产长稳/跨节点容量和正式发布验收仍需目标环境证据。
