@@ -3352,3 +3352,15 @@
 | 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `83`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
 | 外部门禁 | 真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按用户授权跳过；不把本地结果写成外部通过。 |
 | 数据边界 | 未修改数据库、Docker 数据卷或业务数据。 |
+
+## D234 Java Runtime Outbox 默认传输迁移收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(sql): 收口Runtime Outbox默认传输`；V43 迁移、只读配套脚本、契约测试、实施方案和 SQL 台账同步提交。 |
+| 代码范围 | 新增 `migration/V43__m1_4_rocketmq_transport_default.sql`，将 `runtime_dispatch_outbox.transport` 的新记录默认值改为 `rocketmq`；不回写已有传输事实。 |
+| SQL 配套 | 新增 `validation/V43__m1_4_rocketmq_transport_default_validation.sql` 与 `rollback/R43__m1_4_rocketmq_transport_default_precheck.sql`，均只读；README、迁移矩阵和 CHANGELOG 已登记 V43。 |
+| 定向验证 | `FlywayV43MigrationScriptTest` 通过，结果为 `2/2`；覆盖默认值、中文注释、非破坏迁移和只读配套边界。 |
+| 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `153`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `83`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
+| 数据与执行边界 | V43 本轮未在 PostgreSQL 执行，未修改数据库、Docker 数据卷或业务数据；目标环境必须按备份、人工执行、validation 和发布台账流程落地。 |
+| 外部门禁 | 真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按用户授权跳过；不把本地脚本测试写成迁移已执行或外部通过。 |

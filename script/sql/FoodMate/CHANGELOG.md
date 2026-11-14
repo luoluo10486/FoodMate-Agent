@@ -1,5 +1,11 @@
 # FoodMate 数据库变更说明
 
+## 2026-11-14 V43 Java-only Runtime Outbox RocketMQ 缺省值
+
+- 新增 `migration/V43__m1_4_rocketmq_transport_default.sql`，将 `runtime_dispatch_outbox.transport` 的列默认值从历史 HTTP 兼容值收口为 `rocketmq`。
+- 迁移只改变新记录的默认表达，不回写已有 Outbox 传输事实；配套 `validation/V43__m1_4_rocketmq_transport_default_validation.sql` 和 `rollback/R43__m1_4_rocketmq_transport_default_precheck.sql` 均为只读检查。
+- 该迁移不由 Java 启动自动执行，目标环境必须按备份、人工执行、validation 和执行台账流程落地。
+
 ## 2026-08-23 V26 结构化 Agent 反馈配套登记
 
 - V26 `agent_feedback` 迁移、validation 和只读 rollback precheck 已纳入 SQL 目录；该迁移不由 Java 启动自动执行。
