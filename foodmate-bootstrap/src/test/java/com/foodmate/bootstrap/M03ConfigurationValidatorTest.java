@@ -35,6 +35,38 @@ class M03ConfigurationValidatorTest {
     }
 
     @Test
+    void httpRuntimeTransportRequiresValidAgentBaseUrl() {
+        MockEnvironment environment =
+                new MockEnvironment().withProperty("foodmate.runtime.transport", "http");
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+
+        environment.withProperty("foodmate.runtime.agent-base-url", "ftp://runtime.internal");
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+
+        environment.withProperty("foodmate.runtime.agent-base-url", "http://runtime.internal:9002");
+        assertDoesNotThrow(() -> new M03ConfigurationValidator(environment).validate());
+    }
+
+    @Test
+    void httpRuntimeTransportRejectsCredentialedAgentBaseUrl() {
+        MockEnvironment environment =
+                new MockEnvironment()
+                        .withProperty("foodmate.runtime.transport", "http")
+                        .withProperty(
+                                "foodmate.runtime.agent-base-url",
+                                "https://user:secret@runtime.internal");
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> new M03ConfigurationValidator(environment).validate());
+    }
+
+    @Test
     void productionCannotDisableRuntimeTransport() {
         MockEnvironment environment =
                 base("prod").withProperty("foodmate.runtime.transport", "disabled");

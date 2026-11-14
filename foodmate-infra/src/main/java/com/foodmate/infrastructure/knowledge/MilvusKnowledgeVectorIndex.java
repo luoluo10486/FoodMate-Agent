@@ -35,10 +35,12 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
 /** Milvus 向量索引适配器，保持既有 collection 字段和过滤语义。 */
 @Component
+@Primary
 @ConditionalOnProperty(name = "foodmate.rag.java-index.backend", havingValue = "milvus")
 public final class MilvusKnowledgeVectorIndex implements KnowledgeVectorIndexPort {
     private static final String PUBLIC_SCOPE = "public_published";

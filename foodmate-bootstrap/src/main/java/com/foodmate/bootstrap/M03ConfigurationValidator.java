@@ -2,6 +2,7 @@ package com.foodmate.bootstrap;
 
 import com.foodmate.shared.security.ServiceJwt;
 import jakarta.annotation.PostConstruct;
+import java.net.URI;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.spec.PKCS8EncodedKeySpec;
@@ -42,6 +43,23 @@ public final class M03ConfigurationValidator {
         if (!RUNTIME_TRANSPORTS.contains(transport)) throw invalid("runtime transport");
         if (environment.acceptsProfiles(Profiles.of("prod")) && "disabled".equals(transport)) {
             throw invalid("runtime transport disabled in production");
+        }
+        if ("http".equals(transport)) validateHttpRuntimeBaseUrl();
+    }
+
+    private void validateHttpRuntimeBaseUrl() {
+        String configured = value("foodmate.runtime.agent-base-url");
+        if (configured.isBlank()) throw invalid("runtime agent base URL");
+        try {
+            URI uri = URI.create(configured);
+            String scheme = uri.getScheme();
+            if ((!"http".equals(scheme) && !"https".equals(scheme))
+                    || uri.getHost() == null
+                    || uri.getUserInfo() != null) {
+                throw invalid("runtime agent base URL");
+            }
+        } catch (IllegalArgumentException exception) {
+            throw invalid("runtime agent base URL");
         }
     }
 

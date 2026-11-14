@@ -13,6 +13,7 @@ foodmate:
     stub-enabled: true
     # Stub 配置不依赖 RocketMQ，使用 HTTP 兼容通道完成本地契约验证。
     transport: http
+    agent-base-url: ${FOODMATE_RUNTIME_AGENT_BASE_URL:http://localhost:8080}
     admission:
       enabled: false
     service-jwt:

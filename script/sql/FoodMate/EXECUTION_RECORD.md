@@ -3435,3 +3435,14 @@
 | 代码范围 | Vite 开发代理注释改为 Java API/双 JVM 端口边界；SQL 执行说明明确 Java Knowledge Worker、Java M3 保留任务和 purge Worker 为公共知识索引当前维护入口。 |
 | 验证 | `git diff --check` 通过；本轮未改变前端运行逻辑、Java、数据库、Docker Compose 或业务数据。 |
 | 外部门禁 | 真实 provider、付费 SQL Agent、生产安全、长稳容量和跨节点门禁继续按授权跳过。 |
+
+## D242 Java Runtime HTTP 兼容地址 fail-closed 收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(config): 收紧HTTP兼容地址校验`；Java 校验器、local-stub 配置、契约测试、配置指南、实施方案和本执行台账同步提交。 |
+| 代码范围 | `M03ConfigurationValidator` 在 `foodmate.runtime.transport=http` 时强制要求 `foodmate.runtime.agent-base-url`，仅接受绝对 `http/https` 地址并拒绝用户信息；`application-local-stub.yml` 通过 `FOODMATE_RUNTIME_AGENT_BASE_URL` 提供本地默认地址；Java 内存/Milvus 向量索引标记为主端口实现，避免与 HTTP 知识搜索兼容客户端发生歧义。 |
+| 定向验证 | `M03ConfigurationValidatorTest` 和 `FoodMateApplicationTest` 通过，覆盖缺失、非法协议、合法地址和凭据地址；配置校验不发起网络请求。 |
+| 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style`、Spotless、Alibaba Checkstyle、ArchUnit、Compose 配置检查和 `git diff --check` 均通过。 |
+| 数据与外部门禁 | 未修改数据库、Docker 数据卷或业务数据；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按授权继续跳过。 |
+| 运维边界 | 正式 Compose 继续使用 RocketMQ；HTTP 仅作为显式兼容测试或人工回滚窗口，窗口结束后仍需关闭 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED` 并重建容器。 |

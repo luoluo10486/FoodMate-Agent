@@ -42,6 +42,7 @@
 - 双 JVM 门禁默认传输收口（2026-11-14，提交 `1810c0d7`）：`m1-6-dual-jvm.ps1` 在未传入 `-IncludeAgentRun` 时显式使用 `foodmate.runtime.transport=disabled`，只有 AgentRun 多实例门禁才使用 RocketMQ；普通会话读取基线不再默认装配遗留 HTTP Runtime 客户端。契约测试锁定该分支，兼容 HTTP 仍只由显式 HTTP 测试/回滚窗口启用。
 - Java-only Schema 注释迁移收口（2026-11-14，提交 `f1d9624b`）：新增 V44 只修改 `runtime_runs` 和 `knowledge_index_outbox` 的 PostgreSQL 表注释，消除现行数据库元数据中的 Python Runtime 归属；validation 检查缺失、非 Java 或残留 Python 注释，rollback 仅提供只读前置检查。V1/V6/V16 等已执行历史脚本不原地修改，升级环境需按备份、V44、validation 和台账顺序人工执行。
 - 前端与 SQL 运维入口 Java-only 收口（2026-11-14，提交 `3c6b9eeb`）：Vite 开发代理注释改为 Java API 与双 JVM 端口边界，SQL 执行说明将公共知识索引维护职责明确归于 Java Worker；当前开发、联调和运维入口不再按 RocketMQ Proxy 或 Python SDK 说明操作。
+- HTTP 兼容地址 fail-closed 收口（2026-11-14）：`transport=http` 现在必须同时提供 `foodmate.runtime.agent-base-url`，并在启动期校验绝对 `http/https` 地址、主机和无用户信息；`local-stub` 明确使用本地地址，避免兼容配置合法但客户端 Bean 未装配。Java 内存/Milvus 向量索引标记为主端口实现，HTTP 知识搜索客户端只保留兼容候选，避免同一进程出现端口歧义。新增 M03 配置契约测试覆盖缺失、非法、合法和凭据型地址；RocketMQ 正式通道与默认关闭兼容入口不变。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -2062,3 +2063,23 @@ git status --short
 ```
 
 验证结果：入口文本检查和空白检查通过；本轮只修改注释和运维说明，没有修改 Java、前端运行逻辑、数据库、Docker Compose 或业务数据，因此不重复执行 Maven、前端构建或外部门禁。
+
+## 71. Java Runtime HTTP 兼容地址 fail-closed 收口（2026-11-14）
+
+本轮补齐显式 HTTP 兼容传输的启动期地址契约，避免配置选择了 HTTP 但没有可用客户端 Bean 时静默保留请求：
+
+- `M03ConfigurationValidator` 在 `foodmate.runtime.transport=http` 时要求 `foodmate.runtime.agent-base-url` 非空，并校验其为绝对 `http/https` URI，拒绝相对地址、非 HTTP(S) 协议和包含用户信息的地址；`rocketmq`、`disabled` 的现有规则保持不变。
+- `application-local-stub.yml` 通过 `FOODMATE_RUNTIME_AGENT_BASE_URL` 提供本地兼容地址默认值，`local-stub` 启动不再依赖隐式缺省；Java 内存/Milvus 索引以 `@Primary` 保持当前 Java RAG 为端口权威实现，HTTP 知识搜索客户端不会覆盖 Java 索引；正式 Compose 仍使用 RocketMQ，不新增 HTTP 回退。
+- M03 配置测试覆盖 HTTP 地址缺失、协议错误、合法地址和凭据地址；该校验只验证配置形状，不发起网络请求。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am "-Dtest=M03ConfigurationValidatorTest,FoodMateApplicationTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权继续跳过；本轮不修改数据库、Docker 数据卷或业务数据。

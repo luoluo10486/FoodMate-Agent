@@ -14,10 +14,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
 /** 可重复的 Java 向量索引实现；用于 local-stub、契约测试和 Milvus 切换前的灰度。 */
 @Component
+@Primary
 @ConditionalOnProperty(
         name = "foodmate.rag.java-index.backend",
         havingValue = "memory",
