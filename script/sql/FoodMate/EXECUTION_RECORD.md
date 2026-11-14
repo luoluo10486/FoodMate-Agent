@@ -3416,3 +3416,13 @@
 | 契约验证 | `script/local/m1-6-dual-jvm.tests.ps1` 同步锁定 `rocketmq/disabled` 分支；PowerShell AST 和契约检查通过。 |
 | 当前边界 | 普通会话读取基线不再默认装配遗留 HTTP Runtime 客户端；显式 HTTP 仍仅用于兼容契约测试或人工回滚窗口。 |
 | 验证范围 | 本轮仅修改门禁脚本、契约测试和实施台账，未启动双 JVM、未修改数据库或 Docker 数据卷，真实 provider/付费 SQL Agent/生产门禁继续按授权跳过。 |
+
+## D240 Java-only Schema 注释迁移收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `chore(sql): 收口Java运行时表注释`。 |
+| 代码范围 | 基线 `V1__init_core_schema.sql` 的 `runtime_runs` 注释改为 Java Agent Runtime；新增 V44 迁移修正升级库的 `runtime_runs` 与 `knowledge_index_outbox` 表注释。 |
+| 配套检查 | 新增 V44 validation、rollback precheck 和 `FlywayV44MigrationScriptTest`；迁移只执行 `COMMENT ON TABLE`，不含数据删除、结构删除或回写。 |
+| 验证 | `FlywayV44MigrationScriptTest` `2/2` 通过；validation 和 rollback precheck 在当前 PostgreSQL 只读执行成功，分别返回 `invalid_java_runtime_comments=2` 和 `legacy_runtime_comment_rows=2`；Spotless、`git diff --check` 通过。 |
+| 执行边界 | 本轮未执行 V44 数据库迁移，未修改 PostgreSQL/Docker 数据卷或业务数据；当前库仍保留 2 条历史注释，目标环境必须按备份、V44、validation 和台账流程人工执行。 |

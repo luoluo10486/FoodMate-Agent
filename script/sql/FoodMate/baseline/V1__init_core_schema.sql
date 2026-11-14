@@ -1026,7 +1026,7 @@ CREATE TABLE user_auth_sessions (
 CREATE UNIQUE INDEX uk_user_auth_sessions_token_hash ON user_auth_sessions (session_token_hash);
 CREATE INDEX idx_user_auth_sessions_user_expires ON user_auth_sessions (user_id, expires_at) WHERE revoked_at IS NULL AND is_deleted = FALSE;
 
-COMMENT ON TABLE runtime_runs IS 'Runtime 运行表，保存 Java 与 Python Agent Runtime 的运行状态。';
+COMMENT ON TABLE runtime_runs IS 'Runtime 运行表，保存 Java Agent Runtime 的运行状态。';
 COMMENT ON COLUMN runtime_runs.run_id IS 'Runtime 运行标识。';
 COMMENT ON COLUMN runtime_runs.status IS 'Runtime 运行状态。';
 COMMENT ON COLUMN runtime_runs.updated_at IS '运行状态最后更新时间。';

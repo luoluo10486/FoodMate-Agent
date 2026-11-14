@@ -40,6 +40,7 @@
 - Java Runtime HTTP 兼容面统一收口（2026-11-14，提交 `c1d377ab`）：`JavaRuntimeController` 同样纳入 `foodmate.runtime.legacy-http.enabled` 条件装配，默认 Compose 不再注册三类 Runtime HTTP 兼容 Controller；V1 消息字段和 RocketMQ 主通道不变，默认关闭守卫测试扩展覆盖三类 Controller，Java-only 活跃契约注释同步移除 Python 运行时方向。
 - Java Runtime 默认传输配置统一收口（2026-11-14，提交 `eea00b22`）：正式 `application.yml` 的运行时传输默认值为 `rocketmq`；Bootstrap readiness、Runtime dispatch/DLQ、Knowledge outbox 和 Data Retention publisher 的 8 个 `@Value` 注入点同步以 `rocketmq` 作为缺省值，避免配置缺失时误走 HTTP 语义。`local-stub`、HTTP 兼容测试和取消测试仍显式使用 `http` 或 `disabled`，未改变显式配置行为。
 - 双 JVM 门禁默认传输收口（2026-11-14）：`m1-6-dual-jvm.ps1` 在未传入 `-IncludeAgentRun` 时显式使用 `foodmate.runtime.transport=disabled`，只有 AgentRun 多实例门禁才使用 RocketMQ；普通会话读取基线不再默认装配遗留 HTTP Runtime 客户端。契约测试锁定该分支，兼容 HTTP 仍只由显式 HTTP 测试/回滚窗口启用。
+- Java-only Schema 注释迁移收口（2026-11-14）：新增 V44 只修改 `runtime_runs` 和 `knowledge_index_outbox` 的 PostgreSQL 表注释，消除现行数据库元数据中的 Python Runtime 归属；validation 检查缺失、非 Java 或残留 Python 注释，rollback 仅提供只读前置检查。V1/V6/V16 等已执行历史脚本不原地修改，升级环境需按备份、V44、validation 和台账顺序人工执行。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -2023,3 +2024,24 @@ git status --short
 ```
 
 验证结果：文档空白检查通过；七个入口均包含 Java-only 或迁移前历史边界，关键面试链路和组件表不再把 Python Runtime 作为当前职责。未重复执行 Maven、Docker 或真实外部门禁，因为本轮没有 Java、Compose、数据库或脚本行为变化；旧 Runtime 空目录仍不含文件且未被 Git 跟踪。
+
+## 69. Java-only Schema 注释迁移收口（2026-11-14）
+
+本轮继续处理 Java-only 迁移遗留的数据库元数据边界，不原地修改已经执行的历史迁移：
+
+- 基线 `V1__init_core_schema.sql` 的 `runtime_runs` 表注释改为 Java Agent Runtime；已执行的 V6/V16 历史脚本保留原文，由更高版本迁移修正升级环境。
+- 新增 `V44__m1_4_java_runtime_schema_comments.sql`，只更新 `runtime_runs` 与 `knowledge_index_outbox` 的表注释，不改变列、索引、约束或业务数据。
+- 新增 V44 只读 validation 与 rollback precheck，分别检查缺失/非 Java/Python 残留注释和回滚前的历史注释数量；新增 `FlywayV44MigrationScriptTest` 锁定无删除、清空或结构变更。
+- SQL 执行说明、迁移矩阵和当前版本号同步到 V44；目标数据库仍需人工备份、执行 V44、运行 validation 并追加台账，不能把脚本存在视为已执行。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-infra -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-infra -am "-Dtest=FlywayV44MigrationScriptTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+Get-Content -Raw -LiteralPath "script/sql/FoodMate/validation/V44__m1_4_java_runtime_schema_comments_validation.sql" | docker exec -i foodmate-postgres psql -U postgres -d FoodMate -v ON_ERROR_STOP=1
+Get-Content -Raw -LiteralPath "script/sql/FoodMate/rollback/R44__m1_4_java_runtime_schema_comments_precheck.sql" | docker exec -i foodmate-postgres psql -U postgres -d FoodMate -v ON_ERROR_STOP=1
+git diff --check
+```
+
+验证结果：`FlywayV44MigrationScriptTest` `2/2` 通过；两份 V44 只读 SQL 在当前 PostgreSQL 执行成功，均读取到 2 条历史 Python 注释（`invalid_java_runtime_comments=2`、`legacy_runtime_comment_rows=2`），证明升级库仍待人工执行 V44。本轮未执行 V44 数据库迁移、未修改 PostgreSQL/Docker 数据卷或业务数据，真实 provider、付费 SQL Agent、生产安全、长稳容量和跨节点门禁继续按授权跳过。
