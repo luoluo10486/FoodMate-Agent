@@ -28,6 +28,7 @@
 
 - 知识 Worker 确定性门禁收敛（2026-11-14，代码提交 `400d5b38`）：`deterministic-knowledge-e2e.ps1` 在临时 MinIO readiness 后使用签名 PUT 创建隔离 bucket，并显式清空 Compose 环境可能继承的 Chat/Embedding provider 地址和密钥；契约测试锁定这些边界。`VectorBackend=memory` 完整执行已通过，40 个数据库迁移、上传/索引/Outbox/公开检索/禁用可见性/删除链路均通过，临时资源无清理错误，成本为 0。真实 provider、漏洞库和其他付费/外部门禁继续按授权跳过。
 - Milvus 确定性知识门禁复验（2026-11-14）：在现有 healthy Milvus 上使用唯一 collection `foodmate_knowledge_it_1aba8fb05b48` 完成同一 Java Knowledge Worker 上传、索引、公开检索、禁用可见性和删除清理闭环；40 个迁移、成本为 0、collection 清理和临时资源均无错误。该结果补齐本地 Milvus backend 证据，不替代真实 provider、生产容量或跨环境验收。
+- 全量 Java 门禁复验（2026-11-14）：在当前 `main` 工作区重新执行 `mvnw.cmd -B -ntp verify -Palibaba-code-style`，Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）全部通过；Spotless、Alibaba Checkstyle `0 violations` 和 ArchUnit 通过。该复验不包含真实 provider、付费 SQL Agent、在线 OWASP 漏洞库、生产长稳或跨节点验收，按当前授权继续保留为后续边界。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1803,3 +1804,21 @@ git diff --check
 ```
 
 Milvus 本地 backend 证据已补齐；真实 provider、漏洞数据库、生产长稳、跨节点容量和正式发布验收仍按既定边界单独执行。
+
+## 59. 全量 Java 门禁复验（2026-11-14）
+
+本轮在当前 `main` 工作区重新执行仓库规定的全量 Java 构建和规范门禁，确认前序改造没有引入回归：
+
+- `mvnw.cmd -B -ntp verify -Palibaba-code-style` 成功；Shared `15`、Application `367`、Infrastructure `151`（其中 `26` 个环境依赖测试按既有开关跳过）、API `100`、Bootstrap `77`（其中 `43` 个环境依赖测试按既有开关跳过）通过。
+- Spotless、Alibaba Checkstyle（`0 violations`）和 ArchUnit 均通过；测试期间只出现既有 Mockito 动态 Agent 警告，没有失败或错误。
+- 本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点门禁；不把本地构建通过扩展为这些外部验收结论。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+git status --short
+```
+
+全量 Java 门禁复验通过；外部门禁继续按授权保留为后续独立证据。

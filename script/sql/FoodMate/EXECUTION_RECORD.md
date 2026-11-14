@@ -3281,3 +3281,14 @@
 | 清理与费用 | `milvus_collection_cleanup_verified=true`、`cleanup_errors=[]`、成本 `0`；临时 PostgreSQL、Redis、MinIO、Java 容器均自动清理，正式 Compose 服务保持 healthy。 |
 | 定向验证 | `deterministic-knowledge-e2e.tests.ps1` 通过；`git diff --check` 通过。 |
 | 后续边界 | 本轮补齐本地 Milvus backend 证据，不替代真实 provider、漏洞数据库、生产长稳、跨节点容量和正式发布验收。 |
+
+## D228 全量 Java 门禁复验（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `docs(架构): 记录全量Java门禁复验`；实施方案和本执行台账同步提交。 |
+| 全量构建与测试 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过；Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）。 |
+| 代码规范 | Spotless 通过；Alibaba Checkstyle `0 violations`；ArchUnit 通过。测试无失败或错误，仅有既有 Mockito 动态 Agent 警告。 |
+| 工作区边界 | `git diff --check` 通过；未修改数据库、Docker 数据卷或业务数据。 |
+| 外部门禁 | 本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点验收；按用户授权继续跳过，不把本地门禁写成外部通过。 |
+| 后续边界 | 外部 provider、漏洞库、生产治理、长稳/跨节点容量和正式发布验收仍需目标环境独立证据。 |
