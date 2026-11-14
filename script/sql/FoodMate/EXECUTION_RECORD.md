@@ -3196,3 +3196,16 @@
 | 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置、`npm run typecheck --prefix foodmate-ui` 和 `git diff --check` 均通过。 |
 | 数据与费用边界 | 未新增数据库迁移、未回填历史用量、未修改业务数据或 Docker 数据卷；真实付费 Chat、Embedding、SQL Agent 请求按授权跳过。 |
 | 后续边界 | 本轮完成代码级完整性发现和接口契约，不代表已有历史数据已经全部补齐，也不代表价格核准、人工质量校准、账单抽样对账、生产告警阈值、长稳/跨节点容量或正式发布验收完成。 |
+
+## D221 Prometheus 告警规则契约与部署文档收敛（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(ops): 增加Agent运行时告警规则契约`；方案文档、Docker 运维文档和部署回滚文档同步提交。 |
+| 代码范围 | 新增 `docker/prometheus/foodmate-agent-runtime-alerts.yml`，覆盖 Eval 失败/降级率、Eval P95、待处理队列深度和 Agent 操作失败率；新增 `script/ops/prometheus-alert-rules.tests.ps1` 静态契约检查，发现 `promtool` 时追加规则语法校验。 |
+| 告警口径 | 规则评估间隔 30 秒；失败率使用 10 分钟窗口和 `clamp_min(..., 0.1)` 低流量保护；阈值与 `for` 窗口固定在规则文件中，并使用 `severity=warning` 与固定 `signal` 标签。 |
+| 标签与安全边界 | 仅使用 `application`、`transport`、`operation`、`result`、`reason` 和固定告警标签；不包含 Run、用户、Session、模型调用 ID、Prompt 或异常正文；生产 Prometheus 抓取必须配合 Actuator 双开关和网络 ACL。 |
+| 定向验证 | `pwsh -NoProfile -File script/ops/prometheus-alert-rules.tests.ps1` 通过；当前环境未安装 `promtool`，脚本明确输出 `promtool=unavailable_static_contract_only`。 |
+| 其他验证 | `docker compose --env-file .env -f docker/compose.yml config --quiet`、`git diff --check` 通过。 |
+| 部署边界 | Compose 不自动启动 Prometheus 或 Alertmanager；规则阈值需在 staging 依据质量、流量和容量基线校准，静态契约和本地指标端点不代表生产告警通知、长稳、跨节点容量或正式发布验收。 |
+| 数据与费用边界 | 未修改数据库、Docker 数据卷或业务数据；未启动 Prometheus/Alertmanager；真实付费 Chat、Embedding、SQL Agent 请求按授权跳过。 |

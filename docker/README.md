@@ -52,6 +52,20 @@ readiness 组包含 `readinessState` 和 `foodmateReadiness`：PostgreSQL 与 Mi
 
 本地 `local` profile 默认暴露 `/actuator/metrics` 和 `/actuator/prometheus`，指标标签只包含固定的 `application`。`prod` profile 默认只暴露 `health,info`；需要接入内部监控时，必须同时设置 `FOODMATE_MANAGEMENT_ENDPOINTS=health,info,prometheus` 和 `FOODMATE_MANAGEMENT_PROMETHEUS_ENABLED=true`，并在部署网络层限制抓取来源。不要使用 `*` 暴露全部 Actuator 端点。
 
+### Prometheus 告警
+
+仓库提供默认告警规则 `docker/prometheus/foodmate-agent-runtime-alerts.yml`，覆盖 Eval 失败率、Eval 降级率、Eval P95 延迟、待处理队列深度和 Agent 操作失败率。规则使用 `application`、`transport`、`operation` 等既有低基数标签，不读取或要求业务请求标识；失败率表达式带有低流量保护，避免单个失败请求在无流量窗口内触发告警。
+
+外部 Prometheus 部署时，将该文件加入 `rule_files`，并让 Prometheus 通过内部网络抓取生产应用的 `/actuator/prometheus`。生产应用必须同时设置 `FOODMATE_MANAGEMENT_ENDPOINTS=health,info,prometheus` 和 `FOODMATE_MANAGEMENT_PROMETHEUS_ENABLED=true`，再由网络 ACL 限制抓取来源；Compose 不会自动启动 Prometheus 或自动加载告警规则。规则中的阈值是上线前的默认运维基线，必须结合 staging 基线、业务峰值和容量演练调整，不能单独作为生产发布通过证据。
+
+规则契约可在仓库根目录执行：
+
+```powershell
+pwsh -NoProfile -File script/ops/prometheus-alert-rules.tests.ps1
+```
+
+本地只做静态契约检查；若环境安装了 `promtool`，脚本会额外执行 `promtool check rules`。告警触发后的第一步应查看 readiness、应用日志、操作失败原因和队列所属操作，再按发布/故障手册处理；不得通过删除数据卷、清空队列或绕过 Java Runtime 解决积压。
+
 Java Runtime 的 planner、composer、eval 和 SQL 只复用 Java 模型治理路由；默认使用 deterministic provider。要启用真实 LLM，请在被忽略的根目录 `.env` 中设置 `FOODMATE_DOCKER_MODEL_HTTP_ENABLED=true`、provider/model、端点、API Key 和已审计价格配置。宿主机的同名非 Docker 变量不会自动进入容器，容器也不会从源码或镜像读取凭据。
 
 应用容器不会自动执行数据库迁移。启动前应确认 V16-V29 已按 `script/sql/FoodMate` 的顺序实际执行，启动后检查 Java readiness，以及应用日志中的 Outbox/Runtime/Knowledge Worker 状态。修改 Java 源码后必须重新执行 `up -d --build foodmate`，仅重启不会更新镜像内容。停止时使用 `docker compose ... down` 保留数据卷，除非明确需要销毁本地卷并另行确认。
