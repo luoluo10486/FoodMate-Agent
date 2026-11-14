@@ -27,6 +27,7 @@
 - JWT 重叠轮换预检收敛（2026-11-14，代码提交 `760c8097`）：`secret-rotation-check.ps1` 在启用 Service JWT 时强制检查签发私钥、当前 `RUNTIME_JAVA_KID` 和公钥配置；支持旧的 `RUNTIME_JAVA_PUBLIC_KEY` 单键兼容路径，`-RequireJwtOverlap` 则要求至少两把 `RUNTIME_JAVA_PUBLIC_KEYS` 公钥且当前 `kid` 在环中。新增失败分支和兼容路径契约测试，真实生产 Secret 替换、旧键撤销和回滚窗口仍需目标环境证据。
 
 - 知识 Worker 确定性门禁收敛（2026-11-14，代码提交 `400d5b38`）：`deterministic-knowledge-e2e.ps1` 在临时 MinIO readiness 后使用签名 PUT 创建隔离 bucket，并显式清空 Compose 环境可能继承的 Chat/Embedding provider 地址和密钥；契约测试锁定这些边界。`VectorBackend=memory` 完整执行已通过，40 个数据库迁移、上传/索引/Outbox/公开检索/禁用可见性/删除链路均通过，临时资源无清理错误，成本为 0。真实 provider、漏洞库和其他付费/外部门禁继续按授权跳过。
+- Milvus 确定性知识门禁复验（2026-11-14）：在现有 healthy Milvus 上使用唯一 collection `foodmate_knowledge_it_1aba8fb05b48` 完成同一 Java Knowledge Worker 上传、索引、公开检索、禁用可见性和删除清理闭环；40 个迁移、成本为 0、collection 清理和临时资源均无错误。该结果补齐本地 Milvus backend 证据，不替代真实 provider、生产容量或跨环境验收。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1782,4 +1783,23 @@ docker compose --env-file .env -f docker/compose.yml config --quiet
 git diff --check
 ```
 
-契约测试、PowerShell AST、确定性知识 E2E、全量 Maven/Alibaba 代码规范门禁和 Compose 配置均通过。真实 Chat、Embedding、SQL Agent、漏洞库更新及其他付费/外部门禁按当前授权跳过；未修改业务数据或 Docker 数据卷。
+契约测试、PowerShell AST、确定性 memory/Milvus 知识 E2E、全量 Maven/Alibaba 代码规范门禁和 Compose 配置均通过。真实 Chat、Embedding、SQL Agent、漏洞库更新及其他付费/外部门禁按当前授权跳过；未修改业务数据或 Docker 数据卷。
+
+## 58. Milvus 确定性知识门禁复验（2026-11-14）
+
+本轮在现有 Docker Compose Milvus healthy 的前提下，复验 Java Knowledge Worker 的真实 Milvus backend，不调用真实 Chat/Embedding provider，也不触碰正式 collection：
+
+- 脚本使用 `foodmate_knowledge_it_1aba8fb05b48` 唯一 collection，并在运行前确认不存在；Java 临时容器使用 deterministic Embedding，MinIO、PostgreSQL、Redis 和 RocketMQ 均使用隔离资源与 topic/group。
+- 上传批次 `379952197770678272`、文档 `379952197787455488` 最终为 `completed`；Outbox 发布、索引结果、公开检索、禁用可见性和删除链路均通过。
+- 运行报告 `milvus_collection_cleanup_verified=true`、`cleanup_errors=[]`、`cost_cny=0`；数据库迁移 `40` 个版本；正式 Compose 服务保持 healthy。
+
+本轮验证命令：
+
+```powershell
+pwsh -NoProfile -File script/local/deterministic-knowledge-e2e.tests.ps1
+pwsh -NoProfile -File script/local/deterministic-knowledge-e2e.ps1 -Execute -SkipBuild -VectorBackend milvus
+docker compose --env-file .env -f docker/compose.yml ps
+git diff --check
+```
+
+Milvus 本地 backend 证据已补齐；真实 provider、漏洞数据库、生产长稳、跨节点容量和正式发布验收仍按既定边界单独执行。

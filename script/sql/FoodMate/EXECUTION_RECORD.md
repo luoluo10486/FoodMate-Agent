@@ -3270,3 +3270,14 @@
 | 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application 测试全通过、Infrastructure 测试全通过（环境依赖测试按既有条件跳过）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 通过；Compose 配置通过。 |
 | 数据与费用边界 | 临时基础设施使用隔离容器并自动清理，未修改业务数据或 Docker 数据卷；provider key/base URL 在临时 Java 容器中显式为空；真实 Chat、Embedding、SQL Agent、漏洞库更新及其他付费/外部门禁按授权跳过。 |
 | 后续边界 | 本轮只证明 deterministic memory backend 的 Java Knowledge Worker 本地闭环；Milvus 真实目标环境、真实 provider、漏洞数据库、生产长稳/跨节点容量和正式发布验收仍需独立证据。 |
+
+## D227 Milvus 确定性知识门禁复验（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `docs(架构): 补充Milvus确定性门禁证据`；实施方案和本执行台账同步提交。 |
+| 执行范围 | 在 healthy `foodmate-milvus` 上运行 `deterministic-knowledge-e2e.ps1 -Execute -SkipBuild -VectorBackend milvus`，使用唯一 collection `foodmate_knowledge_it_1aba8fb05b48`；不调用真实 Chat/Embedding provider，不触碰正式 collection。 |
+| 确定性 E2E | 通过；数据库迁移 `40` 个版本，批次 `379952197770678272`、文档 `379952197787455488` 最终为 `completed`；Outbox、索引结果、公开检索、禁用可见性和删除链路均通过。 |
+| 清理与费用 | `milvus_collection_cleanup_verified=true`、`cleanup_errors=[]`、成本 `0`；临时 PostgreSQL、Redis、MinIO、Java 容器均自动清理，正式 Compose 服务保持 healthy。 |
+| 定向验证 | `deterministic-knowledge-e2e.tests.ps1` 通过；`git diff --check` 通过。 |
+| 后续边界 | 本轮补齐本地 Milvus backend 证据，不替代真实 provider、漏洞数据库、生产长稳、跨节点容量和正式发布验收。 |
