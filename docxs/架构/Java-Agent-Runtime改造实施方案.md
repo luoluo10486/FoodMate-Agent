@@ -30,6 +30,7 @@
 - Java Runtime Outbox 默认传输迁移收口（2026-11-14，提交 `2b320ab4`）：新增人工迁移 V43，将 `runtime_dispatch_outbox.transport` 的新记录默认值从历史 HTTP 兼容值改为 `rocketmq`；只读 validation/rollback precheck 和脚本契约测试已补齐，既有传输事实不回写，迁移未在本轮执行。
 - 历史双运行时决策收口（2026-11-14）：总设计文档第 15 节改为 Java Agent Runtime 当前技术栈，第 21-23 节和 ADR-0001/0002 明确标记为迁移前历史；新增实现、配置和部署不再从 Python/LangGraph 双运行时内容推导。
 - 当前文档入口 Java-only 收口（2026-11-14）：多意图编排计划、测试策略和前后端接口闭环计划已在入口处明确 Java Runtime、固定 Java 状态机和 RocketMQ 当前边界；其中 Python Runtime、双运行时和 LangGraph 内容保留为历史审计记录，不能作为当前启动、测试、部署或发布依据。
+- 历史长文档边界收口（2026-11-14）：README、部署与回滚、项目路线图、完整功能 TODO 和非生产业务计划已将迁移前 Python/LangGraph/双运行时章节标记为历史审计；旧 Python 测试命令、健康端点和任务拆分不再作为当前启动、测试或发布入口。空的 `agent-runtime/`、`agent-stub/` 目录未被 Git 跟踪且不含源码，本轮不删除用户目录。
 
 - 知识 Worker 确定性门禁收敛（2026-11-14，代码提交 `400d5b38`）：`deterministic-knowledge-e2e.ps1` 在临时 MinIO readiness 后使用签名 PUT 创建隔离 bucket，并显式清空 Compose 环境可能继承的 Chat/Embedding provider 地址和密钥；契约测试锁定这些边界。`VectorBackend=memory` 完整执行已通过，40 个数据库迁移、上传/索引/Outbox/公开检索/禁用可见性/删除链路均通过，临时资源无清理错误，成本为 0。真实 provider、漏洞库和其他付费/外部门禁继续按授权跳过。
 - Milvus 确定性知识门禁复验（2026-11-14）：在现有 healthy Milvus 上使用唯一 collection `foodmate_knowledge_it_1aba8fb05b48` 完成同一 Java Knowledge Worker 上传、索引、公开检索、禁用可见性和删除清理闭环；40 个迁移、成本为 0、collection 清理和临时资源均无错误。该结果补齐本地 Milvus backend 证据，不替代真实 provider、生产容量或跨环境验收。
@@ -1980,3 +1981,23 @@ git status --short
 ```
 
 验证结果：文档差异无空白错误，三个入口均包含当前 Java-only 边界；本轮全量 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 成功，Shared `15`、Application `367`、Infrastructure `153`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `83`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 和 Compose 配置检查通过。真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按用户授权继续跳过。
+
+## 67. 历史长文档边界收口（2026-11-14）
+
+本轮继续只处理文档入口，不修改 Java 业务代码、数据库、Docker Compose 或运行时配置：
+
+- README 的旧 D172 Python 测试结果改为迁移前双运行时历史快照，并指向当前 Java-only 门禁。
+- 部署与回滚附录中的 Python health、Redis Inbox/Outbox 和 LangGraph 描述改为历史矩阵说明；当前操作仍以 Java readiness、Compose 和 Java-only 故障矩阵为准。
+- 项目路线图在 B 编号和 Phase 4 至 Phase 13 前增加统一历史边界；B3-6、Phase 6 明确为迁移前拆分，不得据此新增 Python 工程、依赖、Compose 服务或启动命令。
+- 完整功能 TODO 与非生产业务计划补充当前 Java 五模块口径，旧 Python 验证命令只作为历史记录读取，不再作为当前门禁入口。
+- 现场核对 `agent-runtime/`、`agent-stub/` 仅含空目录，未发现源码、脚本或 Git 跟踪文件；遵循文件保护要求，不删除目录。
+
+本轮验证命令：
+
+```powershell
+git diff --check
+rg -n "当前 Java-only|迁移前历史|当前运行时口径|不再作为当前" README.md docxs/运维/部署与回滚.md docxs/项目/路线图.md docxs/项目/完整功能实施TODO.md docxs/项目/非生产业务能力完善执行计划.md
+git status --short --ignored
+```
+
+验证结果：文档空白检查通过；五个当前入口均包含 Java-only/历史边界；旧 Runtime 目录仅为空目录且未被 Git 跟踪。未重复执行 Maven、Docker 或真实外部门禁，因为本轮没有 Java、Compose、数据库或脚本行为变化；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收继续按当前授权跳过。

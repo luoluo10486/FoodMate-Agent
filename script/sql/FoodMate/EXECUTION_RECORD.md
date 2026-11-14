@@ -3384,3 +3384,14 @@
 | 当前口径 | Java 五模块承载 Runtime、模型、RAG、Tool/SQL 和 RocketMQ 消费；固定 Java 状态机为当前编排实现；LangGraph 未进入运行时依赖。历史 Python、双运行时和 Proxy 内容仅作审计追溯。 |
 | 验证 | `git diff --check` 和文档关键词复核通过；本轮全量 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 成功，Shared `15`、Application `367`、Infrastructure `153`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `83`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 和 Compose 配置检查通过。 |
 | 数据与外部门禁 | 未修改数据库、Docker 数据卷或业务数据；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产治理、长稳容量和跨节点验收按授权继续跳过。 |
+
+## D237 历史长文档边界收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `docs(架构): 收口历史长文档边界`。 |
+| 同步文档 | `README.md`、`docxs/运维/部署与回滚.md`、`docxs/项目/路线图.md`、`docxs/项目/完整功能实施TODO.md`、`docxs/项目/非生产业务能力完善执行计划.md`、`docxs/架构/Java-Agent-Runtime改造实施方案.md`。 |
+| 当前口径 | Java 五模块承载 Runtime、模型、RAG、Tool/SQL 和 RocketMQ 消费；旧 Python、双运行时和 LangGraph 章节只作迁移审计，不得作为当前启动、测试、部署或新增实现入口。 |
+| 旧目录核对 | `agent-runtime/` 和 `agent-stub/` 仅含空目录，未被 Git 跟踪；本轮不删除用户目录或生成替代文件。 |
+| 验证 | `git diff --check` 和文档边界关键词复核通过；未重复执行 Maven、Docker 或真实外部门禁，因为本轮没有 Java、Compose、数据库或脚本行为变化。 |
+| 数据与外部门禁 | 未修改数据库、Docker 数据卷或业务数据；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产治理、长稳容量和跨节点验收按授权继续跳过。 |

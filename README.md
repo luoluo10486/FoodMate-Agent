@@ -75,7 +75,7 @@ FoodMate 是面向饮食记录、营养分析与备餐规划的任务型 Agent �
 - 管理端真实模式已覆盖工具注册表、工具调用、用户详情、知识库批次和运行治理的加载中、空数据、接口错误与重试；真实接口无 fixture 回退。知识库批次仍使用真实上传、详情、SSE、失败重试、发布、下线、恢复和软删除接口。
 - 聊天页真实模式已消费 `run.completed.citations`，引用区域可展开；SSE 重连继续使用 `Last-Event-ID` 去重。饮食记录、餐食计划、公共知识库 RAG、只读 SQL Agent 和管理核心切片均以业务正确性作为当前完成口径。
 - 本次前端集中复核命令为 `cd foodmate-ui; npm.cmd test -- --maxWorkers=1` 和 `npm.cmd run build`，分别得到 `43/43` 测试文件、`264/264` 测试通过及 Vite 构建通过。单 worker 是本机资源受限时的稳定复核方式，不代表性能结论。
-- 2026-09-08 D172 集中业务门禁：Java `foodmate-shared`/`foodmate-application`/`foodmate-infra`/`foodmate-api` 合计 `457` tests，失败/错误 `0`，Infrastructure 条件跳过 `20`；Python `246 passed、2 skipped、2 warnings、6 subtests passed`；前端 `46` 个测试文件、`303 passed`，typecheck、build 和 Docker Compose config 均通过。该结果只代表业务正确性，不代表性能或生产可靠性。
+- 2026-09-08 D172 集中业务门禁（迁移前双运行时历史快照）：Java `foodmate-shared`/`foodmate-application`/`foodmate-infra`/`foodmate-api` 合计 `457` tests，失败/错误 `0`，Infrastructure 条件跳过 `20`；当时的 Python `246 passed、2 skipped、2 warnings、6 subtests passed`；前端 `46` 个测试文件、`303 passed`，typecheck、build 和 Docker Compose config 均通过。该记录只代表当时的业务正确性，不代表当前 Java-only 构建或生产可靠性；当前门禁以《Java-Agent-Runtime 改造实施方案》为准。
 - 性能压测、长稳、依赖重启、ACK 丢失、重复投递、生产容量、备份恢复、Kubernetes、发布回滚和正式生产监控仍明确后置。
 
 ## 本地启动

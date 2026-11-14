@@ -91,11 +91,13 @@
 
 ## 3. 当前事实与主要缺口
 
+> 本节中的迁移前 Python、LangGraph 和双运行时条目是历史事实索引。当前实现以 Java 五模块、固定 Java 状态机和 RocketMQ 正式链路为准；下面的历史描述不构成当前部署、测试或新增代码入口。
+
 当前已具备的基础：
 
 - PostgreSQL FoodMate 已执行基线及 V2-V6 追加迁移；账号、会话、消息、continuation、预算基础结构与 MQ 运行时表均已用于真实联调。
 - Java 已实现账号、认证会话、会话、消息、AgentRun、dispatch outbox、事件 inbox、取消和 SSE。
-- Python agent-runtime 已实现 V1 Service JWT、RocketMQ command/event/proposal/result、Redis Inbox/Outbox、固定 Workflow、模型适配、Eval Gate、预算、checkpoint 和确定性默认 provider；M1-3 HTTP 回调仅保留兼容和契约测试用途。
+- 迁移前 Python agent-runtime 曾实现 V1 Service JWT、RocketMQ command/event/proposal/result、Redis Inbox/Outbox、固定 Workflow、模型适配、Eval Gate、预算、checkpoint 和确定性默认 provider；这些内容只用于迁移审计，当前 Java Runtime 已接管对应职责，M1-3 HTTP 回调只保留兼容和契约测试用途。
 - 前端真实模式已接入认证、会话、消息、AgentRun SSE 和取消；知识库检索、管理端批次上传/进度/重试、聊天引用、饮食记录、营养分析、餐食规划和主要运营页面已有 real 业务路径。M2-1 deterministic 知识库跨运行时业务闭环和 M2-2 SQL Agent 真实本地数据库联调已完成；生产强化仍未完成。
 
 当前不能宣称完成的部分：
