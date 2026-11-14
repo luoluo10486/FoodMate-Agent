@@ -3258,3 +3258,15 @@
 | AST/空白 | PowerShell AST 通过；`git diff --check` 通过。 |
 | 数据与费用边界 | 未删除或修改用户 Maven 缓存，未更新漏洞数据库，未发起真实 Chat、Embedding 或 SQL Agent 请求，未修改数据库或 Docker 数据卷。 |
 | 后续边界 | 真实漏洞库更新、缓存准备、目标环境网络和依赖漏洞结论仍需独立执行；本轮不把 offline 缺库或此前锁超时写成通过。 |
+
+## D226 知识 Worker 确定性门禁收敛（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(ops): 修复知识Worker确定性门禁`，代码提交 `400d5b38`；实施方案和本执行台账随后同步提交。 |
+| 代码范围 | `deterministic-knowledge-e2e.ps1` 在临时 MinIO readiness 后通过 AWS SigV4 签名 PUT 创建隔离 bucket；临时 Java 容器显式清空 Chat/Embedding provider API key 和 base URL；契约测试锁定 bucket 初始化、payload hash、provider 清空和 PowerShell 只读变量边界。 |
+| 确定性 E2E | `pwsh -NoProfile -File script/local/deterministic-knowledge-e2e.ps1 -Execute -SkipBuild -VectorBackend memory` 通过；数据库迁移 `40` 个版本，批次 `379948571325108224`、文档 `379948571337691136` 完成，`batch_status=completed`，Outbox、索引结果、公开检索、禁用可见性和删除链路均通过，成本 `0`，临时清理错误数 `0`。 |
+| 定向验证 | `deterministic-knowledge-e2e.tests.ps1` 通过；PowerShell AST 输出 `knowledge_e2e_scripts_ast=passed`；`git diff --check` 通过。 |
+| 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application 测试全通过、Infrastructure 测试全通过（环境依赖测试按既有条件跳过）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 通过；Compose 配置通过。 |
+| 数据与费用边界 | 临时基础设施使用隔离容器并自动清理，未修改业务数据或 Docker 数据卷；provider key/base URL 在临时 Java 容器中显式为空；真实 Chat、Embedding、SQL Agent、漏洞库更新及其他付费/外部门禁按授权跳过。 |
+| 后续边界 | 本轮只证明 deterministic memory backend 的 Java Knowledge Worker 本地闭环；Milvus 真实目标环境、真实 provider、漏洞数据库、生产长稳/跨节点容量和正式发布验收仍需独立证据。 |

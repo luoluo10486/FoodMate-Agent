@@ -26,6 +26,8 @@
 - 模型成本账单抽样对账契约收敛（2026-11-14，代码提交 `887f732b`）：新增 `script/ops/model-cost-billing-reconciliation.ps1` 只读入口和契约测试；结构化 CSV 按 provider/model/price_version/currency 与成功/降级模型用量聚合事实对比，检查成本缺失、币种差异、未匹配用量、价格版本和 `model.price.create` 成功审计证据。`-ValidateOnly` 只校验账单文件，真实查询默认拒绝 production/staging 数据库名并只通过 Docker PostgreSQL 执行 SELECT；任何差异返回 `attention` 和非零退出码。本轮不导入真实供应商账单、不修改数据库、不把本地空库结果写成对账完成。
 - JWT 重叠轮换预检收敛（2026-11-14，代码提交 `760c8097`）：`secret-rotation-check.ps1` 在启用 Service JWT 时强制检查签发私钥、当前 `RUNTIME_JAVA_KID` 和公钥配置；支持旧的 `RUNTIME_JAVA_PUBLIC_KEY` 单键兼容路径，`-RequireJwtOverlap` 则要求至少两把 `RUNTIME_JAVA_PUBLIC_KEYS` 公钥且当前 `kid` 在环中。新增失败分支和兼容路径契约测试，真实生产 Secret 替换、旧键撤销和回滚窗口仍需目标环境证据。
 
+- 知识 Worker 确定性门禁收敛（2026-11-14，代码提交 `400d5b38`）：`deterministic-knowledge-e2e.ps1` 在临时 MinIO readiness 后使用签名 PUT 创建隔离 bucket，并显式清空 Compose 环境可能继承的 Chat/Embedding provider 地址和密钥；契约测试锁定这些边界。`VectorBackend=memory` 完整执行已通过，40 个数据库迁移、上传/索引/Outbox/公开检索/禁用可见性/删除链路均通过，临时资源无清理错误，成本为 0。真实 provider、漏洞库和其他付费/外部门禁继续按授权跳过。
+
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
 ## 1. 目标和边界
@@ -1759,3 +1761,25 @@ git diff --check
 ```
 
 安全扫描契约和 PowerShell AST 通过；本轮按授权未执行真实 OWASP 漏洞库更新，当前漏洞库仍不能据此判断无漏洞。真实缓存准备、目标环境网络、漏洞库更新、长稳/跨节点容量和正式发布验收仍需独立证据。
+
+## 57. 知识 Worker 确定性门禁收敛（2026-11-14，代码提交 `400d5b38`）
+
+本轮修复确定性知识 E2E 的临时环境边界，确保 Java readiness 所需的 MinIO bucket 在临时服务中显式存在，并避免从项目 `.env` 继承真实 provider 配置：
+
+- `deterministic-knowledge-e2e.ps1` 在临时 MinIO readiness 后使用 AWS SigV4 签名 PUT 创建 `foodmate-knowledge-it` bucket；请求使用空 payload hash，并接受首次创建或已存在的响应。
+- 临时 Java 容器显式清空 Chat/Embedding provider 的 API key 和 base URL，同时继续固定 `FOODMATE_RAG_EMBEDDING_PROVIDER=deterministic`，因此本轮 E2E 不会发起真实模型请求。
+- `deterministic-knowledge-e2e.tests.ps1` 增加 bucket 初始化、payload hash、阶段标记、provider 地址/密钥清空及 PowerShell 只读变量保护断言。
+- `VectorBackend=memory` 完整门禁通过：数据库迁移 `40` 个版本，批次 `379948571325108224`、文档 `379948571337691136` 均完成；Outbox 发布、索引结果、公开检索、禁用可见性和删除链路全部通过，临时资源清理无错误，成本为 `0`。
+
+本轮验证命令：
+
+```powershell
+pwsh -NoProfile -File script/local/deterministic-knowledge-e2e.tests.ps1
+pwsh -NoProfile -Command '$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile("script/local/deterministic-knowledge-e2e.ps1",[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count -gt 0){$errors | ForEach-Object Message; exit 1}; "knowledge_e2e_ast=passed"'
+pwsh -NoProfile -File script/local/deterministic-knowledge-e2e.ps1 -Execute -SkipBuild -VectorBackend memory
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+契约测试、PowerShell AST、确定性知识 E2E、全量 Maven/Alibaba 代码规范门禁和 Compose 配置均通过。真实 Chat、Embedding、SQL Agent、漏洞库更新及其他付费/外部门禁按当前授权跳过；未修改业务数据或 Docker 数据卷。
