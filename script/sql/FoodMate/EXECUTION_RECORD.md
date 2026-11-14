@@ -3251,7 +3251,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `fix(security): 收敛OWASP扫描缓存边界` |
+| 提交说明 | `fix(security): 收敛OWASP扫描缓存边界`（代码提交 `1a3879fd`） |
 | 代码范围 | `security-scan.ps1` 增加 `-MavenDependencyCheckOffline`、`-MavenDependencyCheckDataDirectory` 和 `maven_dependency_check_mode` 输出；离线模式显式关闭自动更新，隔离目录显式传入 `data.directory`。 |
 | 失败边界 | offline/隔离目录参数必须配合 `-RunMavenDependencyCheck`；漏洞库缺失、扫描非零退出或超时仍失败，不伪造安全通过。在线扫描仍使用 180 秒有界子进程。 |
 | 定向验证 | `pwsh -NoProfile -File script/security/security-scan.tests.ps1` 通过；覆盖参数、双模式、隔离目录和有界执行器静态契约。 |
