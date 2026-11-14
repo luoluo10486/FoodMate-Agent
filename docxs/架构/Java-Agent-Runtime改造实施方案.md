@@ -2208,3 +2208,23 @@ git diff --check
 ```
 
 真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权继续跳过。
+
+## 78. Java-only 部署入口回归门禁（2026-11-14）
+
+本轮补齐部署层的 Java-only 回归保护，防止后续维护在 Compose 或镜像入口重新引入已经下线的 Python Runtime：
+
+- 新增 `JavaOnlyDeploymentBoundaryTest`，读取当前 `docker/compose.yml` 和 `docker/java.Dockerfile`，锁定正式应用服务为 `foodmate`、构建入口为 Java Dockerfile、运行入口为 Bootstrap JAR，并拒绝旧 Runtime、LangGraph、RocketMQ Proxy 和 Python 容器端口标识；同时扫描 `script/local`、`script/ops` 的实际 PowerShell 入口，阻止旧 Runtime 调用回流。
+- 测试只检查部署源文件，不启动容器、不修改数据库或 Docker 数据卷；Compose 的 CRLF/LF 行尾在断言前统一归一化，避免平台行尾造成误报。
+- Maven 模块边界、生产配置启动校验与本轮部署入口契约共同形成 Java-only 回归门禁；真实 provider、付费 SQL Agent、在线 OWASP、生产 Secret、长稳容量和跨节点验收继续按授权保留为外部证据。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am "-Dtest=JavaOnlyDeploymentBoundaryTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+定向部署契约测试 `3/3` 通过；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权继续跳过。
