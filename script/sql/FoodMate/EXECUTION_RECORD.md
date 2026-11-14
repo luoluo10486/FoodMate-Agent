@@ -3451,7 +3451,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `fix(config): 限定HTTP兼容配置装配`；Runtime 配置条件、契约测试、实施方案和本执行台账同步提交。 |
+| 提交说明 | `fedd07f8 fix(config): 限定HTTP兼容配置装配`；Runtime 配置条件、契约测试、实施方案和本执行台账同步提交。 |
 | 代码范围 | `RuntimeClientConfiguration` 仅在 `foodmate.runtime.transport=http` 时装配；正式 RocketMQ 或缺省传输即使残留 `agent-base-url` 也不会创建 HTTP Gateway、知识搜索或 Runtime Client Bean。 |
 | 契约验证 | `RuntimeTransportConfigurationTest` 同时锁定配置类和 HTTP Runtime 客户端方法的显式 `transport=http` 条件；`FoodMateApplicationTest`、M03 地址校验测试通过。 |
 | 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style`、Spotless、Alibaba Checkstyle、ArchUnit、Compose 配置检查和 `git diff --check` 均通过。 |
