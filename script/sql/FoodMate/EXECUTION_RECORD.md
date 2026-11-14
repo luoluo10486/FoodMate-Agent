@@ -3132,7 +3132,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `feat(runtime): 补齐模型版本审计查询` |
+| 提交说明 | `feat(runtime): 补齐模型版本审计查询`，提交 `1bb1ff42`；文档同步提交随后完成。 |
 | 代码范围 | `V1RuntimeEventServiceImpl` 将 Eval、Prompt、rubric 版本复制到 `usage_json`；模型治理 Repository/Service、MyBatis 汇总查询和 API 响应新增路由、价格、预算、Eval、Prompt、rubric 快照维度；新增 application、infra、API 契约测试。 |
 | 查询口径 | 用量汇总按 provider、model、scene、状态及 `route_version`、`price_version`、`budget_policy_version`、`eval_id`、`prompt_version`、`rubric_version` 分组；历史记录不回填，缺失版本字段返回 `null`。 |
 | 安全边界 | 只保存脱敏版本标识和既有成本/用量事实；不保存 Prompt 正文、授权上下文、API Key、用户标识；不新增数据库字段或迁移。 |
