@@ -3214,7 +3214,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `feat(ops): 增加模型成本账单对账契约`；方案文档、Docker 运维文档和部署回滚文档同步提交。 |
+| 提交说明 | `887f732b feat(ops): 增加模型成本账单对账契约`；方案文档、Docker 运维文档和部署回滚文档同步提交。 |
 | 代码范围 | 新增 `script/ops/model-cost-billing-reconciliation.ps1` 只读对账入口和 `script/ops/model-cost-billing-reconciliation.tests.ps1` 契约测试；账单 CSV 与 `model_usage_logs` 聚合事实按 provider/model/price_version/currency 比对。 |
 | 账单输入 | 必填 `provider_code`、`model_name`、`price_version`、`currency`、`billed_cost`、`period_start`、`period_end`；负金额、重复键、非法时间窗口、缺列直接拒绝；`-ValidateOnly` 不访问数据库。 |
 | 查询与审批证据 | 只读取未软删除的 `success/degraded` 用量、`model_price_versions` 和成功 `model.price.create` 操作审计；不执行 INSERT/UPDATE/DELETE/DDL、迁移、队列清空或 Docker 数据卷操作。 |
