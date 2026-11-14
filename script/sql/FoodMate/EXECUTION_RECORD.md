@@ -3183,3 +3183,16 @@
 | 规范门禁 | `mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply` 通过；完整 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `366`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。 |
 | 数据与费用边界 | 未修改数据库、Docker 数据卷或业务数据；未发起真实付费 Chat、Embedding、SQL Agent 请求，按当前授权跳过真实 provider 门禁。 |
 | 后续边界 | 本轮仅完成本地指标出口和生产默认关闭配置，不代表生产监控平台接入、告警阈值验收、人工质量校准、价格核准/账单对账、长稳/跨节点容量或正式发布验收。 |
+
+## D220 模型成本完整性审计（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(runtime): 增加模型成本完整性审计`，提交 `f1b56c80`；方案文档同步提交随后完成。 |
+| 代码范围 | 管理员运营审计 Repository、MyBatis Mapper、application 服务和管理 API 报告新增 `MODEL_COST_INTEGRITY` 检查；统计成功/降级调用的 Token 完整性、非 deterministic provider 价格版本、成本非空/非负性和显式币种一致性。`V1RuntimeEventServiceImpl` 将 `cost.currency` 复制到脱敏 `usage_json`，local-stub 返回零值摘要，管理端增加“模型成本完整性”标签。 |
+| 查询口径 | 只读 CTE 过滤 `is_deleted=FALSE` 且 `status IN ('success','degraded')`；失败模型调用不作为完整性缺口。Token 只接受非负十进制 `input_tokens`、`output_tokens`、`total_tokens`； deterministic provider 保留本地零成本例外；价格版本必须能匹配 `model_price_versions`，币种只在用量摘要显式带值时比较。 |
+| 报告契约 | 缺 Token、价格版本或成本计入 `pending_count`；负成本和币种不一致计入 `failed_count`；稳定原因码为 `MISSING_MODEL_TOKENS`、`MISSING_MODEL_PRICE`、`MISSING_MODEL_COST`、`INVALID_MODEL_COST`、`MODEL_CURRENCY_MISMATCH`。不读取 Prompt、原始响应、授权上下文、用户标识、请求参数或密钥。 |
+| 定向验证 | `AdminAuditReportServiceImplTest` `6/6`、`V1ModelUsageAuditTest` `3/3`、`AdminAuditReportMapperContractTest` `1/1`、`AdminAuditReportControllerTest` `2/2`，合计 `12/12` 通过。 |
+| 完整验证 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置、`npm run typecheck --prefix foodmate-ui` 和 `git diff --check` 均通过。 |
+| 数据与费用边界 | 未新增数据库迁移、未回填历史用量、未修改业务数据或 Docker 数据卷；真实付费 Chat、Embedding、SQL Agent 请求按授权跳过。 |
+| 后续边界 | 本轮完成代码级完整性发现和接口契约，不代表已有历史数据已经全部补齐，也不代表价格核准、人工质量校准、账单抽样对账、生产告警阈值、长稳/跨节点容量或正式发布验收完成。 |

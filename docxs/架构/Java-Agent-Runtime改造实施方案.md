@@ -19,6 +19,7 @@
 - 模型用量版本审计查询收敛（2026-11-14，提交 `1bb1ff42`）：`run.model_usage` 持久化时将 `eval_id`、`prompt_version`、`rubric_version` 与既有路由、价格、预算版本一并复制到 `usage_json`；模型治理只读汇总按完整版本维度分组，并通过管理 API 返回这些字段。该阶段不新增表字段、不回填历史记录，历史用量缺失的版本字段保持 `null`。
 - 质量反馈审计阈值收敛（2026-11-14，提交 `910367ba`）：管理员运营审计报告新增 `agent_feedback` 质量窗口聚合，默认统计最近 60 分钟，允许配置范围为 1-10080 分钟；高风险反馈默认 1 条触发，不满意反馈默认 3 条触发，均拒绝非正数和超大值。报告新增 `quality_window_minutes`，检查项 `AGENT_FEEDBACK_QUALITY` 使用稳定原因码 `HIGH_RISK_FEEDBACK`、`UNHELPFUL_FEEDBACK_THRESHOLD`；只读查询过滤软删除事实，不新增表字段、不回填历史数据或改变反馈写入语义。
 - 统一指标暴露收敛（2026-11-14）：Bootstrap 增加 Micrometer Prometheus registry；`local` profile 默认暴露 `/actuator/metrics` 和 `/actuator/prometheus`，`prod` profile 默认只暴露 `health,info`，必须同时设置 `FOODMATE_MANAGEMENT_ENDPOINTS` 和 `FOODMATE_MANAGEMENT_PROMETHEUS_ENABLED=true` 才启用 Prometheus 抓取。生产启动校验拒绝 `*` 通配符暴露，部署文档要求通过网络 ACL 限制抓取来源；本轮不把本地端点当作生产监控平台、告警阈值或长稳容量证据。
+- 模型成本完整性审计收敛（2026-11-14，代码提交 `f1b56c80`）：管理员运营审计报告新增 `MODEL_COST_INTEGRITY` 只读检查，按成功/降级模型调用聚合 Token、价格版本、成本非空性、成本非负性和币种一致性；非 deterministic provider 必须具备可回溯价格版本，deterministic provider 保留本地零成本例外。模型用量持久化摘要同步保存成本币种，报告只返回计数、最早问题时间和稳定原因码，不读取 Prompt、请求/响应正文、授权上下文或密钥。未新增数据库字段、迁移或历史回填；真实付费 provider 门禁按当前授权跳过。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1637,3 +1638,25 @@ git diff --check
 ```
 
 定向配置测试 `5/5`、M03 配置校验 `4/4`、生产启动矩阵 `6/6` 通过；local-stub 打包应用临时启动后 `/actuator/metrics` 和 `/actuator/prometheus` 均返回 HTTP `200`，Prometheus 响应包含标准 `# HELP` 和 JVM 指标。完整测试、Spotless、Alibaba Checkstyle、ArchUnit、Compose 配置和 `git diff --check` 的最终结果以执行台账 D219 为准。未启动真实生产监控系统，未配置或验证生产告警阈值，未执行真实付费 Chat、Embedding、SQL Agent 请求，也未修改数据库、Docker 数据卷或业务数据。
+
+## 51. 模型成本完整性审计（2026-11-14）
+
+本轮把模型用量版本审计从“能查询”推进到“能发现完整性缺口”，不改变模型调用、预算、路由和失败语义：
+
+- application 新增 `AdminAuditReportRepository.ModelCostIntegritySummary`，由既有运营审计报告服务生成 `MODEL_COST_INTEGRITY` 检查项；缺 Token、缺价格版本、缺成本计入 `pending_count`，负成本和币种不一致计入 `failed_count`，原因码固定为 `MISSING_MODEL_TOKENS`、`MISSING_MODEL_PRICE`、`MISSING_MODEL_COST`、`INVALID_MODEL_COST`、`MODEL_CURRENCY_MISMATCH`。
+- PostgreSQL Mapper 使用单条只读 CTE 聚合 `model_usage_logs` 和 `model_price_versions`。只统计 `status IN ('success','degraded')` 且未软删除的调用；失败调用可能合法没有完整用量，继续排除。Token 只接受非负十进制 `input_tokens`、`output_tokens`、`total_tokens`；非 deterministic provider 的 `price_version` 必须非空且能匹配价格事实，deterministic provider 保留本地 stub/零成本例外；成本必须非空且不为负；当用量摘要显式带币种时，必须与价格版本币种一致。
+- `V1RuntimeEventServiceImpl` 将 `cost.currency` 复制到脱敏 `usage_json` 顶层，供后续审计和运营查询使用；不保存成本明细之外的 Prompt、原始 provider 响应、授权上下文、用户标识或密钥。
+- `local-stub` 返回零值摘要，管理端新增检查标签“模型成本完整性”；不存在问题时不会改变既有报告总状态，发现问题时与操作审计、Outbox、知识导入、DLQ 和反馈质量检查共同使报告进入 `attention`。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra,foodmate-api -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-application,foodmate-infra,foodmate-api -am "-Dtest=AdminAuditReportServiceImplTest,AdminAuditReportMapperContractTest,AdminAuditReportControllerTest,V1ModelUsageAuditTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+npm run typecheck --prefix foodmate-ui
+git diff --check
+```
+
+定向测试 `12/12` 通过；全量 `verify -Palibaba-code-style` 通过：Shared `15`、Application `367`、Infrastructure `151`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `77`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置、前端 TypeScript 类型检查和 `git diff --check` 均通过。代码提交为 `f1b56c80`，本节和执行台账随后以独立文档提交同步。未新增数据库迁移、未回填历史用量、未修改 Docker 数据卷或业务数据，真实付费 Chat、Embedding、SQL Agent 请求按授权跳过。
