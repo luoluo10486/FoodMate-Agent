@@ -39,9 +39,9 @@
 - Legacy HTTP 兼容入口显式开关（2026-11-14，提交 `cac303ac`）：`RuntimeGatewayController` 和 `RuntimeProposalController` 增加 `foodmate.runtime.legacy-http.enabled` 条件装配，Compose 与 `application.yml` 默认关闭；只有兼容契约测试或人工回滚窗口才允许显式设置 `FOODMATE_RUNTIME_LEGACY_HTTP_ENABLED=true`。RocketMQ 仍是默认业务通道，新增默认关闭守卫测试和兼容测试显式开关配置；全量 Java 门禁继续通过。
 - Java Runtime HTTP 兼容面统一收口（2026-11-14，提交 `c1d377ab`）：`JavaRuntimeController` 同样纳入 `foodmate.runtime.legacy-http.enabled` 条件装配，默认 Compose 不再注册三类 Runtime HTTP 兼容 Controller；V1 消息字段和 RocketMQ 主通道不变，默认关闭守卫测试扩展覆盖三类 Controller，Java-only 活跃契约注释同步移除 Python 运行时方向。
 - Java Runtime 默认传输配置统一收口（2026-11-14，提交 `eea00b22`）：正式 `application.yml` 的运行时传输默认值为 `rocketmq`；Bootstrap readiness、Runtime dispatch/DLQ、Knowledge outbox 和 Data Retention publisher 的 8 个 `@Value` 注入点同步以 `rocketmq` 作为缺省值，避免配置缺失时误走 HTTP 语义。`local-stub`、HTTP 兼容测试和取消测试仍显式使用 `http` 或 `disabled`，未改变显式配置行为。
-- 双 JVM 门禁默认传输收口（2026-11-14）：`m1-6-dual-jvm.ps1` 在未传入 `-IncludeAgentRun` 时显式使用 `foodmate.runtime.transport=disabled`，只有 AgentRun 多实例门禁才使用 RocketMQ；普通会话读取基线不再默认装配遗留 HTTP Runtime 客户端。契约测试锁定该分支，兼容 HTTP 仍只由显式 HTTP 测试/回滚窗口启用。
-- Java-only Schema 注释迁移收口（2026-11-14）：新增 V44 只修改 `runtime_runs` 和 `knowledge_index_outbox` 的 PostgreSQL 表注释，消除现行数据库元数据中的 Python Runtime 归属；validation 检查缺失、非 Java 或残留 Python 注释，rollback 仅提供只读前置检查。V1/V6/V16 等已执行历史脚本不原地修改，升级环境需按备份、V44、validation 和台账顺序人工执行。
-- 前端与 SQL 运维入口 Java-only 收口（2026-11-14）：Vite 开发代理注释改为 Java API 与双 JVM 端口边界，SQL 执行说明将公共知识索引维护职责明确归于 Java Worker；当前开发、联调和运维入口不再按 RocketMQ Proxy 或 Python SDK 说明操作。
+- 双 JVM 门禁默认传输收口（2026-11-14，提交 `1810c0d7`）：`m1-6-dual-jvm.ps1` 在未传入 `-IncludeAgentRun` 时显式使用 `foodmate.runtime.transport=disabled`，只有 AgentRun 多实例门禁才使用 RocketMQ；普通会话读取基线不再默认装配遗留 HTTP Runtime 客户端。契约测试锁定该分支，兼容 HTTP 仍只由显式 HTTP 测试/回滚窗口启用。
+- Java-only Schema 注释迁移收口（2026-11-14，提交 `f1d9624b`）：新增 V44 只修改 `runtime_runs` 和 `knowledge_index_outbox` 的 PostgreSQL 表注释，消除现行数据库元数据中的 Python Runtime 归属；validation 检查缺失、非 Java 或残留 Python 注释，rollback 仅提供只读前置检查。V1/V6/V16 等已执行历史脚本不原地修改，升级环境需按备份、V44、validation 和台账顺序人工执行。
+- 前端与 SQL 运维入口 Java-only 收口（2026-11-14，提交 `3c6b9eeb`）：Vite 开发代理注释改为 Java API 与双 JVM 端口边界，SQL 执行说明将公共知识索引维护职责明确归于 Java Worker；当前开发、联调和运维入口不再按 RocketMQ Proxy 或 Python SDK 说明操作。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 

@@ -3411,7 +3411,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `test(ops): 收口双JVM默认传输`。 |
+| 提交说明 | `test(ops): 收口双JVM默认传输`，提交 `1810c0d7`。 |
 | 代码范围 | `script/local/m1-6-dual-jvm.ps1` 未启用 `-IncludeAgentRun` 时显式设置 `foodmate.runtime.transport=disabled`；启用 AgentRun 时继续使用 RocketMQ。 |
 | 契约验证 | `script/local/m1-6-dual-jvm.tests.ps1` 同步锁定 `rocketmq/disabled` 分支；PowerShell AST 和契约检查通过。 |
 | 当前边界 | 普通会话读取基线不再默认装配遗留 HTTP Runtime 客户端；显式 HTTP 仍仅用于兼容契约测试或人工回滚窗口。 |
@@ -3421,7 +3421,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `chore(sql): 收口Java运行时表注释`。 |
+| 提交说明 | `chore(sql): 收口Java运行时表注释`，提交 `f1d9624b`。 |
 | 代码范围 | 基线 `V1__init_core_schema.sql` 的 `runtime_runs` 注释改为 Java Agent Runtime；新增 V44 迁移修正升级库的 `runtime_runs` 与 `knowledge_index_outbox` 表注释。 |
 | 配套检查 | 新增 V44 validation、rollback precheck 和 `FlywayV44MigrationScriptTest`；迁移只执行 `COMMENT ON TABLE`，不含数据删除、结构删除或回写。 |
 | 验证 | `FlywayV44MigrationScriptTest` `2/2` 通过；validation 和 rollback precheck 在当前 PostgreSQL 只读执行成功，分别返回 `invalid_java_runtime_comments=2` 和 `legacy_runtime_comment_rows=2`；Spotless、`git diff --check` 通过。 |
@@ -3431,7 +3431,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 提交说明 | `docs(架构): 收口前端与SQL运维入口`。 |
+| 提交说明 | `docs(架构): 收口前端与SQL运维入口`，提交 `3c6b9eeb`。 |
 | 代码范围 | Vite 开发代理注释改为 Java API/双 JVM 端口边界；SQL 执行说明明确 Java Knowledge Worker、Java M3 保留任务和 purge Worker 为公共知识索引当前维护入口。 |
 | 验证 | `git diff --check` 通过；本轮未改变前端运行逻辑、Java、数据库、Docker Compose 或业务数据。 |
 | 外部门禁 | 真实 provider、付费 SQL Agent、生产安全、长稳容量和跨节点门禁继续按授权跳过。 |
