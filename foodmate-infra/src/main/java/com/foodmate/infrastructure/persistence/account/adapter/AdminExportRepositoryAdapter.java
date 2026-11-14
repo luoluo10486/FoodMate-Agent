@@ -8,7 +8,7 @@ import org.springframework.stereotype.Repository;
 
 /** 管理员导出任务的 PostgreSQL 适配器。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class AdminExportRepositoryAdapter extends MapperRepositoryAdapter<AdminExportRepository> {
     public AdminExportRepositoryAdapter(AdminExportMapper mapper) {
         super(mapper, AdminExportRepository.class);

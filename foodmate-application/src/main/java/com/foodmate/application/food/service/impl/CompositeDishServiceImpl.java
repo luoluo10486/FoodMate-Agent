@@ -26,7 +26,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /** 复合菜应用服务；所有营养值由 PostgreSQL 目录回源后计算。 */
 @Service
-@Profile("local")
+@Profile({"local", "prod"})
 public class CompositeDishServiceImpl implements CompositeDishService {
     private static final int MAX_COMPONENTS = 50;
     private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;

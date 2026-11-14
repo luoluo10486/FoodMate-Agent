@@ -29,7 +29,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /** Java 权威饮食记录写入用例；手工页面和后续 Agent 工具必须复用此服务。 */
 @Service
-@Profile("local")
+@Profile({"local", "prod"})
 public class FoodLogServiceImpl implements FoodLogService {
     private static final int MAX_ITEMS = 100;
     private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;

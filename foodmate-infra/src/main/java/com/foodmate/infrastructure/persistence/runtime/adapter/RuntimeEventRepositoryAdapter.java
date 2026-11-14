@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Repository;
 
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class RuntimeEventRepositoryAdapter extends MapperRepositoryAdapter<RuntimeEventRepository> {
     public RuntimeEventRepositoryAdapter(V1RuntimeEventMapper mapper) {
         super(mapper, RuntimeEventRepository.class);

@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** PostgreSQL invocation 控制面：Run 行锁、唯一幂等键和单执行者 lease 均在数据库内裁决。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class ToolInvocationControlPortAdapter implements ToolInvocationControlPort {
     private static final String TOOL_TABLE = "tool_calls";
     private static final String SQL_TABLE = "sql_query_audits";

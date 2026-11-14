@@ -9,7 +9,7 @@ import org.springframework.stereotype.Repository;
 
 /** 已批准 SQL Schema Catalog 的 PostgreSQL 适配器。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class SqlSchemaCatalogRepositoryAdapter implements SqlSchemaCatalogRepository {
     private final SqlSchemaCatalogMapper mapper;
 

@@ -7,7 +7,7 @@ import org.springframework.stereotype.Repository;
 
 /** 将统一审计端口连接到 PostgreSQL；业务模块不直接访问 operation_audits。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class OperationAuditPortAdapter implements OperationAuditPort {
     private final OperationAuditMapper mapper;
 

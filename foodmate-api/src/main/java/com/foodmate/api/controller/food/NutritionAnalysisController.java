@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 营养分析查询接口。 */
 @RestController
-@Profile("local")
+@Profile({"local", "prod"})
 @RequestMapping("/api/nutrition-analysis")
 public class NutritionAnalysisController extends AuthenticatedControllerSupport {
     private final NutritionAnalysisService analysis;

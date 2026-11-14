@@ -10,3 +10,8 @@ spring:
 foodmate:
   runtime:
     stub-enabled: false
+    transport: rocketmq
+    admission:
+      enabled: true
+    service-jwt:
+      enabled: true

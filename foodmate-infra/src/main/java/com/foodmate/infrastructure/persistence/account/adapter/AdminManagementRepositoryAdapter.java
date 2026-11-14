@@ -11,7 +11,7 @@ import org.springframework.stereotype.Repository;
 
 /** PostgreSQL 管理写操作适配器；业务审计由 application 统一端口提交。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class AdminManagementRepositoryAdapter implements AdminManagementRepository {
     private final AdminManagementMapper mapper;
 

@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Repository;
 
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class AdminOperationalQueryRepositoryAdapter
         extends MapperRepositoryAdapter<AdminOperationalQueryRepository> {
     public AdminOperationalQueryRepositoryAdapter(AdminOperationalQueryMapper mapper) {

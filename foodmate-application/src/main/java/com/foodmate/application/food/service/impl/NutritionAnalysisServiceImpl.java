@@ -15,7 +15,7 @@ import org.springframework.stereotype.Service;
 
 /** 营养分析应用服务；只使用数据库中已审核目录产生的冻结快照。 */
 @Service
-@Profile("local")
+@Profile({"local", "prod"})
 public class NutritionAnalysisServiceImpl implements NutritionAnalysisService {
     private static final BigDecimal ONE_HUNDRED = new BigDecimal("100");
     private static final String DISCLAIMER = "仅用于饮食记录参考，不构成医疗诊断或治疗建议";

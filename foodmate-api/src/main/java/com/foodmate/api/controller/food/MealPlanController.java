@@ -27,7 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 餐食计划和购物清单接口。 */
 @RestController
-@Profile("local")
+@Profile({"local", "prod"})
 @RequestMapping("/api/meal-plans")
 public class MealPlanController extends AuthenticatedControllerSupport {
     private final MealPlanService plans;

@@ -11,7 +11,7 @@ import org.springframework.stereotype.Repository;
 
 /** 将饮食记录 MyBatis 映射暴露为 application 端口。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class FoodLogRepositoryAdapter implements FoodLogRepository {
     private final FoodLogMapper mapper;
     private final OperationAuditPort audit;

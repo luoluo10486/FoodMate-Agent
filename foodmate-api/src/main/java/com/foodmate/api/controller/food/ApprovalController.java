@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 写操作确认接口；业务写入只发生在 execute。 */
 @RestController
-@Profile("local")
+@Profile({"local", "prod"})
 @RequestMapping("/api/approvals")
 public class ApprovalController extends AuthenticatedControllerSupport {
     private final ApprovalService approvals;

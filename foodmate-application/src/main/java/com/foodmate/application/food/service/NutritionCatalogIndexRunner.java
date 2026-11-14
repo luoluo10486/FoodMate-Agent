@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 
 /** 仅在显式命令参数下运行的一次性营养目录索引入口。 */
 @Component
-@Profile("local")
+@Profile({"local", "prod"})
 public final class NutritionCatalogIndexRunner implements ApplicationRunner {
     private static final Logger LOGGER = LoggerFactory.getLogger(NutritionCatalogIndexRunner.class);
     private final NutritionCatalogIndexService indexService;

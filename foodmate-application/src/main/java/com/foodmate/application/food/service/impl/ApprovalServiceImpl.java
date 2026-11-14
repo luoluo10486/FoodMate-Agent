@@ -42,7 +42,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Java 权威写确认服务；模型和 Agent 没有直接写业务表的能力。 */
 @Service
-@Profile("local")
+@Profile({"local", "prod"})
 public class ApprovalServiceImpl implements ApprovalService {
     private static final long MIN_EXPIRY_SECONDS = 60;
     private static final long MAX_EXPIRY_SECONDS = 3600;

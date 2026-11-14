@@ -9,7 +9,7 @@ import org.springframework.stereotype.Repository;
 
 /** 将营养分析 SQL 聚合暴露为 application 端口。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class NutritionAnalysisRepositoryAdapter implements NutritionAnalysisRepository {
     private final NutritionAnalysisMapper mapper;
 

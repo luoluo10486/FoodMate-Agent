@@ -10,7 +10,7 @@ import org.springframework.stereotype.Repository;
 
 /** 保留治理端口的 PostgreSQL 实现。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class DataRetentionRepositoryAdapter implements DataRetentionRepository {
     private final DataRetentionMapper mapper;
 

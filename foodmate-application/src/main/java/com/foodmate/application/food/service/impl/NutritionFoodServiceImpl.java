@@ -25,7 +25,7 @@ import org.springframework.stereotype.Service;
 
 /** 营养目录候选应用服务；只返回已审核、未删除的公共目录数据。 */
 @Service
-@Profile("local")
+@Profile({"local", "prod"})
 public class NutritionFoodServiceImpl implements NutritionFoodService {
     private static final int DEFAULT_LIMIT = 8;
     private static final int MAX_LIMIT = 12;

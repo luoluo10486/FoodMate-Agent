@@ -9,7 +9,7 @@ import org.springframework.stereotype.Repository;
 
 /** 将复合菜 MyBatis 映射暴露为 application 端口。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class CompositeDishRepositoryAdapter implements CompositeDishRepository {
     private final CompositeDishMapper mapper;
     private final OperationAuditPort audit;

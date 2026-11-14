@@ -9,7 +9,7 @@ import org.springframework.stereotype.Repository;
 
 /** PostgreSQL 工具注册表适配器。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class ToolRegistryRepositoryAdapter implements ToolRegistryRepository {
     private final ToolRegistryMapper mapper;
 

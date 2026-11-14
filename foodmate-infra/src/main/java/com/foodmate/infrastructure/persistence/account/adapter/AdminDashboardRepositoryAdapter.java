@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Repository;
 
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class AdminDashboardRepositoryAdapter
         extends MapperRepositoryAdapter<AdminDashboardRepository> {
     public AdminDashboardRepositoryAdapter(AdminDashboardMapper mapper) {

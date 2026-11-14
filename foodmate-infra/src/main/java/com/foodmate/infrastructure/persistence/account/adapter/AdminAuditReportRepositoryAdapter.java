@@ -8,7 +8,7 @@ import org.springframework.stereotype.Repository;
 
 /** 将运营审计聚合查询接入 application 端口。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class AdminAuditReportRepositoryAdapter
         extends MapperRepositoryAdapter<AdminAuditReportRepository> {
     public AdminAuditReportRepositoryAdapter(AdminAuditReportMapper mapper) {

@@ -9,7 +9,7 @@ import org.springframework.stereotype.Repository;
 
 /** 将餐食计划 MyBatis 映射暴露为 application 端口。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class MealPlanRepositoryAdapter implements MealPlanRepository {
     private final MealPlanMapper mapper;
     private final OperationAuditPort audit;

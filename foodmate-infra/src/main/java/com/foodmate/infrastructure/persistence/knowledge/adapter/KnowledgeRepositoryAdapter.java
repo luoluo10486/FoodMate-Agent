@@ -12,7 +12,7 @@ import org.springframework.stereotype.Repository;
 
 /** 将 application 知识端口适配到 PostgreSQL 持久化和共享审计存储。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class KnowledgeRepositoryAdapter implements KnowledgeRepository {
     private final KnowledgeMapper mapper;
     private final IdGenerator ids;

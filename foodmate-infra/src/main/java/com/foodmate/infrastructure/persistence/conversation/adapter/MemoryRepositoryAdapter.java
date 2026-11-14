@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Repository;
 
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class MemoryRepositoryAdapter extends MapperRepositoryAdapter<MemoryRepository> {
     public MemoryRepositoryAdapter(MemoryMapper mapper) {
         super(mapper, MemoryRepository.class);

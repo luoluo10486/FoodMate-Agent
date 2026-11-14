@@ -26,7 +26,7 @@ import org.springframework.stereotype.Service;
 
 /** 读取 PostgreSQL 权威目录并以受治理 Embedding 重建独立营养向量索引。 */
 @Service
-@Profile("local")
+@Profile({"local", "prod"})
 public final class NutritionCatalogIndexService {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
     private static final int MAX_BATCH_SIZE = 128;

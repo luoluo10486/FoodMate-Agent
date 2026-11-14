@@ -12,7 +12,7 @@ import org.springframework.stereotype.Repository;
 
 /** 将反馈端口连接到 PostgreSQL；应用层不直接依赖 MyBatis 或表结构。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class AgentFeedbackRepositoryAdapter implements AgentFeedbackRepository {
     private final AgentFeedbackMapper mapper;
     private final ObjectMapper objectMapper = new ObjectMapper();

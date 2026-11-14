@@ -13,7 +13,7 @@ import org.springframework.stereotype.Repository;
 
 /** 营养目录索引和向量候选的 PostgreSQL 权威回源适配器。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class NutritionFoodCatalogRepositoryAdapter implements NutritionFoodCatalogRepository {
     private final FoodLogMapper mapper;
 

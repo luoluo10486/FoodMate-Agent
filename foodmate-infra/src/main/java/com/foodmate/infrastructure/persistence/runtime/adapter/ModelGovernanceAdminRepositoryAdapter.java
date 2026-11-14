@@ -16,7 +16,7 @@ import org.springframework.stereotype.Repository;
 
 /** 模型治理管理功能的 PostgreSQL 适配器。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class ModelGovernanceAdminRepositoryAdapter implements ModelGovernanceAdminRepository {
     private final ModelGovernanceAdminMapper mapper;
 

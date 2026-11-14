@@ -34,7 +34,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /** 餐食计划应用服务；计划内容可以来自模型，但状态和校验由 Java 决定。 */
 @Service
-@Profile("local")
+@Profile({"local", "prod"})
 public class MealPlanServiceImpl implements MealPlanService {
     private static final Set<String> REQUIRED_MEALS = Set.of("breakfast", "lunch", "dinner");
     private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;

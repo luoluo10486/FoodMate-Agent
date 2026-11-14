@@ -25,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 用户复合菜轻量管理接口；不承担完整菜谱后台职责。 */
 @RestController
-@Profile("local")
+@Profile({"local", "prod"})
 @RequestMapping("/api/composite-dishes")
 public class CompositeDishController extends AuthenticatedControllerSupport {
     private final CompositeDishService dishes;

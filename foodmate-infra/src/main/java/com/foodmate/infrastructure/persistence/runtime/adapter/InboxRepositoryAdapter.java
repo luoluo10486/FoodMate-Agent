@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Repository;
 
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class InboxRepositoryAdapter extends MapperRepositoryAdapter<InboxRepository> {
     public InboxRepositoryAdapter(ProposalInboxMapper mapper) {
         super(mapper, InboxRepository.class);

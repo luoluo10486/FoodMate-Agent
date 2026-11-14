@@ -8,7 +8,7 @@ import org.springframework.stereotype.Repository;
 
 /** 模型治理端口的 PostgreSQL 实现。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class ModelGovernanceRepositoryAdapter implements ModelGovernanceRepository {
     private final ModelGovernanceMapper mapper;
 

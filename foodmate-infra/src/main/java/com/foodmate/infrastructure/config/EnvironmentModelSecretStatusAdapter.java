@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 
 /** 仅从进程配置暴露供应商 API Key 的配置状态和不可逆指纹。 */
 @Component
-@Profile("local")
+@Profile({"local", "prod"})
 public class EnvironmentModelSecretStatusAdapter implements ModelSecretStatusPort {
     private final Environment environment;
 

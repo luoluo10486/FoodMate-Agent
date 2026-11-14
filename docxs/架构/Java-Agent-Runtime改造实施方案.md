@@ -1403,3 +1403,28 @@ git diff --check
 .\mvnw.cmd -B -ntp verify -Palibaba-code-style
 git diff --check
 ```
+
+## 41. 生产 profile 装配与 Docker Desktop 启动恢复（2026-11-14）
+
+本轮提交说明：`fix(ops): 修复Docker启动并补齐生产装配`。
+
+本轮把真实 Java 实现从仅 `local` profile 扩展到 `local` 和 `prod`，并修复本机 Docker Desktop 因残留 AF_UNIX socket 无法启动的问题。该改动让生产 profile 具备与当前 Java-only 运行链路一致的数据库、控制器和 Runtime 适配器装配边界，同时不改变 `local-stub` 的隔离行为。
+
+- API 食物和确认控制器、application 食物服务、infra PostgreSQL/Runtime/知识/保留适配器以及 MyBatis 配置统一声明 `@Profile({"local", "prod"})`；`local-stub` 的内存替身仍由独立 profile 提供。
+- `application-prod.yml` 明确启用 RocketMQ transport、Redis admission 和 service JWT；生产数据库连接继续要求显式 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`，不提供开发默认值。
+- 新增 `ProductionProfileAssemblyTest`，扫描编译产物，确保所有带 `local` 的真实实现同时声明 `prod`，防止生产上下文缺 Bean 的回归。
+- Docker Desktop 根因是 `C:\Users\HP\AppData\Local\Docker\run\dockerInference` 和 Secrets Engine 运行目录中的残留 Windows AF_UNIX socket。已在停止全部 Docker 进程并执行 `wsl --terminate docker-desktop` 后，将临时运行目录隔离到带时间戳的备份目录，再禁用 Docker AI/Inference 可选模块并重新启动；没有删除镜像、容器、命名卷或业务数据。
+- Docker 恢复后 `docker version` 返回 Client/Server `28.5.1`；Compose 中 Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO、Milvus 及其依赖均为 `healthy`，`/actuator/health/readiness` 返回 `UP`，四项依赖均为 `UP`。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am '-Dtest=ProductionProfileAssemblyTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+docker version --format 'client={{.Client.Version}} server={{.Server.Version}}'
+docker compose --env-file .env -f docker/compose.yml ps
+Invoke-RestMethod http://127.0.0.1:8080/actuator/health/readiness
+```
+
+定向生产装配测试 `1/1` 通过；全量 `verify -Palibaba-code-style` 中 Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `73`（跳过 `43` 个环境依赖测试）通过，Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。Docker Desktop、Compose 和 readiness 已恢复。真实付费 Chat、Embedding、SQL Agent 门禁按当前授权选择继续跳过；`M14CancellationDeadlineE2ETest` 的真实 PostgreSQL 执行本轮也按选择保留为未执行，不把跳过结果记为通过。Docker 临时运行目录备份仍保留在用户本地 Docker 配置目录，后续可在确认无引用后由用户自行清理。

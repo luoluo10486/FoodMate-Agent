@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 为饮食记录输入提供已审核营养目录候选。 */
 @RestController
-@Profile("local")
+@Profile({"local", "prod"})
 @RequestMapping("/api/nutrition-foods")
 public class NutritionFoodController extends AuthenticatedControllerSupport {
     private final NutritionFoodService foods;

@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Repository;
 
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class CancellationRepositoryAdapter extends MapperRepositoryAdapter<CancellationRepository> {
     public CancellationRepositoryAdapter(CancellationMapper mapper) {
         super(mapper, CancellationRepository.class);

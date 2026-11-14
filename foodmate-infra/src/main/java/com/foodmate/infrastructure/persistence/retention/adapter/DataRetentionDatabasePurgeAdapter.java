@@ -9,7 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** 固定且幂等的数据库清理步骤的 PostgreSQL 实现。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class DataRetentionDatabasePurgeAdapter implements DataRetentionDatabasePurgePort {
     private final DataRetentionDatabasePurgeMapper mapper;
 

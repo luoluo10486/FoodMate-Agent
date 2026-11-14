@@ -3051,3 +3051,16 @@
 | 真实 E2E 状态 | 未执行 `-Dfoodmate.local-e2e=true`。Docker Desktop 当前无法连接 `dockerDesktopLinuxEngine` pipe，`docker info` 报 `The system cannot find the file specified`；真实 PostgreSQL E2E 不能记为通过。 |
 | 数据与费用边界 | 未执行新的数据库迁移、validation、回滚、删除、`TRUNCATE`、`FLUSHDB` 或数据卷操作；真实付费 Chat、Embedding、SQL Agent 门禁继续按授权跳过。 |
 | 后续动作 | Docker Desktop 恢复后，执行 `M14CancellationDeadlineE2ETest` 的 `foodmate.local-e2e=true` 门禁，并记录真实 PostgreSQL 连接、测试结果和定向清理证据；生产消息延迟、多实例取消竞态、跨节点长稳和目标环境验收仍需单独完成。 |
+
+## D210 生产 profile 装配与 Docker Desktop 启动恢复（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `fix(ops): 修复Docker启动并补齐生产装配` |
+| 代码范围 | API 食物/确认控制器、application 食物服务、infra PostgreSQL/Runtime/知识/保留适配器和 MyBatis 配置由仅 `local` 扩展为 `local`、`prod`；`application-prod.yml` 明确启用 RocketMQ、Redis admission 和 service JWT；新增 `ProductionProfileAssemblyTest` 防止生产 profile 缺 Bean。 |
+| 定向验证 | `mvnw.cmd -B -ntp -pl foodmate-bootstrap -am '-Dtest=ProductionProfileAssemblyTest' '-Dsurefire.failIfNoSpecifiedTests=false' test` 通过，`1/1`。 |
+| Docker 根因与处理 | Docker Desktop 4.49.0 启动时因残留 `dockerInference`/Secrets Engine AF_UNIX socket 报 `The filename, directory name, or volume label syntax is incorrect`；停止 Docker 进程、执行 `wsl --terminate docker-desktop`、隔离临时运行目录并关闭 Docker AI/Inference 后恢复。未删除镜像、容器、命名卷或业务数据。 |
+| Docker 结果 | `docker version` Client/Server `28.5.1`；Java `foodmate`、PostgreSQL、Redis、RocketMQ、MinIO、Milvus 及依赖均 `healthy`；readiness 为 `UP`，PostgreSQL、MinIO、Redis、RocketMQ 均为 `UP`。 |
+| 规范门禁 | 全量 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `357`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `73`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。 |
+| 数据与费用边界 | 未删除数据卷、未执行 `FLUSHDB`、未执行真实付费 Chat/Embedding/SQL Agent 请求；`M14CancellationDeadlineE2ETest` 真实 PostgreSQL 门禁按授权继续跳过。 |
+| 后续边界 | Docker 临时运行目录备份保留在用户本地配置目录；真实取消 deadline 门禁、生产消息延迟、多实例取消竞态、跨节点长稳和目标环境验收仍需独立记录。 |

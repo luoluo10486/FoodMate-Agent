@@ -8,7 +8,7 @@ import org.springframework.stereotype.Repository;
 
 /** 单个工具步骤跳过请求的 PostgreSQL 适配器。 */
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class ToolSkipRepositoryAdapter extends MapperRepositoryAdapter<ToolSkipRepository> {
     public ToolSkipRepositoryAdapter(ToolSkipMapper mapper) {
         super(mapper, ToolSkipRepository.class);

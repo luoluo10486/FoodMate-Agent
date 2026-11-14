@@ -26,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 手工饮食记录接口；用户归属由会话决定。 */
 @RestController
-@Profile("local")
+@Profile({"local", "prod"})
 @RequestMapping("/api/food-logs")
 public class FoodLogController extends AuthenticatedControllerSupport {
     private final FoodLogService foods;

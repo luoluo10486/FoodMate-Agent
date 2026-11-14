@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Repository;
 
 @Repository
-@Profile("local")
+@Profile({"local", "prod"})
 public class DeadLetterRepositoryAdapter extends MapperRepositoryAdapter<DeadLetterRepository> {
     public DeadLetterRepositoryAdapter(DlqMapper mapper) {
         super(mapper, DeadLetterRepository.class);
