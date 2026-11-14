@@ -29,6 +29,7 @@
 - Java Runtime 传输配置 fail-closed 收口（2026-11-14，提交 `03be92c7`）：`M03ConfigurationValidator` 只接受 `rocketmq`、`http` 和受控测试用 `disabled`，缺少属性按正式默认 `rocketmq` 处理，未知或大小写不一致的值直接拒绝启动，生产环境禁止 `disabled`；`RuntimeRocketMqConfiguration` 以 `matchIfMissing=true` 锁定 RocketMQ 缺省装配。
 - Java Runtime Outbox 默认传输迁移收口（2026-11-14，提交 `2b320ab4`）：新增人工迁移 V43，将 `runtime_dispatch_outbox.transport` 的新记录默认值从历史 HTTP 兼容值改为 `rocketmq`；只读 validation/rollback precheck 和脚本契约测试已补齐，既有传输事实不回写，迁移未在本轮执行。
 - 历史双运行时决策收口（2026-11-14）：总设计文档第 15 节改为 Java Agent Runtime 当前技术栈，第 21-23 节和 ADR-0001/0002 明确标记为迁移前历史；新增实现、配置和部署不再从 Python/LangGraph 双运行时内容推导。
+- 当前文档入口 Java-only 收口（2026-11-14）：多意图编排计划、测试策略和前后端接口闭环计划已在入口处明确 Java Runtime、固定 Java 状态机和 RocketMQ 当前边界；其中 Python Runtime、双运行时和 LangGraph 内容保留为历史审计记录，不能作为当前启动、测试、部署或发布依据。
 
 - 知识 Worker 确定性门禁收敛（2026-11-14，代码提交 `400d5b38`）：`deterministic-knowledge-e2e.ps1` 在临时 MinIO readiness 后使用签名 PUT 创建隔离 bucket，并显式清空 Compose 环境可能继承的 Chat/Embedding provider 地址和密钥；契约测试锁定这些边界。`VectorBackend=memory` 完整执行已通过，40 个数据库迁移、上传/索引/Outbox/公开检索/禁用可见性/删除链路均通过，临时资源无清理错误，成本为 0。真实 provider、漏洞库和其他付费/外部门禁继续按授权跳过。
 - Milvus 确定性知识门禁复验（2026-11-14）：在现有 healthy Milvus 上使用唯一 collection `foodmate_knowledge_it_1aba8fb05b48` 完成同一 Java Knowledge Worker 上传、索引、公开检索、禁用可见性和删除清理闭环；40 个迁移、成本为 0、collection 清理和临时资源均无错误。该结果补齐本地 Milvus backend 证据，不替代真实 provider、生产容量或跨环境验收。
@@ -1961,3 +1962,21 @@ git diff --check
 验证结果：`FlywayV43MigrationScriptTest` 为 `2/2` 通过；全量 Maven 门禁通过，Shared `15`、Application `367`、Infrastructure `153`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `83`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 和 Compose 配置校验通过。
 
 本轮未执行真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量或跨节点验收；按用户授权跳过，未执行 V43 迁移或修改业务数据。
+
+## 66. 当前文档入口 Java-only 收口（2026-11-14）
+
+本轮只收口仍可能把迁移前 Python Runtime 误读为当前实现的文档入口，不修改 Java 业务代码、数据库或 Docker 配置：
+
+- 多意图编排计划改为“迁移前基线与当前 Java Runtime 映射”，明确固定 Java 状态机是当前编排实现，历史 Python 命令只作对账。
+- 测试策略明确第 5 节 Python 测试、双运行时和 LangGraph 内容属于迁移审计；当前健康检查、故障矩阵和发布候选均以 Java Runtime 为对象。
+- 前后端接口闭环计划在入口声明 Java-only 当前后端运行时，历史 Python/Proxy 联调记录不再作为启动、接口联调或发布入口。
+
+本轮验证命令：
+
+```powershell
+git diff --check
+rg -n "当前.*Java|Java-only|LangGraph|Python Runtime" docxs/架构/多意图识别与串行编排实施计划.md docxs/测试/测试策略.md docxs/项目/前端与后端接口闭环执行计划.md
+git status --short
+```
+
+验证结果：文档差异无空白错误，三个入口均包含当前 Java-only 边界；本轮全量 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 成功，Shared `15`、Application `367`、Infrastructure `153`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `83`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 和 Compose 配置检查通过。真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产 JWT/账单/人工校准、长稳容量和跨节点验收按用户授权继续跳过。

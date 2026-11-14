@@ -3374,3 +3374,13 @@
 | ADR 状态 | ADR-0001（Java/Python 双运行时）和 ADR-0002（Python 技术状态所有权）标记为 `Superseded`，当前依据切换到 Java-Agent-Runtime 改造实施方案。 |
 | 数据与运行边界 | 未修改 Java 业务代码、数据库、Docker 数据卷或业务数据；未引入 Python Runtime、LangGraph 或新的运行时依赖。 |
 | 验证 | `git diff --check` 通过；本轮为文档状态收口，沿用最近一次全量 Java 门禁结果，不把文档变更重复计为新的业务测试证据。 |
+
+## D236 当前文档入口 Java-only 收口（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `docs(架构): 收口Java-only文档入口`。 |
+| 同步文档 | `docxs/架构/多意图识别与串行编排实施计划.md`、`docxs/测试/测试策略.md`、`docxs/项目/前端与后端接口闭环执行计划.md`、`docxs/架构/Java-Agent-Runtime改造实施方案.md`。 |
+| 当前口径 | Java 五模块承载 Runtime、模型、RAG、Tool/SQL 和 RocketMQ 消费；固定 Java 状态机为当前编排实现；LangGraph 未进入运行时依赖。历史 Python、双运行时和 Proxy 内容仅作审计追溯。 |
+| 验证 | `git diff --check` 和文档关键词复核通过；本轮全量 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 成功，Shared `15`、Application `367`、Infrastructure `153`（跳过 `26` 个环境依赖测试）、API `101`、Bootstrap `83`（跳过 `43` 个环境依赖测试），Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 和 Compose 配置检查通过。 |
+| 数据与外部门禁 | 未修改数据库、Docker 数据卷或业务数据；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP、生产治理、长稳容量和跨节点验收按授权继续跳过。 |
