@@ -13,6 +13,7 @@
 - 取消可靠性收敛（2026-11-13）：取消请求的绝对 `deadline_at` 已纳入 Java application port、PostgreSQL V42 迁移和 Runtime cancel command；reconciler 按持久化 deadline 对账，重启或配置变化不会重新解释历史取消请求。V42 迁移脚本已新增，并已在本地 Docker PostgreSQL 按备份、临时恢复校验、迁移、validation 顺序落地；目标环境仍需按发布审批执行。
 - JWT 轮换配置一致性收敛（2026-11-14）：生产启动校验现在要求 `RUNTIME_JAVA_KID` 在非空 `RUNTIME_JAVA_PUBLIC_KEYS` 公钥环中存在；旧单公钥兼容路径保留。该门禁只证明配置 fail-closed 和本地新旧密钥重叠校验，真实生产 Secret 替换、重叠窗口和回滚演练仍未完成。
 - Java 回答分片收敛（2026-11-14）：Java Runtime 已在 Eval 决策后发布 `run.answer_stream`，按 UTF-8 code point 和 `FOODMATE_AGENT_STREAM_CHUNK_MAX_BYTES` 切片，并按 `FOODMATE_AGENT_STREAM_CHUNK_INTERVAL_MS` 等待相邻分片；非法范围启动失败。简单请求和工具结果完成路径统一执行该契约，Eval 非 pass 不发布候选正文。
+- Java Eval 质量观测收敛（2026-11-14）：Java Runtime 已对 `run.eval_decided` 和 Eval 相关模型失败事件记录低基数结果、原因和延迟指标；指标只保留 `pass/degrade/failed` 及固定失败原因，并在事件持久化与 SSE 序列更新成功后记录，避免无效事件提前计数。真实付费 Chat、Embedding、SQL Agent 门禁继续按授权跳过。
 
 每次大阶段提交前必须更新本节状态、阶段产物、验证命令和提交 ID；后续实现以本文件和对应基线文档的最新内容为准。
 
@@ -1473,3 +1474,26 @@ git diff --check
 ```
 
 定向测试 `RuntimeStateMachineTest` `12/12`、`JavaRuntimeCommandServiceImplTest` `3/3` 通过；受影响模块全量测试 shared `15`、application `359` 通过；全量 `verify -Palibaba-code-style` 通过：shared `15`、application `359`、infra `149`（跳过 `26` 个环境依赖测试）、api `100`、bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit、Compose 配置和 `git diff --check` 均通过。真实付费 Chat、Embedding、SQL Agent 请求未执行；生产长稳、跨节点容量、价格/账单对账和目标环境发布验收仍未由本轮完成。
+
+## 44. Java Eval 质量观测闭环（2026-11-14）
+
+本轮提交说明：`feat(runtime): 补齐Eval质量观测指标`。
+
+本轮将 Java Runtime 的 Eval 结果从事件事实扩展为可聚合的质量观测：
+
+- `AgentOperationMetrics` 增加 `foodmate.agent.eval.outcomes` Counter 和 `foodmate.agent.eval.latency` Timer；结果标签固定为 `pass`、`degrade`、`failed`，原因归类为 `tool_result_valid`、`tool_result_failed`、`provider_failure`、`schema_invalid`、`timeout`、`budget_exceeded` 或 `other`，不写入 Run、用户、Session、模型调用 ID 或异常正文。
+- `RuntimeStateMachine` 为 `run.eval_decided` payload 增加 `latency_ms`，保留既有 Eval 结果和原因字段；模型节点失败通过已有非成功 `run.model_usage` 事件进入 `failed` 质量计数。
+- `V1RuntimeEventServiceImpl` 只对已接受的 Eval/模型失败事件计数；持久化路径在事件、运行状态和 SSE 序列成功更新后记录，内存路径在事件追加成功后记录，重复事件不会重复计数。
+- 该阶段只增加指标和契约测试，不改变 Eval 决策、事件顺序、预算、模型路由或失败终态语义；指标后端未配置时维持无操作。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-application -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-application -am test
+docker compose --env-file .env -f docker/compose.yml config --quiet
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+git diff --check
+```
+
+结果：受影响模块测试通过，Shared `15/15`、Application `360/360`；全量 `verify -Palibaba-code-style` 通过，Shared `15`、Application `360`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit、Compose 配置和 `git diff --check` 均通过。真实付费 Chat、Embedding、SQL Agent 请求未执行；生产指标后端接入、质量告警阈值、长稳和跨节点容量仍需在 staging/production 单独验收。

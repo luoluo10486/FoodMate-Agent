@@ -187,6 +187,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
                 event.eventType(),
                 payload);
         store.updateSseSequence(runId, streamSeq);
+        recordEvalMetrics(event);
         if (isTerminal(status) && admission != null) {
             // 终态是释放 Redis lease 的唯一业务触发点；提升结果再回写数据库，Relay 才会继续发送。
             try {
@@ -202,6 +203,25 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
         EventResult eventResult = new EventResult(event.runId(), event.eventId(), false, status);
         if (metrics != null) metrics.count("rocketmq", "event", "success", status);
         return eventResult;
+    }
+
+    private void recordEvalMetrics(V1RunEvent event) {
+        if (metrics == null) return;
+        JsonNode payload = event.payload();
+        if ("run.eval_decided".equals(event.eventType())) {
+            metrics.evalOutcome(
+                    payload.path("eval_result").asText("unknown"),
+                    payload.path("eval_reason").asText("unknown"),
+                    payload.path("latency_ms").asLong(0));
+            return;
+        }
+        if ("run.model_usage".equals(event.eventType())
+                && !"success".equalsIgnoreCase(payload.path("status").asText("success"))) {
+            metrics.evalOutcome(
+                    "failed",
+                    payload.path("error_code").asText(payload.path("status").asText("unknown")),
+                    payload.path("latency_ms").asLong(0));
+        }
     }
 
     @Override
@@ -455,6 +475,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
         validateMemoryTaskFacts(event);
         current.add(event);
         memorySequence.put(event.runId(), event.eventSeq());
+        recordEvalMetrics(event);
         return new EventResult(event.runId(), event.eventId(), false, statusFor(event));
     }
 

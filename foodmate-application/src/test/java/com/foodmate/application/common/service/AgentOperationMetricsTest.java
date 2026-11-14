@@ -100,4 +100,34 @@ class AgentOperationMetricsTest {
                         .gauge()
                         .value());
     }
+
+    @Test
+    void recordsEvalOutcomeAndBucketsFailureReasons() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        ObjectProvider<MeterRegistry> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(registry);
+
+        AgentOperationMetrics metrics = new AgentOperationMetrics(provider);
+        metrics.evalOutcome("pass", "TOOL_RESULT_VALID", 17);
+        metrics.evalOutcome("failed", "MODEL_PROVIDER_SCHEMA_INVALID", 29);
+
+        assertEquals(
+                1.0,
+                registry.get("foodmate.agent.eval.outcomes")
+                        .tags("result", "pass", "reason", "tool_result_valid")
+                        .counter()
+                        .count());
+        assertEquals(
+                1.0,
+                registry.get("foodmate.agent.eval.outcomes")
+                        .tags("result", "failed", "reason", "schema_invalid")
+                        .counter()
+                        .count());
+        assertEquals(
+                1,
+                registry.get("foodmate.agent.eval.latency")
+                        .tags("result", "failed", "reason", "schema_invalid")
+                        .timer()
+                        .count());
+    }
 }

@@ -1011,16 +1011,31 @@ public final class RuntimeStateMachine {
     }
 
     private ObjectNode evalPayload(RuntimeExecutionContext context) {
+        Instant startedAt = Instant.now();
         boolean success = context.taskStates().values().stream().allMatch("completed"::equals);
-        if (modelNodes == null)
-            return object().put("eval_result", success ? "pass" : "degrade")
-                    .put("eval_reason", success ? "TOOL_RESULT_VALID" : "TOOL_RESULT_FAILED");
-        RuntimeModelNodeService.ModelResult<RuntimeModelNodeService.EvalDecision> result =
-                modelNodes.evaluate(context.command(), success, context.modelTotals());
-        context.modelTotals(result.invocation().totals());
-        emitModelUsage(context, result.invocation(), "eval");
-        return object().put("eval_result", result.value().result())
-                .put("eval_reason", result.value().reason());
+        ObjectNode payload;
+        if (modelNodes == null) {
+            payload =
+                    object().put("eval_result", success ? "pass" : "degrade")
+                            .put(
+                                    "eval_reason",
+                                    success ? "TOOL_RESULT_VALID" : "TOOL_RESULT_FAILED");
+        } else {
+            RuntimeModelNodeService.ModelResult<RuntimeModelNodeService.EvalDecision> result =
+                    modelNodes.evaluate(context.command(), success, context.modelTotals());
+            context.modelTotals(result.invocation().totals());
+            emitModelUsage(context, result.invocation(), "eval");
+            payload =
+                    object().put("eval_result", result.value().result())
+                            .put("eval_reason", result.value().reason());
+        }
+        payload.put("latency_ms", elapsedMillis(startedAt));
+        return payload;
+    }
+
+    private int elapsedMillis(Instant startedAt) {
+        long elapsed = Duration.between(startedAt, Instant.now()).toMillis();
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(0, elapsed));
     }
 
     private V1RunCommand syntheticCommand(V1CancelCommand command) {

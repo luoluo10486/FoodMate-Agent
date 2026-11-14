@@ -3088,3 +3088,16 @@
 | 规范门禁 | `spotless:apply`、Compose 配置和全量 `mvnw.cmd -B -ntp verify -Palibaba-code-style` 均通过：Shared `15`、Application `359`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle、ArchUnit 和 `git diff --check` 均通过。 |
 | 数据与费用边界 | 未修改数据库、Docker 数据卷或业务数据；未发起真实 Chat、Embedding、SQL Agent 请求。 |
 | 后续边界 | 生产长稳分片延迟、跨节点 SSE/MQ 容量、供应商价格/账单对账、漏洞数据库扫描和正式发布验收仍未完成。 |
+
+## D213 Java Eval 质量观测指标闭环（2026-11-14）
+
+| 项目 | 结果 |
+|---|---|
+| 提交说明 | `feat(runtime): 补齐Eval质量观测指标` |
+| 代码范围 | `AgentOperationMetrics` 增加 Eval outcome Counter/Timer；`RuntimeStateMachine` 为 `run.eval_decided` 增加 `latency_ms`；`V1RuntimeEventServiceImpl` 对已接受的 Eval 决策和非成功模型用量事件记录低基数质量指标，并将持久化路径计数移动到事件与 SSE 序列成功更新之后。 |
+| 指标标签 | 结果固定为 `pass/degrade/failed`；原因固定归类为 `tool_result_valid`、`tool_result_failed`、`provider_failure`、`schema_invalid`、`timeout`、`budget_exceeded`、`other`；不包含 Run、用户、Session、模型调用 ID 或异常正文。 |
+| 受影响模块测试 | `mvnw.cmd -B -ntp -pl foodmate-application -am test` 通过：Shared `15/15`、Application `360/360`，Failures `0`、Errors `0`、Skipped `0`。 |
+| 规范门禁 | `mvnw.cmd -B -ntp verify -Palibaba-code-style` 通过：Shared `15`、Application `360`、Infrastructure `149`（跳过 `26` 个环境依赖测试）、API `100`、Bootstrap `74`（跳过 `43` 个环境依赖测试）；Spotless、Alibaba Checkstyle `0 violations`、ArchUnit 和 `git diff --check` 通过。 |
+| Compose | `docker compose --env-file .env -f docker/compose.yml config --quiet` 通过。 |
+| 数据与费用边界 | 未修改数据库、Docker 数据卷或业务数据；未发起真实付费 Chat、Embedding、SQL Agent 请求，按用户授权继续跳过。 |
+| 后续边界 | 指标后端面板和告警阈值、生产 provider 质量基线、长稳/跨节点容量、价格/账单对账和正式发布验收仍需单独完成。 |

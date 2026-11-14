@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.Timer;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class AgentOperationMetrics {
     private static final Set<String> TRANSPORTS = Set.of("http", "rocketmq", "local");
+    private static final Set<String> EVAL_RESULTS = Set.of("pass", "degrade", "failed");
     private static final Set<String> OPERATIONS =
             Set.of(
                     "dispatch",
@@ -97,6 +99,24 @@ public class AgentOperationMetrics {
                 .increment();
     }
 
+    /** 记录 Eval 结果及模型失败的低基数质量指标。 */
+    public void evalOutcome(String result, String reason, long latencyMs) {
+        if (registry == null) return;
+        String normalizedResult = tag(result, EVAL_RESULTS);
+        String normalizedReason = evalReason(reason);
+        Counter.builder("foodmate.agent.eval.outcomes")
+                .description("Eval decisions and model quality gate failures")
+                .tags("result", normalizedResult, "reason", normalizedReason)
+                .register(registry)
+                .increment();
+        Timer.builder("foodmate.agent.eval.latency")
+                .description("Eval decision latency")
+                .tags("result", normalizedResult, "reason", normalizedReason)
+                .publishPercentiles(0.50, 0.95, 0.99)
+                .register(registry)
+                .record(Math.max(0, latencyMs), TimeUnit.MILLISECONDS);
+    }
+
     public void latency(
             String transport, String operation, String result, String reason, long millis) {
         if (registry == null) return;
@@ -176,5 +196,16 @@ public class AgentOperationMetrics {
         if (value == null || value.isBlank()) return "unknown";
         String normalized = value.trim().toLowerCase();
         return allowed.contains(normalized) ? normalized : "other";
+    }
+
+    private static String evalReason(String reason) {
+        String normalized = reason == null ? "" : reason.trim().toUpperCase();
+        if (normalized.contains("SCHEMA")) return "schema_invalid";
+        if (normalized.contains("PROVIDER")) return "provider_failure";
+        if (normalized.contains("TIMEOUT")) return "timeout";
+        if (normalized.contains("BUDGET")) return "budget_exceeded";
+        if ("TOOL_RESULT_VALID".equals(normalized)) return "tool_result_valid";
+        if ("TOOL_RESULT_FAILED".equals(normalized)) return "tool_result_failed";
+        return "other";
     }
 }

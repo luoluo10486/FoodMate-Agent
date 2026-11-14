@@ -103,6 +103,7 @@ class RuntimeStateMachineTest {
                 eventTypes());
         assertEquals("计算结果：22.0", completed().path("payload").path("answer").asText());
         assertEquals("计算结果：22.0", eventPayload("run.answer_stream").path("text").asText());
+        assertTrue(eventPayload("run.eval_decided").path("latency_ms").isIntegralNumber());
     }
 
     @Test
