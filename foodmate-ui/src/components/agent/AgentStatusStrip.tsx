@@ -26,10 +26,28 @@ type AgentStatusStripProps = {
   status: AgentDisplayStatus;
   preserveTones?: boolean;
   failedStep?: AgentDisplayStatus;
+  waitingLabel?: string;
   visualState?: 'user-cancelled';
 };
 
-export function AgentStatusStrip({ status, preserveTones = false, failedStep, visualState }: AgentStatusStripProps) {
+export function AgentStatusStrip({
+  status,
+  preserveTones = false,
+  failedStep,
+  visualState,
+  waitingLabel,
+}: AgentStatusStripProps) {
+  // 等待用户时，后续工具可能尚未执行，不能将它们标成已经完成。
+  if (status === 'waiting_user' && waitingLabel) {
+    return (
+      <section className={styles.strip} aria-label="Agent 运行状态">
+        <strong className={styles.label}>代理流程：</strong>
+        <span className={styles.step} role="status">
+          {waitingLabel}
+        </span>
+      </section>
+    );
+  }
   const currentIndex = statusIndex[status];
   const failedIndex = failedStep ? statusIndex[failedStep] : -1;
   return (

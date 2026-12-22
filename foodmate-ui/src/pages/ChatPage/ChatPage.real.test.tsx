@@ -412,6 +412,54 @@ describe('ChatPage 真实历史会话回放', () => {
     expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
   });
 
+  it('工具检查点保持执行状态，单餐审批只显示一张可核对的确认卡片', async () => {
+    let emit!: (type: string, payload: unknown) => void;
+    openAgentRunStream.mockImplementation((_runId, onEvent) => {
+      emit = onEvent;
+      onEvent('run.tasks_planned', { tasks: [{ intent: 'record' }] });
+      onEvent('run.checkpoint_saved', { current_node: 'tool_wait' });
+      return { close: vi.fn(), getConnection: () => ({ state: 'connected', attempt: 1, maxAttempts: 5 }) };
+    });
+    loadSessionMessages.mockResolvedValue([
+      {
+        message_id: 'm1',
+        session_id: 'session-1',
+        agent_run_id: 'run-1',
+        role: 'user',
+        content: '早餐吃了燕麦',
+        sequence_no: 1,
+        created_at: '2026-12-22T00:00:00Z',
+      },
+    ]);
+    render(
+      <MemoryRouter initialEntries={['/chat/session-1']}>
+        <Routes>
+          <Route path="/chat/:session_id" element={<ChatPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(openAgentRunStream).toHaveBeenCalled());
+    expect(screen.queryByText('提交恢复请求')).not.toBeInTheDocument();
+    expect(screen.queryByText('从 checkpoint 恢复')).not.toBeInTheDocument();
+    const approval = {
+      approval_request_id: '42',
+      resource_type: 'food_log',
+      details: {
+        meal_type: 'breakfast',
+        meal_time: '2026-12-22T00:00:00Z',
+        items: [{ name: '燕麦', amount: 100, unit: 'g' }],
+      },
+    };
+    act(() => {
+      emit('run.clarification_requested', approval);
+      emit('run.clarification_requested', approval);
+    });
+    expect(screen.getByText('早餐')).toBeInTheDocument();
+    expect(screen.getByText('燕麦 100g')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '确认保存' })).toHaveLength(1);
+    expect(screen.queryByText('需要确认你的目标')).not.toBeInTheDocument();
+  });
+
   it('意图不明确时展示澄清问题和可选目标，不暴露内部错误码', async () => {
     openAgentRunStream.mockImplementation(
       (_runId: string, onEvent: (type: string, payload: unknown, eventId?: string) => void) => {

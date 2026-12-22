@@ -108,6 +108,7 @@ const chatEventTypes = [
   'run.accepted',
   'run.routed',
   'run.planned',
+  'run.tasks_planned',
   'run.retrieval_started',
   'run.retrieval_finished',
   'run.context_assembled',

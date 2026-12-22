@@ -32,6 +32,8 @@ export function resolveAgentEventType(eventType: string | undefined, payload: Ag
   const nestedPayload = recordValue(payload.payload);
   const nestedType = stringValue(nestedPayload?.event_type).trim().toLowerCase();
   const explicitType = [payloadType, nestedType, registeredType].find((value) => value && value !== 'run.event');
+  // Java 状态机和旧版事件流共用同一个计划展示阶段。
+  if (explicitType === 'run.tasks_planned') return 'run.planned';
   if (explicitType) return explicitType;
 
   return (

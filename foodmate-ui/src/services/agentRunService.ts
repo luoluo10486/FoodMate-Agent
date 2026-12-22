@@ -48,6 +48,8 @@ export type AgentRunEvent = {
   requires_confirmation?: boolean;
   budget_actions?: { requires_confirmation?: boolean };
   confirmation_ref?: string;
+  write_skipped?: boolean;
+  food_log_id?: string;
   approval_request_id?: string;
   operation?: string;
   resource_type?: string;
@@ -205,6 +207,7 @@ const agentEventTypes = [
   'run.accepted',
   'run.routed',
   'run.planned',
+  'run.tasks_planned',
   'run.retrieval_started',
   'run.retrieval_finished',
   'run.context_assembled',

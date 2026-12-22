@@ -84,7 +84,7 @@ function displayStatusFor(eventType: string, event: ChatRunEvent): AgentDisplayS
   if (eventType === 'run.tool_started' || eventType === 'run.tool_finished') return 'executing_tools';
   if (eventType === 'run.eval_decided') return 'validating';
   if (eventType === 'run.model_usage' || eventType === 'run.answer_stream') return 'composing';
-  if (eventType === 'run.clarification_requested' || eventType === 'run.checkpoint_saved') return 'waiting_user';
+  if (eventType === 'run.clarification_requested') return 'waiting_user';
   const status = stringValue(event.state).toUpperCase();
   if (status === 'DISPATCHED' || status === 'QUEUED') return 'routing';
   if (status === 'RUNNING') return 'executing_tools';
@@ -150,12 +150,12 @@ function mergeToolCall(current: ToolCall[], event: ChatRunEvent, phase: 'started
     summary:
       phase === 'started'
         ? '正在执行'
-        : stringValue(payload.error_code)
+        : payload.status !== 'confirmation_required' && stringValue(payload.error_code)
           ? `执行失败：${stringValue(payload.error_code)}`
           : toolStatus(payload.status) === 'pending'
             ? '等待确认'
             : '已完成',
-    error: stringValue(payload.error_code) || undefined,
+    error: payload.status === 'confirmation_required' ? undefined : stringValue(payload.error_code) || undefined,
   };
   if (index < 0) return [...current, next];
   return current.map((tool, itemIndex) => (itemIndex === index ? { ...tool, ...next } : tool));
@@ -249,6 +249,7 @@ export function useRealAgentReplay(
 
   const applyEvent = useCallback((eventType: string, event: ChatRunEvent) => {
     const payload = eventPayload(event);
+    if (eventType === 'run.checkpoint_saved') return;
     const status = displayStatusFor(eventType, event);
     setRun((current) => {
       const next = { ...current, status };

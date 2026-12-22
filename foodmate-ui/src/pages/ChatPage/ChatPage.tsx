@@ -127,7 +127,7 @@ function displayRunStatus(status: string): AgentDisplayStatus {
   if (normalized === 'planning' || normalized === 'retrieving' || normalized === 'executing') {
     return normalized === 'executing' ? 'executing_tools' : normalized;
   }
-  if (normalized === 'running') return 'executing_tools';
+  if (normalized === 'running' || normalized === 'executing_tools') return 'executing_tools';
   if (normalized === 'validating') return 'validating';
   if (normalized === 'composing') return 'composing';
   if (normalized === 'waiting_user') return 'waiting_user';
@@ -162,9 +162,7 @@ const intentLabels: Record<string, string> = {
 };
 
 function clarificationOptions(candidates?: string[]) {
-  return (candidates ?? [])
-    .map((candidate) => intentLabels[candidate] ?? candidate)
-    .filter(Boolean);
+  return (candidates ?? []).map((candidate) => intentLabels[candidate] ?? candidate).filter(Boolean);
 }
 
 function messageMutationError(reason: unknown, fallback: string) {
@@ -234,12 +232,12 @@ function mergeToolCall(current: ToolCall[], payload: AgentRunEvent, phase: 'star
     summary:
       phase === 'started'
         ? '正在执行'
-        : payload.error_code
+        : payload.status !== 'confirmation_required' && payload.error_code
           ? `执行失败：${payload.error_code}`
           : payload.status === 'confirmation_required'
             ? '等待确认'
             : '已完成',
-    error: payload.error_code,
+    error: payload.status === 'confirmation_required' ? undefined : payload.error_code,
   };
   if (index < 0) return [...current, next];
   return current.map((tool, itemIndex) => (itemIndex === index ? { ...tool, ...next } : tool));
@@ -385,6 +383,9 @@ function TraceRail({ run, designChat = false }: { run: AgentRunView; designChat?
         </TabsList>
         <TabsContent className={styles.traceBody} value="steps">
           <span className={styles.runId}>RUN ID: {run.id}</span>
+          {run.intent === 'record' || run.intent === 'analysis' ? (
+            <p>{run.intent === 'record' ? '记录饮食' : '分析饮食数据'}</p>
+          ) : null}
           {run.toolCalls.length ? (
             <div className={styles.traceList}>
               {run.toolCalls.map((tool) => (
@@ -393,7 +394,9 @@ function TraceRail({ run, designChat = false }: { run: AgentRunView; designChat?
                   key={tool.id}
                 >
                   <strong>{tool.displayName || tool.name}</strong>
-                  <span>{tool.latencyMs ? `${tool.latencyMs}ms` : tool.status}</span>
+                  <span>
+                    {tool.latencyMs ? `${tool.latencyMs}ms` : tool.status === 'pending' ? '待确认' : tool.status}
+                  </span>
                 </div>
               ))}
             </div>
@@ -543,6 +546,7 @@ function ChatSurface({
           <div className={styles.center}>
             <AgentStatusStrip
               status={statusForStrip ?? run.status}
+              waitingLabel={run.toolCalls.some((tool) => tool.status === 'pending') ? '等待确认保存' : '等待补充信息'}
               failedStep={run.failedStep}
               preserveTones={designChat}
               visualState={statusVisualState}
@@ -578,13 +582,28 @@ function approvalParameters(details: NonNullable<AgentRunEvent['details']>, reso
   return {
     meal_time: details.meal_time,
     meal_type: details.meal_type,
-    notes: details.notes ?? null,
+    // 摘要区分缺失字段与显式 null，确认时保持提案原貌。
+    ...(details.notes === undefined ? {} : { notes: details.notes }),
     items: (details.items ?? []).map((item) => ({
       name: item.name,
       amount: item.amount,
       unit: item.unit,
     })),
   };
+}
+
+const mealLabels: Record<string, string> = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐', snack: '加餐' };
+
+function formatMealTime(time?: string) {
+  if (!time || !time.includes('T') || Number.isNaN(Date.parse(time))) return time || '未识别';
+  return new Date(time).toLocaleString('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }
 
 function approvalData(details: NonNullable<AgentRunEvent['details']>, resourceType?: string) {
@@ -604,8 +623,8 @@ function approvalData(details: NonNullable<AgentRunEvent['details']>, resourceTy
     ];
   }
   return [
-    { label: '餐型', value: details.meal_type ?? '未识别' },
-    { label: '时间', value: details.meal_time ?? '未识别' },
+    { label: '餐型', value: mealLabels[details.meal_type ?? ''] ?? details.meal_type ?? '未识别' },
+    { label: '时间', value: formatMealTime(details.meal_time) },
     {
       label: '食物',
       value: (details.items ?? [])
@@ -2103,8 +2122,7 @@ function realEventDisplayStatus(eventType: string, payload: AgentRunEvent): Agen
     return 'executing_tools';
   if (normalizedEventType === 'run.eval_decided') return 'validating';
   if (normalizedEventType === 'run.model_usage' || normalizedEventType === 'run.answer_stream') return 'composing';
-  if (normalizedEventType === 'run.clarification_requested' || normalizedEventType === 'run.checkpoint_saved')
-    return 'waiting_user';
+  if (normalizedEventType === 'run.clarification_requested') return 'waiting_user';
   return displayRunStatus(payload.status ?? payload.state ?? normalizedEventType.replace('run.', ''));
 }
 
@@ -2346,7 +2364,8 @@ function RealAgentStatePage({ state }: { state: AgentFixtureState }) {
         if (identity) seenEventIdsRef.current.add(identity);
         setAcceptedEventCount((current) => current + 1);
         setRawRunStatus(normalizedPayload.status ?? normalizedPayload.state ?? normalizedEventType);
-        setRunStatus(realEventDisplayStatus(normalizedEventType, normalizedPayload));
+        if (normalizedEventType !== 'run.checkpoint_saved' || normalizedPayload.approval_request_id)
+          setRunStatus(realEventDisplayStatus(normalizedEventType, normalizedPayload));
         setBudgetFacts((current) => mergeBudgetFacts(current, budgetFactsFromEvent(normalizedPayload)));
         if (normalizedEventType === 'run.routed') setRunIntent(normalizeRunIntent(normalizedPayload.intent));
         if (normalizedEventType === 'run.tool_started')
@@ -3240,6 +3259,7 @@ function RealChatPage() {
       setCheckpointRecovery(undefined);
       setApproval(undefined);
       setApprovalSubmitting(false);
+      setClarificationQuestion(undefined);
 
       let persistedAssistant: RealMessage | undefined;
       try {
@@ -3304,7 +3324,7 @@ function RealChatPage() {
     const activeStream = openAgentRunStream(
       activeRunId,
       (eventType, payload) => {
-        if (!streamActive || !mountedRef.current) return;
+        if (!streamActive || !mountedRef.current || terminalStatus) return;
         const rawPayload = payload as unknown as Record<string, unknown>;
         const normalizedPayload = flattenAgentEventPayload(rawPayload) as AgentRunEvent;
         const normalizedEventType = resolveAgentEventType(eventType, rawPayload);
@@ -3358,7 +3378,6 @@ function RealChatPage() {
           return;
         }
         if (normalizedEventType === 'run.completed') {
-          if (terminalStatus) return;
           setCancelling(false);
           setCancelAcknowledged(false);
           setRetryAvailable(false);
@@ -3368,6 +3387,16 @@ function RealChatPage() {
           setCheckpointAvailable(false);
           setCheckpointRecovery(undefined);
           setApproval(undefined);
+          if (normalizedPayload.approval_request_id) {
+            const skipped = normalizedPayload.write_skipped;
+            setToolCalls((current) =>
+              current.map((tool) =>
+                tool.status === 'pending' && tool.name === 'food_log_writer'
+                  ? { ...tool, status: skipped ? 'cancelled' : 'success', summary: skipped ? '已取消保存' : '已保存' }
+                  : tool,
+              ),
+            );
+          }
           setAssistantTime((current) => current || new Date().toISOString());
           if (!hasPersistedAnswer && normalizedPayload.answer) {
             receivedAssistantText = true;
@@ -3401,15 +3430,14 @@ function RealChatPage() {
               toolName: normalizedPayload.tool_name,
               details: normalizedPayload.details ?? {},
             });
-          } else {
-            updateRunStatus('waiting_user');
+          } else if (normalizedPayload.current_node !== 'tool_wait') {
+            // 工具执行前的自动快照无需用户操作，手动恢复入口仍适用于其他检查点。
             setCheckpointRecovery(recoveryRequestFromEvent(normalizedPayload));
             setCheckpointAvailable(true);
           }
           return;
         }
         if (normalizedEventType === 'run.failed') {
-          if (terminalStatus) return;
           setCancelling(false);
           setCancelAcknowledged(false);
           setCheckpointAvailable(false);
@@ -3427,7 +3455,6 @@ function RealChatPage() {
           return;
         }
         if (normalizedEventType === 'run.cancelled') {
-          if (terminalStatus) return;
           setCancelling(false);
           setCancelAcknowledged(false);
           setCheckpointAvailable(false);
@@ -3440,7 +3467,6 @@ function RealChatPage() {
           return;
         }
         if (normalizedEventType === 'run.superseded') {
-          if (terminalStatus) return;
           setCancelling(false);
           setCancelAcknowledged(false);
           setCheckpointAvailable(false);
@@ -3454,7 +3480,9 @@ function RealChatPage() {
           updateRunStatus('waiting_user');
           setError(undefined);
           setClarificationQuestion(
-            normalizedPayload.clarification_question || '为了继续处理，请补充或选择你想完成的操作。',
+            normalizedPayload.approval_request_id
+              ? undefined
+              : normalizedPayload.clarification_question || '为了继续处理，请补充或选择你想完成的操作。',
           );
           setClarificationChoices(clarificationOptions(normalizedPayload.intent_candidates));
           if (normalizedPayload.approval_request_id) {
@@ -3473,8 +3501,7 @@ function RealChatPage() {
           setCancelAcknowledged(true);
           return;
         }
-        if (!terminalStatus)
-          setRunStatus(normalizedPayload.status ?? normalizedPayload.state ?? normalizedEventType.replace('run.', ''));
+        setRunStatus(normalizedPayload.status ?? normalizedPayload.state ?? normalizedEventType.replace('run.', ''));
       },
       {
         maxAttempts: 5,
@@ -3534,13 +3561,23 @@ function RealChatPage() {
     setApprovalSubmitting(true);
     try {
       if (action === 'reject') {
-        await rejectAgentWrite(approvalId, parameters, controller.signal);
+        const rejected = await rejectAgentWrite(approvalId, parameters, controller.signal);
         if (!isCurrentRunAction(controller)) return;
+        if (rejected.status !== 'rejected') throw new Error('未能取消保存，请检查提案状态。');
+        setApproval(undefined);
         return;
       }
-      await confirmAgentWrite(approvalId, parameters, controller.signal);
-      await executeAgentWrite(approvalId, parameters, controller.signal);
+      const confirmed = await confirmAgentWrite(approvalId, parameters, controller.signal);
       if (!isCurrentRunAction(controller)) return;
+      if (confirmed.status === 'executed') {
+        setApproval(undefined);
+        return;
+      }
+      if (confirmed.status !== 'confirmed') throw new Error('提案尚未确认，请检查当前状态。');
+      const executed = await executeAgentWrite(approvalId, parameters, controller.signal);
+      if (!isCurrentRunAction(controller)) return;
+      if (executed.status !== 'executed') throw new Error('未能保存，请检查记录后重试。');
+      setApproval(undefined);
     } catch (reason) {
       if (!isCurrentRunAction(controller) || isAbortError(reason)) return;
       setError(reason instanceof Error ? reason.message : action === 'confirm' ? '饮食记录写入失败' : '取消写入失败');
@@ -3552,7 +3589,7 @@ function RealChatPage() {
 
   const send = async () => {
     const content = input.trim();
-    if (!content || sending) return;
+    if (!content || sending || approvalSubmitting) return;
     setError(undefined);
     setClarificationQuestion(undefined);
     setClarificationChoices([]);
@@ -3590,6 +3627,8 @@ function RealChatPage() {
       }
       setMessages((current) => [...current, saved].sort((a, b) => a.sequence_no - b.sequence_no));
       if (saved.agent_run_id) {
+        setApproval(undefined);
+        setCheckpointAvailable(false);
         // 新 Run 不得继承旧 Run 的 SSE 游标，避免跳过新运行的首批事件。
         streamResumeRef.current = { preserveContent: false };
         setCancelAcknowledged(false);
@@ -3875,7 +3914,7 @@ function RealChatPage() {
         !['closed', 'exhausted'].includes(connection.state) &&
         !cancelling
       }
-      disabled={loading || sending || cancelling}
+      disabled={loading || sending || cancelling || approvalSubmitting}
       onChange={setInput}
       onSend={() => void send()}
       onStop={cancelActiveRun}
@@ -3888,7 +3927,7 @@ function RealChatPage() {
       {clarificationQuestion ? (
         <div className={styles.cardWrap}>
           <ClarificationCard
-            title="需要确认你的目标"
+            title={runIntent === 'record' ? '补充饮食记录' : '需要确认你的目标'}
             question={clarificationQuestion}
             options={clarificationChoices}
             onSelect={(value) => setInput(value)}
@@ -4038,7 +4077,8 @@ function RealChatPage() {
         <div className={styles.cardWrap}>
           {(() => {
             const resourceType = approval.resourceType ?? approval.details.resource_type;
-            const supported = resourceType === 'food_log' || resourceType === 'meal_plan';
+            const supported =
+              resourceType === 'meal_plan' || (resourceType === 'food_log' && Boolean(approval.details.items?.length));
             return (
               <ConfirmationCard
                 title={resourceType === 'meal_plan' ? '请确认保存餐食计划' : '请确认将这条内容写入饮食日志'}
@@ -4047,14 +4087,17 @@ function RealChatPage() {
                     ? '确认后会创建餐食计划并生成购物清单。'
                     : '确认后会创建饮食记录；取消不会修改业务数据。'
                 }
-                state={approvalSubmitting ? 'disabled' : supported ? 'normal' : 'error'}
+                confirmLabel={approvalSubmitting ? '处理中…' : '确认保存'}
+                state={approvalSubmitting || sending ? 'disabled' : supported ? 'normal' : 'error'}
                 errorText="当前写入类型无法识别，请重新发送需求。"
                 data={approvalData(approval.details, resourceType)}
                 onConfirm={() => {
                   if (supported)
                     submitApprovalAction('confirm', approval.id, approvalParameters(approval.details, resourceType));
                 }}
-                onEdit={() => setError('请发送一条新消息修改食物和份量。')}
+                onEdit={() =>
+                  setInput((current) => current || (resourceType === 'food_log' ? '改成' : '修改餐食计划：'))
+                }
                 onCancel={() => {
                   if (supported)
                     submitApprovalAction('reject', approval.id, approvalParameters(approval.details, resourceType));
