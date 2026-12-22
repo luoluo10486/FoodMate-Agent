@@ -31,7 +31,10 @@ class JavaOnlyDeploymentBoundaryTest {
         String dockerfile = readProjectFile("docker", "java.Dockerfile");
         assertThat(dockerfile)
                 .contains("maven:3.9.11-eclipse-temurin-21")
-                .contains("mvn -B -pl foodmate-bootstrap -am -DskipTests package")
+                .contains(
+                        "mvn -B -pl foodmate-bootstrap -am -DskipTests -Palibaba-code-style verify")
+                .contains("find . -type f -name '*.java' -exec sed -i 's/\\r$//' {} +")
+                .contains("for attempt in 1 2 3")
                 .contains("eclipse-temurin:21-jre")
                 .contains("ENTRYPOINT [\"java\", \"-jar\", \"/app/foodmate.jar\"]");
         assertThat(lowerCase(dockerfile)).doesNotContain(RETIRED_RUNTIME_MARKERS);

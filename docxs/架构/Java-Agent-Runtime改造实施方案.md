@@ -2229,3 +2229,25 @@ git diff --check
 ```
 
 定向部署契约测试 `3/3` 通过；真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权继续跳过。
+
+## 79. Java 镜像构建规范门禁（2026-11-14）
+
+本轮把 Java 镜像构建从仅打包提升为带 Alibaba Checkstyle 与 Spotless 校验的 `verify` 阶段：
+
+- `docker/java.Dockerfile` 使用 `mvn -B -pl foodmate-bootstrap -am -DskipTests -Palibaba-code-style verify` 构建 Bootstrap JAR；跳过业务测试只用于控制镜像构建耗时，编译、打包、格式和代码规范检查仍必须通过。
+- Windows 工作区启用 `core.autocrlf=true` 时，镜像构建先在 Linux 构建阶段将 Java 源文件统一为 LF；该处理只作用于镜像构建上下文，不改写宿主机工作区。
+- `JavaOnlyDeploymentBoundaryTest` 锁定镜像构建命令，防止后续改回只执行 `package` 或重新引入旧 Runtime 构建入口。
+- 本轮不改变运行时配置、消息协议、数据库或 Docker 数据卷；真实 provider、付费 SQL Agent、在线 OWASP、生产 Secret、长稳容量和跨节点验收继续按授权保留为外部证据。
+
+本轮验证命令：
+
+```powershell
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am spotless:apply
+.\mvnw.cmd -B -ntp -pl foodmate-bootstrap -am "-Dtest=JavaOnlyDeploymentBoundaryTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+docker build --file docker/java.Dockerfile --tag foodmate:java-only-gate .
+.\mvnw.cmd -B -ntp verify -Palibaba-code-style
+docker compose --env-file .env -f docker/compose.yml config --quiet
+git diff --check
+```
+
+真实 Chat/Embedding、付费 SQL Agent、在线 OWASP 漏洞库、生产 JWT/账单/人工校准、长稳容量和跨节点验收按当前授权继续跳过。
