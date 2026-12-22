@@ -163,6 +163,19 @@ public final class RuntimeStateMachine {
         }
 
         router.execute(context);
+        JsonNode writer = command.authorizedContext().foodLogWriterRequest();
+        // 缺少份量时只发送追问。补充消息沿用已有的父子 Run 接续机制。
+        if (!hasRecoveredPlan(command)
+                && "record".equals(context.route().intent())
+                && writer instanceof ObjectNode draft
+                && draft.hasNonNull("clarification_question")) {
+            emit(context, "run.routed", object().put("intent", "record"));
+            emit(
+                    context,
+                    "run.clarification_requested",
+                    draft.deepCopy().put("resource_type", "food_log"));
+            return finish(context, "waiting_user");
+        }
         planner.execute(context);
         restoreRecovery(context);
         try {
@@ -221,17 +234,25 @@ public final class RuntimeStateMachine {
                                     "confirmation_ref",
                                     text(result.confirmationRef(), "confirmation_ref")));
             emit(context, "run.checkpoint_saved", checkpointPayload(context, taskId));
-            emit(
-                    context,
-                    "run.clarification_requested",
+            ObjectNode confirmation =
                     object().put("reason", "TOOL_CONFIRMATION_REQUIRED")
-                            .put("tool_name", result.toolName())
-                            .put(
-                                    "approval_request_id",
-                                    result.confirmationRef() == null
-                                            ? ""
-                                            : result.confirmationRef())
-                            .put("task_id", taskId));
+                            .put("tool_name", proposal.toolName())
+                            .put("approval_request_id", result.confirmationRef())
+                            .put("task_id", taskId);
+            // 只转发网关裁剪过的预览，原始提案还包含内部工具参数。
+            if (!result.rows().isEmpty()) {
+                JsonNode preview = result.rows().getFirst();
+                confirmation.put("resource_type", preview.path("resource_type").asText());
+                confirmation.put("operation", preview.path("operation").asText());
+                confirmation.set("details", preview);
+                if (context.tasks().size() == 1 && "food_log_writer".equals(proposal.toolName()))
+                    confirmation.put("execution_mode", "direct");
+            }
+            emit(context, "run.clarification_requested", confirmation);
+            if (confirmation.has("execution_mode")) {
+                processedResults.put(result.proposalId(), result);
+                return finish(context, "waiting_confirmation");
+            }
             return result(context, "waiting_confirmation");
         }
         if (successful(result.status())) {
@@ -376,7 +397,13 @@ public final class RuntimeStateMachine {
                 modelNodes.plan(context.command(), context.tasks(), context.modelTotals());
         context.modelTotals(result.invocation().totals());
         emitModelUsage(context, result.invocation(), "planner");
-        if (result.applied()) context.replaceTasks(result.value());
+        if (!result.applied()) return;
+        // 保留模型拆解普通问答的能力。涉及饮食读写时，任务必须与已解析的工具请求一致。
+        var intents = result.value().stream().map(V1IntentTask::intent).toList();
+        var original = context.tasks().stream().map(V1IntentTask::intent).toList();
+        if (intents.equals(original)
+                || (original.isEmpty() && intents.stream().allMatch("knowledge_qna"::equals)))
+            context.replaceTasks(result.value());
     }
 
     private boolean hasRecoveredPlan(V1RunCommand command) {
@@ -1045,7 +1072,10 @@ public final class RuntimeStateMachine {
                 latest == null && context.results().isEmpty()
                         ? SIMPLE_ANSWER
                         : composer.execute(context).value().path("answer").asText();
-        if (modelNodes == null) return deterministic;
+        // 数值和缺失条目直接来自只读汇总，避免模型二次改写统计口径。
+        if (modelNodes == null
+                || context.results().values().stream().anyMatch(ComposerNode::isDailySummary))
+            return deterministic;
         RuntimeModelNodeService.ModelResult<String> result =
                 modelNodes.compose(
                         context.command(),

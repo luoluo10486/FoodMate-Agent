@@ -1,6 +1,5 @@
 package com.foodmate.application.runtime.engine;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.foodmate.shared.runtime.V1IntentTask;
 import com.foodmate.shared.runtime.V1RunCommand;
 import java.util.Locale;
@@ -20,20 +19,16 @@ public final class RouterNode implements RuntimeNode<RouterNode.Route> {
     public Route route(V1RunCommand command) {
         String content = command.message().content().trim();
         V1RunCommand.AuthorizedContext authorized = command.authorizedContext();
-        JsonNode calculator = field(authorized, "calculator_request");
-        JsonNode sql = field(authorized, "sql_read_request");
-        JsonNode writer = field(authorized, "food_log_writer_request");
-        JsonNode mealPlan = field(authorized, "meal_plan_writer_request");
-        JsonNode plan = field(authorized, "plan_validator_request");
-        if (calculator != null || EXPRESSION.matcher(content).matches())
+        // 授权只限定可以执行的操作，用户本轮请求才决定是否选择写工具。
+        if (authorized.calculatorRequest() != null || EXPRESSION.matcher(content).matches())
             return new Route("calculation", "calculator", "tool", false, "low");
-        if (writer != null || authorized.foodLogWriterAuthorized())
+        if (authorized.foodLogWriterRequest() != null && authorized.foodLogWriterAuthorized())
             return new Route("record", "food_log_writer", "tool", true, risk(content));
-        if (mealPlan != null || authorized.mealPlanWriterAuthorized())
+        if (authorized.mealPlanWriterRequest() != null && authorized.mealPlanWriterAuthorized())
             return new Route("planning", "meal_plan.save_plan", "tool", true, risk(content));
-        if (plan != null)
+        if (authorized.planValidatorRequest() != null)
             return new Route("planning", "plan_validator", "tool", false, risk(content));
-        if (sql != null)
+        if (authorized.sqlReadRequest() != null)
             return new Route("analysis", "database_query", "sql_read", false, risk(content));
         return new Route(null, null, null, false, risk(content));
     }
@@ -54,32 +49,9 @@ public final class RouterNode implements RuntimeNode<RouterNode.Route> {
     }
 
     private Route planningRoute(V1RunCommand command, V1IntentTask task, String riskLevel) {
-        JsonNode authorized = command.authorizedContext() == null ? null : authorized(command);
-        if (authorized != null && authorized.has("plan_validator_request"))
+        if (command.authorizedContext().planValidatorRequest() != null)
             return new Route(task.intent(), "plan_validator", "tool", false, riskLevel);
         return new Route(task.intent(), "meal_plan.save_plan", "tool", true, riskLevel);
-    }
-
-    private JsonNode authorized(V1RunCommand command) {
-        try {
-            return new com.fasterxml.jackson.databind.ObjectMapper()
-                    .findAndRegisterModules()
-                    .valueToTree(command.authorizedContext());
-        } catch (IllegalArgumentException exception) {
-            return null;
-        }
-    }
-
-    private static JsonNode field(V1RunCommand.AuthorizedContext authorized, String name) {
-        if (authorized == null) return null;
-        try {
-            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-            var tree = mapper.valueToTree(authorized);
-            JsonNode value = tree.get(name);
-            return value == null || value.isNull() ? null : value;
-        } catch (IllegalArgumentException exception) {
-            return null;
-        }
     }
 
     private static String risk(String value) {

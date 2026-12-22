@@ -58,6 +58,106 @@ class RuntimeStateMachineTest {
     }
 
     @Test
+    void permissionAloneDoesNotWriteAndMissingAmountPausesBeforeCallingTools() throws Exception {
+        ObjectNode body = mapper.valueToTree(command("早餐吃了燕麦", null));
+        ObjectNode auth = (ObjectNode) body.path("authorized_context");
+        auth.put("food_log_writer_authorized", true).put("meal_plan_writer_authorized", true);
+        assertEquals(
+                "completed",
+                service.dispatch(mapper.treeToValue(body, V1RunCommand.class)).status());
+        body.put("run_id", "1002");
+        auth.putObject("food_log_writer_request").put("clarification_question", "吃了多少克？");
+        assertEquals(
+                "waiting_user",
+                service.dispatch(mapper.treeToValue(body, V1RunCommand.class)).status());
+        assertEquals(
+                "吃了多少克？",
+                mapper.readTree(published.getLast().body())
+                        .at("/payload/clarification_question")
+                        .asText());
+        assertTrue(
+                published.stream().noneMatch(message -> "proposal-topic".equals(message.topic())));
+    }
+
+    @Test
+    void forwardsTheGatewayPreviewAndWaitsForExplicitApproval() throws Exception {
+        ObjectNode body = mapper.valueToTree(command("早餐吃了燕麦100克", null));
+        ObjectNode auth = (ObjectNode) body.path("authorized_context");
+        var input =
+                auth.put("food_log_writer_authorized", true)
+                        .putObject("food_log_writer_request")
+                        .putObject("input")
+                        .put("meal_type", "breakfast");
+        input.putArray("items").addObject().put("name", "燕麦").put("amount", 100).put("unit", "g");
+        assertEquals(
+                "waiting_result",
+                service.dispatch(mapper.treeToValue(body, V1RunCommand.class)).status());
+        var proposal = proposal();
+        assertEquals(input, proposal.input());
+        var preview = input.deepCopy().put("resource_type", "food_log").put("operation", "create");
+        var result =
+                new V1ToolResult(
+                        "v1",
+                        proposal.proposalId(),
+                        proposal.requestHash(),
+                        proposal.runId(),
+                        proposal.payload().invocationId(),
+                        "confirmation_required",
+                        "TOOL_CONFIRMATION_REQUIRED",
+                        List.of(preview),
+                        null,
+                        proposal.toolName(),
+                        "42",
+                        proposal.taskId(),
+                        false);
+        assertEquals("waiting_confirmation", service.applyToolResult(result).status());
+        var event = mapper.readTree(published.getLast().body()).path("payload");
+        assertEquals("42", event.path("approval_request_id").asText());
+        assertEquals(preview, event.path("details"));
+        assertEquals("direct", event.path("execution_mode").asText());
+    }
+
+    @Test
+    void dailyCaloriesRemainReadOnlyAndReportUnmatchedItems() throws Exception {
+        ObjectNode body = mapper.valueToTree(command("今天一共摄入多少热量？", null));
+        ObjectNode auth = (ObjectNode) body.path("authorized_context");
+        auth.put("food_log_writer_authorized", true)
+                .putObject("sql_read_request")
+                .put("statement", "SELECT 1")
+                .put("requires_confirmation", false);
+        assertEquals(
+                "waiting_result",
+                service.dispatch(mapper.treeToValue(body, V1RunCommand.class)).status());
+        var proposal = proposal();
+        assertEquals("database_query", proposal.toolName());
+        assertEquals("sql_read", proposal.proposalType());
+        var row =
+                mapper.createObjectNode()
+                        .put("calories_kcal", 320)
+                        .put("item_count", 3)
+                        .put("matched_count", 2);
+        var result =
+                new V1ToolResult(
+                        "v1",
+                        proposal.proposalId(),
+                        proposal.requestHash(),
+                        proposal.runId(),
+                        proposal.payload().invocationId(),
+                        "succeeded",
+                        null,
+                        List.of(row),
+                        "1",
+                        proposal.toolName(),
+                        null,
+                        proposal.taskId(),
+                        false);
+        assertEquals("completed", service.applyToolResult(result).status());
+        String answer = mapper.readTree(published.getLast().body()).at("/payload/answer").asText();
+        assertTrue(answer.contains("320 千卡"));
+        assertTrue(answer.contains("1 项未匹配"));
+    }
+
+    @Test
     void calculatorProposalWaitsForResultThenCompletesTask() throws Exception {
         var command = command("20 * 1.1", calculatorRequest("20 * 1.1"));
 

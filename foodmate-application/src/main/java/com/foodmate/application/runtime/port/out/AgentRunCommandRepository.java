@@ -10,6 +10,12 @@ import java.util.List;
 public interface AgentRunCommandRepository {
     Long waitingRun(long sessionId);
 
+    /** 只读取父任务最后一次追问的饮食草稿，避免从无关历史消息猜测份量归属。 */
+    String pendingFoodDraft(long runId);
+
+    /** 构建指定时间段的热量汇总模板，仍由工具网关校验并注入用户范围。 */
+    String dailyCaloriesStatement(Instant start, Instant end);
+
     void insertRun(long runId, long sessionId, String traceId, long userId, Long parentRunId);
 
     void bindMessage(long runId, long messageId);

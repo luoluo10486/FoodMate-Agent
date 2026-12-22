@@ -20,6 +20,27 @@ public interface AgentRunCommandMapper {
                     + " status='waiting_user' AND is_deleted=FALSE ORDER BY created_at DESC LIMIT 1")
     Long waitingRun(long sessionId);
 
+    @Select(
+            """
+            SELECT (payload_json->'details')::text
+            FROM agent_run_sse_outbox
+            WHERE agent_run_id=#{runId} AND event_type='run.clarification_requested'
+              AND payload_json->>'resource_type'='food_log'
+            ORDER BY stream_seq DESC LIMIT 1
+            """)
+    String pendingFoodDraft(long runId);
+
+    /** 仅允许服务端确定的时间边界进入固定查询，用户输入不会参与 SQL 拼接。 */
+    default String dailyCaloriesStatement(Instant start, Instant end) {
+        return """
+                SELECT SUM(i.calories_kcal) AS calories_kcal,
+                       COUNT(i.food_log_item_id) AS item_count, COUNT(i.calories_kcal) AS matched_count
+                FROM food_logs f JOIN food_log_items i ON i.food_log_id = f.food_log_id
+                WHERE f.meal_time >= '%s' AND f.meal_time < '%s' LIMIT 1
+                """
+                .formatted(start, end);
+    }
+
     @Insert(
             "<script>INSERT INTO agent_runs(agent_run_id,session_id,status,trace_id,created_by<if"
                     + " test='parentRunId != null'>,parent_run_id,continuation_reason</if>) VALUES"

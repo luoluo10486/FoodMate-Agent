@@ -373,6 +373,7 @@ public class ApprovalServiceImpl implements ApprovalService {
                     approval.resourceId(),
                     shoppingListId);
         }
+        requireCurrentRun(approval);
         ensureExecutable(approval, userId);
         if (!"confirmed".equals(approval.status()))
             throw toolConflict("写操作尚未确认", "TOOL_CONFIRMATION_REQUIRED");
@@ -553,7 +554,16 @@ public class ApprovalServiceImpl implements ApprovalService {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "餐食计划候选不能为空");
     }
 
+    private void requireCurrentRun(ApprovalRequestRepository.ApprovalSnapshot approval) {
+        // 修改份量后父 Run 已被接续，旧页面即使仍持有合法摘要也不能写入。
+        if (runtimeEvents != null
+                && approval.agentRunId() != null
+                && "superseded".equals(runtimeEvents.status(approval.agentRunId().toString())))
+            throw toolConflict("原提案已被新消息替换，请确认最新内容", "TOOL_CONFIRMATION_SUPERSEDED");
+    }
+
     private void ensurePending(ApprovalRequestRepository.ApprovalSnapshot approval, long userId) {
+        requireCurrentRun(approval);
         if (!"pending".equals(approval.status()))
             throw new BusinessException(ErrorCode.CONFLICT, "确认请求不是 pending 状态");
         if (!Instant.now().isBefore(approval.expiresAt())) {
@@ -717,10 +727,24 @@ public class ApprovalServiceImpl implements ApprovalService {
                 rejected.add(Long.toString(approval.approvalRequestId()));
         }
         if (confirmed.isEmpty() && rejected.isEmpty()) return false;
+        // 单餐卡片通过 confirm → execute 完成。再恢复 dispatch 会与页面争用同一提案。
+        if (approvals.size() == 1 && isDirectFoodApproval(current)) return false;
         // 恢复服务会在同一事务内再次核对 active dispatch 和 checkpoint，失败则回滚确认事实。
         runtimeRecovery.recoverFromPersistedCheckpoint(
                 userId, current.agentRunId(), confirmed, rejected);
         return true;
+    }
+
+    private boolean isDirectFoodApproval(ApprovalRequestRepository.ApprovalSnapshot approval) {
+        if (runtimeEvents == null || !"food_log".equals(approval.resourceType())) return false;
+        String id = Long.toString(approval.approvalRequestId());
+        for (var event : runtimeEvents.events(approval.agentRunId().toString()).reversed()) {
+            if (!"run.clarification_requested".equals(event.eventType())) continue;
+            JsonNode payload = event.payload();
+            return "direct".equals(payload.path("execution_mode").asText())
+                    && id.equals(payload.path("approval_request_id").asText());
+        }
+        return false;
     }
 
     private static String errorCode(RuntimeException exception) {

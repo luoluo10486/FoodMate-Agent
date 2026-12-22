@@ -229,22 +229,27 @@ public class AgentRunCommandServiceImpl implements AgentRunCommandService {
                                                     memory.expiresAt(),
                                                     memory.isDeleted()))
                             .toList();
-            // 最近消息已经作为授权上下文随命令发送。不要再为同一份上下文创建 SQL
-            // Proposal：messages 不属于 database_query 的业务 Catalog，且 Runtime 不应为上下文读取
-            // 触发额外的 Java Tool Gateway 调用。
+            // 只有被当前消息接续的父任务可以提供草稿，普通历史对话不会触发写入。
+            String draft = parentRunId == null ? null : store.pendingFoodDraft(parentRunId);
+            var request = MealChatRequest.parse(content, draft, Instant.now(), mapper);
             V1RunCommand.AuthorizedContext authorizedContext =
                     new V1RunCommand.AuthorizedContext(
                             Long.toString(sessionId),
-                            "Asia/Shanghai",
+                            MealChatRequest.ZONE.getId(),
                             "zh-CN",
                             "v1",
                             recentMessages,
                             sessionSummary,
                             longTermMemories,
-                            null,
+                            calorieQuery(request),
                             "public_published",
                             true,
-                            true);
+                            true,
+                            null,
+                            request.writer(),
+                            null,
+                            null,
+                            List.of());
             int maxTotalTokens =
                     governanceSnapshot == null
                             ? budgetDefaults.maxTotalTokens()
@@ -368,6 +373,16 @@ public class AgentRunCommandServiceImpl implements AgentRunCommandService {
                     Map.of("session_id", sessionId));
             throw exception;
         }
+    }
+
+    private V1RunCommand.SqlReadRequest calorieQuery(MealChatRequest request) {
+        var date = request.calorieDate();
+        if (date == null) return null;
+        String statement =
+                store.dailyCaloriesStatement(
+                        date.atStartOfDay(MealChatRequest.ZONE).toInstant(),
+                        date.plusDays(1).atStartOfDay(MealChatRequest.ZONE).toInstant());
+        return new V1RunCommand.SqlReadRequest(statement, null, false);
     }
 
     /** Runtime 派发能力缺失时必须在写入消息和运行记录前失败。 */
