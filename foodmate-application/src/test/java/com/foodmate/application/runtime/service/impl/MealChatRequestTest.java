@@ -1,6 +1,7 @@
 package com.foodmate.application.runtime.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -38,6 +39,60 @@ class MealChatRequestTest {
                         .writer()
                         .has("clarification_question"));
         assertNull(MealChatRequest.parse("燕麦怎么做", null, now, mapper).writer());
+    }
+
+    @Test
+    void keepsExplicitGramAmountsForMultipleFoods() {
+        var input =
+                MealChatRequest.parse("午餐吃了200克米饭、鸡胸肉150g和西兰花80克。", null, now, mapper)
+                        .writer()
+                        .path("input");
+        assertEquals("lunch", input.path("meal_type").asText());
+        assertEquals(3, input.path("items").size());
+        assertEquals("米饭", input.at("/items/0/name").asText());
+        assertEquals(200, input.at("/items/0/amount").asInt());
+        assertEquals("鸡胸肉", input.at("/items/1/name").asText());
+        assertEquals(150, input.at("/items/1/amount").asInt());
+        assertEquals(80, input.at("/items/2/amount").asInt());
+    }
+
+    @Test
+    void asksForMissingFoodAmountsInOrderAndPreservesTheMealTime() {
+        var breakfast = MealChatRequest.parse("早餐吃了燕麦、牛奶和草莓50克", null, now, mapper).writer();
+        assertEquals("燕麦吃了多少克？", breakfast.path("clarification_question").asText());
+        var second =
+                MealChatRequest.parse(
+                                "80克",
+                                breakfast.path("details").toString(),
+                                now.plusSeconds(2),
+                                mapper)
+                        .writer();
+        assertEquals("牛奶吃了多少克？", second.path("clarification_question").asText());
+        assertEquals(80, second.at("/details/items/0/amount").asInt());
+
+        var complete =
+                MealChatRequest.parse(
+                                "120克",
+                                second.path("details").toString(),
+                                now.plusSeconds(4),
+                                mapper)
+                        .writer()
+                        .path("input");
+        assertEquals(now.toString(), complete.path("meal_time").asText());
+        assertEquals(80, complete.at("/items/0/amount").asInt());
+        assertEquals(120, complete.at("/items/1/amount").asInt());
+        assertEquals(50, complete.at("/items/2/amount").asInt());
+        assertTrue(
+                MealChatRequest.parse("改成100克", complete.toString(), now, mapper)
+                        .writer()
+                        .has("clarification_question"));
+    }
+
+    @Test
+    void requestsExplicitGramsInsteadOfSavingAnUnsupportedServing() {
+        var result = MealChatRequest.parse("早餐吃了燕麦100克和一杯牛奶", null, now, mapper).writer();
+        assertTrue(result.has("clarification_question"));
+        assertFalse(result.has("input"));
     }
 
     @Test

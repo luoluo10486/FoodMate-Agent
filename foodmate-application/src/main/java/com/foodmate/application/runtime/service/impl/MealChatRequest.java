@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
 
 /** 聊天入口的单餐记录和当日热量查询。只将明确的请求转换为工具参数。 */
 record MealChatRequest(JsonNode writer, LocalDate calorieDate) {
+    private static final int MAX_ITEMS = 10;
     private static final Map<String, String> MEALS =
             Map.of(
                     "早餐",
@@ -33,6 +34,9 @@ record MealChatRequest(JsonNode writer, LocalDate calorieDate) {
     private static final Pattern GRAMS =
             Pattern.compile("([0-9]{1,4}(?:\\.[0-9]{1,2})?)(?:克|[gG])");
     private static final Pattern FOOD = Pattern.compile("[\\p{IsHan}]{1,20}");
+    private static final Pattern ITEM_SEPARATOR = Pattern.compile("还有|以及|和|[、，,]");
+    private static final Pattern INVALID_FOOD =
+            Pattern.compile(".*(一杯|一个|两个|一碗|一份|多少|了吗|热量|不想|不要).*");
     private static final Pattern TODAY =
             Pattern.compile(
                     "(?:请)?(?:帮我)?(?:查一下|查询|统计一下|统计|看看)?(?:我)?(?:今天|今日)(?:我)?(?:的)?(?:总共|一共|总计|共)?(?:摄入了?|吃了?)?(?:多少)?(?:总)?(?:热量|卡路里|大卡)(?:是?多少|有多少)?[？?]?");
@@ -47,47 +51,102 @@ record MealChatRequest(JsonNode writer, LocalDate calorieDate) {
         }
         var reply = GRAMS.matcher(text.replaceFirst("^(?:其实是|改成|改为|是)", ""));
         if (reply.matches()) {
-            if (previous == null) return askForMeal(mapper);
-            try {
-                JsonNode draft = mapper.readTree(previous);
-                if (draft.path("items").isArray()
-                        && draft.path("items").size() == 1
-                        && draft.path("items").get(0).hasNonNull("name")) {
-                    return record(
-                            mapper,
-                            draft.path("meal_type").asText(),
-                            draft.path("meal_time").asText(),
-                            draft.path("items").get(0).path("name").asText(),
-                            reply.group(1));
-                }
-                return askForMeal(mapper);
-            } catch (JsonProcessingException error) {
-                throw new IllegalStateException("无法读取上一轮饮食草稿", error);
-            }
+            return applyAmount(previous, new BigDecimal(reply.group(1)), mapper);
         }
         var meal = MEAL.matcher(text);
-        if (!meal.matches() || !(text.contains("记") || text.contains("吃了") || text.contains("喝了")))
+        if (!meal.matches()
+                || !(text.contains("记") || text.contains("吃了") || text.contains("喝了"))) {
             return new MealChatRequest(null, null);
-        String food = meal.group(2);
-        var grams = GRAMS.matcher(food);
-        String amount = null;
-        if (grams.find() && (grams.start() == 0 || grams.end() == food.length())) {
-            amount = grams.group(1);
-            food = grams.replaceFirst("");
         }
-        if (!FOOD.matcher(food).matches()
-                || food.matches(".*(和|还有|以及|一杯|一个|两个|一碗|多少|了吗|热量|不想|不要).*"))
-            return ask(mapper, null, "请一次记录一种食物，例如「早餐吃了燕麦 100 克」。");
-        return record(mapper, MEALS.get(meal.group(1)), now.toString(), food, amount);
+        return parseMeal(MEALS.get(meal.group(1)), now, meal.group(2), mapper);
     }
 
-    private static MealChatRequest record(
-            ObjectMapper mapper, String type, String time, String food, String amount) {
-        ObjectNode input = mapper.createObjectNode().put("meal_type", type).put("meal_time", time);
-        ObjectNode item = input.putArray("items").addObject().put("name", food).put("unit", "g");
-        BigDecimal grams = amount == null ? BigDecimal.ZERO : new BigDecimal(amount);
-        if (grams.signum() <= 0) return ask(mapper, input, food + "吃了多少克？");
-        item.put("amount", grams);
+    private static MealChatRequest parseMeal(
+            String mealType, Instant mealTime, String foods, ObjectMapper mapper) {
+        String[] entries = ITEM_SEPARATOR.split(foods, -1);
+        if (entries.length > MAX_ITEMS) {
+            return ask(mapper, null, "一次最多记录 10 种食物，请分开记录。");
+        }
+        ObjectNode input = mapper.createObjectNode();
+        input.put("meal_type", mealType).put("meal_time", mealTime.toString());
+        var items = input.putArray("items");
+        for (String entry : entries) {
+            ObjectNode item = parseItem(entry, mapper);
+            if (item == null) {
+                return ask(mapper, null, "请用克数记录每项食物，例如「燕麦 100 克、牛奶 200 克」。");
+            }
+            items.add(item);
+        }
+        return prepareWrite(input, mapper);
+    }
+
+    private static ObjectNode parseItem(String entry, ObjectMapper mapper) {
+        String name = entry;
+        BigDecimal amount = null;
+        var grams = GRAMS.matcher(entry);
+        if (grams.find() && (grams.start() == 0 || grams.end() == entry.length())) {
+            amount = new BigDecimal(grams.group(1));
+            name =
+                    grams.start() == 0
+                            ? entry.substring(grams.end())
+                            : entry.substring(0, grams.start());
+        }
+        if (!FOOD.matcher(name).matches() || INVALID_FOOD.matcher(name).matches()) {
+            return null;
+        }
+        ObjectNode item = mapper.createObjectNode().put("name", name).put("unit", "g");
+        if (amount != null && amount.signum() > 0) {
+            item.put("amount", amount);
+        }
+        return item;
+    }
+
+    private static MealChatRequest applyAmount(
+            String previous, BigDecimal grams, ObjectMapper mapper) {
+        if (previous == null) {
+            return askForMeal(mapper);
+        }
+        try {
+            if (!(mapper.readTree(previous) instanceof ObjectNode draft)
+                    || !draft.path("items").isArray()
+                    || draft.path("items").isEmpty()) {
+                return askForMeal(mapper);
+            }
+            JsonNode items = draft.path("items");
+            for (JsonNode item : items) {
+                if (!(item instanceof ObjectNode) || !item.hasNonNull("name")) {
+                    return askForMeal(mapper);
+                }
+            }
+            ObjectNode target = null;
+            for (JsonNode item : items) {
+                if (!item.hasNonNull("amount")) {
+                    target = (ObjectNode) item;
+                    break;
+                }
+            }
+            if (target == null && items.size() == 1) {
+                target = (ObjectNode) items.get(0);
+            }
+            if (target == null) {
+                return ask(mapper, draft, "请重新发送整餐食物和各自的份量。");
+            }
+            if (grams.signum() <= 0) {
+                return ask(mapper, draft, target.path("name").asText() + "吃了多少克？");
+            }
+            target.put("amount", grams);
+            return prepareWrite(draft, mapper);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("无法读取上一轮饮食草稿", exception);
+        }
+    }
+
+    private static MealChatRequest prepareWrite(ObjectNode input, ObjectMapper mapper) {
+        for (JsonNode item : input.path("items")) {
+            if (!item.hasNonNull("amount")) {
+                return ask(mapper, input, item.path("name").asText() + "吃了多少克？");
+            }
+        }
         return new MealChatRequest(mapper.createObjectNode().set("input", input), null);
     }
 
