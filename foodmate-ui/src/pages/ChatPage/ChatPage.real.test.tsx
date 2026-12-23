@@ -508,6 +508,30 @@ describe('ChatPage 真实历史会话回放', () => {
     );
   });
 
+  it('组合任务确认后由服务端继续，页面不会再执行写入', async () => {
+    openAgentRunStream.mockImplementation((_runId, emit) => {
+      emit('run.clarification_requested', {
+        approval_request_id: '42', execution_mode: 'resume', resource_type: 'food_log',
+        details: { meal_type: 'breakfast', items: [{ name: '燕麦', amount: 100, unit: 'g' }] },
+      });
+      return { close: vi.fn(), getConnection: () => ({ state: 'connected', attempt: 1, maxAttempts: 5 }) };
+    });
+    loadSessionMessages.mockResolvedValue([{
+      message_id: 'm1', session_id: 'session-1', agent_run_id: 'run-1', role: 'user',
+      content: '记录早餐，查询今天摄入，再推荐晚餐', sequence_no: 1, created_at: '2026-12-22T00:00:00Z',
+    }]);
+    confirmAgentWrite.mockResolvedValue({ status: 'confirmed' });
+    render(
+      <MemoryRouter initialEntries={['/chat/session-1']}>
+        <Routes><Route path="/chat/:session_id" element={<ChatPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    await userEvent.setup().click(await screen.findByRole('button', { name: '确认保存' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '确认保存' })).not.toBeInTheDocument());
+    expect(confirmAgentWrite).toHaveBeenCalledTimes(1);
+    expect(executeAgentWrite).not.toHaveBeenCalled();
+  });
+
   it('意图不明确时展示澄清问题和可选目标，不暴露内部错误码', async () => {
     openAgentRunStream.mockImplementation(
       (_runId: string, onEvent: (type: string, payload: unknown, eventId?: string) => void) => {

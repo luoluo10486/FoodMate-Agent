@@ -3078,9 +3078,11 @@ function RealChatPage() {
     operation?: string;
     resourceType?: string;
     toolName?: string;
+    executionMode?: AgentRunEvent['execution_mode'];
     details: NonNullable<AgentRunEvent['details']>;
   }>();
   const [approvalSubmitting, setApprovalSubmitting] = useState(false);
+  const [retryDailyQuery, setRetryDailyQuery] = useState(false);
   const [approvalRecovery, setApprovalRecovery] = useState<{ id: string; status: 'confirmed' | 'unknown' }>();
   const approvalRecoveryStatus = approvalRecovery?.id === approval?.id ? approvalRecovery?.status : undefined;
   const [cancelling, setCancelling] = useState(false);
@@ -3370,6 +3372,8 @@ function RealChatPage() {
         setBudgetFacts((current) => mergeBudgetFacts(current, budgetFactsFromEvent(normalizedPayload)));
         if (budgetConfirmationRequested(normalizedPayload)) setBudgetConfirmation(true);
         if (normalizedEventType === 'run.created' || normalizedEventType === 'run.accepted') {
+          // 接续的 dispatch 仍属于同一个 Run，移除 SSE 回放中的旧确认卡。
+          setApproval((current) => current?.executionMode === 'resume' ? undefined : current);
           updateRunStatus('routing');
           return;
         }
@@ -3392,7 +3396,13 @@ function RealChatPage() {
         }
         if (normalizedEventType === 'run.tool_started') {
           updateRunStatus('executing_tools');
-          setToolCalls((current) => mergeToolCall(current, normalizedPayload, 'started'));
+          setToolCalls((current) => {
+            // 审批预览和实际写入有不同的提案 ID，轨迹只保留当前写入阶段。
+            const calls = normalizedPayload.tool_name === 'food_log_writer'
+              ? current.filter((tool) => tool.name !== 'food_log_writer' || tool.status !== 'pending')
+              : current;
+            return mergeToolCall(calls, normalizedPayload, 'started');
+          });
           return;
         }
         if (normalizedEventType === 'run.tool_finished') {
@@ -3441,6 +3451,7 @@ function RealChatPage() {
             receivedAssistantText = true;
             setAssistantText((current) => normalizedPayload.answer ?? current);
           }
+          setRetryDailyQuery(normalizedPayload.retry_daily_query === true);
           const degraded = normalizedPayload.result_type === 'safety_degraded';
           setSafetyDegraded(degraded);
           setCitations(
@@ -3467,6 +3478,7 @@ function RealChatPage() {
               operation: normalizedPayload.operation,
               resourceType: normalizedPayload.resource_type,
               toolName: normalizedPayload.tool_name,
+              executionMode: normalizedPayload.execution_mode,
               details: normalizedPayload.details ?? {},
             });
           } else if (normalizedPayload.current_node !== 'tool_wait') {
@@ -3531,6 +3543,7 @@ function RealChatPage() {
               operation: normalizedPayload.operation,
               resourceType: normalizedPayload.resource_type,
               toolName: normalizedPayload.tool_name,
+              executionMode: normalizedPayload.execution_mode,
               details: normalizedPayload.details ?? {},
             });
           }
@@ -3606,6 +3619,12 @@ function RealChatPage() {
           );
           break;
         case 'confirmed':
+          if (approval?.executionMode === 'resume') {
+            setApproval(undefined);
+            setApprovalRecovery(undefined);
+            setRunStatus((current) => current === 'waiting_user' ? 'executing_tools' : current);
+            break;
+          }
           setApprovalRecovery({ id: approvalId, status: 'confirmed' });
           setError('提案已确认。可以继续保存同一条记录。');
           break;
@@ -3654,6 +3673,12 @@ function RealChatPage() {
         }
         if (confirmed.status !== 'confirmed') throw new Error('提案尚未确认，请检查当前状态。');
       }
+      if (approval?.executionMode === 'resume') {
+        // 组合任务的写入由服务端接续执行，页面只提交确认。
+        setApproval(undefined);
+        setRunStatus((current) => current === 'waiting_user' ? 'executing_tools' : current);
+        return;
+      }
       const executed = await executeAgentWrite(approvalId, parameters, controller.signal);
       if (!isCurrentRunAction(controller)) return;
       if (executed.status !== 'executed') throw new Error('未能保存，请检查记录后重试。');
@@ -3685,6 +3710,7 @@ function RealChatPage() {
     setBudgetConfirmation(false);
     setBudgetFacts({});
     setBudgetSubmitting(false);
+    setRetryDailyQuery(false);
     // 新消息开始后清理上一条 Run 的瞬态展示，避免旧工具和反馈状态挂到新回答上。
     setRunIntent('knowledge_qna');
     setToolCalls([]);
@@ -4159,6 +4185,11 @@ function RealChatPage() {
           ) : null}
         </MessageBubble>
       ) : null}
+      {retryDailyQuery ? (
+        <div className={styles.cardWrap}>
+          <Button variant="outline" onClick={() => setInput('今天一共摄入多少热量？')}>单独查询今日摄入</Button>
+        </div>
+      ) : null}
       {approval && activeRunId ? (
         <div className={styles.cardWrap}>
           {(() => {
@@ -4171,7 +4202,9 @@ function RealChatPage() {
                 helperText={
                   resourceType === 'meal_plan'
                     ? '确认后会创建餐食计划并生成购物清单。'
-                    : '确认后会创建饮食记录；取消不会修改业务数据。'
+                    : approval.executionMode === 'resume'
+                      ? '确认后会保存这餐、查询当天摄入并推荐晚餐。'
+                      : '确认后会创建饮食记录；取消不会修改业务数据。'
                 }
                 confirmLabel={
                   approvalSubmitting ? '处理中…' : approvalRecoveryStatus === 'unknown' ? '查询保存结果' :

@@ -51,6 +51,8 @@ export type AgentRunEvent = {
   write_skipped?: boolean;
   food_log_id?: string;
   approval_request_id?: string;
+  execution_mode?: 'direct' | 'resume';
+  retry_daily_query?: boolean;
   operation?: string;
   resource_type?: string;
   plan?: {
