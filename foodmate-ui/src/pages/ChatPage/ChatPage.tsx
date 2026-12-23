@@ -46,10 +46,12 @@ import { AgentFeedback } from '../../components/agent/AgentFeedback';
 import { ResultCard } from '../../components/agent/ResultCard';
 import { ClarificationCard } from '../../components/agent/ClarificationCard';
 import { ConfirmationCard } from '../../components/agent/ConfirmationCard';
+import { MealResultCard, TaskProgressCard } from '../../components/agent/TaskProgressCard';
 import { ErrorState } from '../../components/common/ErrorState';
 import { AvatarImage } from '../../components/common/AvatarImage';
 import { FIXTURE_ACCOUNT_AVATAR, FIXTURE_CHAT_AVATAR_GENDERS, resolveAvatarUrl } from '../../lib/avatar';
 import { flattenAgentEventPayload, resolveAgentEventType } from '../../lib/agentEvent';
+import { applyTaskEvent, restoreCompletedTaskProgress, storedMealResult, type TaskProgress } from '../../lib/agentTaskProgress';
 import { isFigmaFixtureState } from '../../lib/figmaFixture';
 import { getAuthUser } from '../../services/authService';
 import { useAgentReplay } from '../../services/agentService';
@@ -211,6 +213,15 @@ function toolStatus(value: string | undefined): ToolCall['status'] {
   if (value === 'failed' || value === 'error') return 'failed';
   return 'running';
 }
+
+const toolStatusLabels: Record<ToolCall['status'], string> = {
+  pending: '待确认',
+  running: '执行中',
+  success: '已完成',
+  failed: '失败',
+  timeout: '超时',
+  cancelled: '已取消',
+};
 
 function toolIdentity(payload: AgentRunEvent) {
   return payload.proposal_id || payload.invocation_id || payload.tool_name || `tool-${Date.now()}`;
@@ -396,7 +407,7 @@ function TraceRail({ run, designChat = false }: { run: AgentRunView; designChat?
                 >
                   <strong>{tool.displayName || tool.name}</strong>
                   <span>
-                    {tool.latencyMs ? `${tool.latencyMs}ms` : tool.status === 'pending' ? '待确认' : tool.status}
+                    {tool.latencyMs ? `${tool.latencyMs}ms` : toolStatusLabels[tool.status]}
                   </span>
                 </div>
               ))}
@@ -3057,6 +3068,8 @@ function RealChatPage() {
   const [activeRunId, setActiveRunId] = useState<string>();
   const [runIntent, setRunIntent] = useState<AgentRunView['intent']>('knowledge_qna');
   const [toolCalls, setToolCalls] = useState<ToolCall[]>([]);
+  const [taskProgressByRun, setTaskProgressByRun] = useState<Record<string, TaskProgress>>({});
+  const taskEventIdsRef = useRef(new Map<string, Set<string>>());
   const [citations, setCitations] = useState<AgentRunView['citations']>([]);
   const [runStatus, setRunStatus] = useState('idle');
   const [assistantText, setAssistantText] = useState('');
@@ -3155,6 +3168,8 @@ function RealChatPage() {
     // 路由变化时重置状态，后续由新的 SSE 订阅接管这些值。
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setActiveRunId(undefined);
+    setTaskProgressByRun({});
+    taskEventIdsRef.current.clear();
     setInput(pendingPrompt ?? seedPrompt);
     setRunIntent('knowledge_qna');
     setToolCalls([]);
@@ -3312,6 +3327,25 @@ function RealChatPage() {
       }
       if (!isStreamLive()) return;
       setLoading(false);
+      if (nextStatus === 'completed' && persistedAssistant?.structured_payload) {
+        const structuredPayload = persistedAssistant.structured_payload;
+        setTaskProgressByRun((current) => {
+          const progress = current[activeRunId];
+          return progress
+            ? { ...current, [activeRunId]: restoreCompletedTaskProgress(progress, structuredPayload) }
+            : current;
+        });
+        const result = storedMealResult(structuredPayload);
+        if (result) {
+          setToolCalls((current) =>
+            current.map((tool) =>
+              tool.name === 'food_log_writer' && tool.status === 'pending'
+                ? { ...tool, status: result.foodLogId ? 'success' : 'cancelled' }
+                : tool,
+            ),
+          );
+        }
+      }
       if (nextStatus === 'failed') {
         setError(terminalError ?? 'Agent 运行失败，页面未收到完整的失败事件，请刷新会话查看详情。');
       } else if (nextStatus === 'completed') {
@@ -3364,11 +3398,48 @@ function RealChatPage() {
     }
     const activeStream = openAgentRunStream(
       activeRunId,
-      (eventType, payload) => {
+      (eventType, payload, eventId) => {
         if (!streamActive || !mountedRef.current || terminalStatus) return;
         const rawPayload = payload as unknown as Record<string, unknown>;
         const normalizedPayload = flattenAgentEventPayload(rawPayload) as AgentRunEvent;
         const normalizedEventType = resolveAgentEventType(eventType, rawPayload);
+        // 重新订阅可能回放已处理的事件，游标内的事件只应用一次。
+        if (eventId) {
+          const seen = taskEventIdsRef.current.get(activeRunId) ?? new Set<string>();
+          if (seen.has(eventId)) return;
+          seen.add(eventId);
+          taskEventIdsRef.current.set(activeRunId, seen);
+        }
+        setTaskProgressByRun((current) => {
+          const next = applyTaskEvent(
+            current[activeRunId],
+            activeRunId,
+            normalizedEventType,
+            flattenAgentEventPayload(rawPayload),
+          );
+          return next && next !== current[activeRunId] ? { ...current, [activeRunId]: next } : current;
+        });
+        if (normalizedEventType.startsWith('run.task_')) {
+          if (
+            normalizedPayload.intent === 'record' &&
+            ['run.task_completed', 'run.task_skipped', 'run.task_failed'].includes(normalizedEventType)
+          ) {
+            // 审批预览的工具事件已经结束，最终写入状态以记录任务的终态为准。
+            setToolCalls((current) =>
+              current.map((tool) => {
+                if (tool.name !== 'food_log_writer' || tool.status !== 'pending') return tool;
+                if (normalizedEventType === 'run.task_completed') return { ...tool, status: 'success', summary: '已保存' };
+                if (normalizedEventType === 'run.task_skipped')
+                  return { ...tool, status: 'cancelled', summary: '已跳过保存' };
+                return { ...tool, status: 'failed', summary: '保存失败' };
+              }),
+            );
+          }
+          if (normalizedEventType === 'run.task_waiting_confirmation') updateRunStatus('waiting_user');
+          else if (normalizedEventType === 'run.task_started' || normalizedEventType === 'run.task_waiting_result')
+            updateRunStatus('executing_tools');
+          return;
+        }
         setBudgetFacts((current) => mergeBudgetFacts(current, budgetFactsFromEvent(normalizedPayload)));
         if (budgetConfirmationRequested(normalizedPayload)) setBudgetConfirmation(true);
         if (normalizedEventType === 'run.created' || normalizedEventType === 'run.accepted') {
@@ -3698,8 +3769,8 @@ function RealChatPage() {
     }
   };
 
-  const send = async () => {
-    const content = input.trim();
+  const send = async (override?: string) => {
+    const content = (override ?? input).trim();
     if (!content || sending || approvalSubmitting) return;
     setError(undefined);
     setClarificationQuestion(undefined);
@@ -4012,6 +4083,10 @@ function RealChatPage() {
     source: undefined,
     agentRunId: message.agent_run_id,
   }));
+  const storedResults = useMemo(
+    () => new Map(messages.map((message) => [message.message_id, storedMealResult(message.structured_payload)])),
+    [messages],
+  );
   const budgetPercent =
     budgetFacts.ratio == null ? undefined : Math.max(0, Math.min(100, Math.round(budgetFacts.ratio * 100)));
 
@@ -4164,6 +4239,22 @@ function RealChatPage() {
           !safetyDegraded ? (
             <CitationList citations={citations} />
           ) : null}
+          {message.role === 'assistant' && message.agentRunId && taskProgressByRun[message.agentRunId] ? (
+            <TaskProgressCard
+              progress={taskProgressByRun[message.agentRunId]}
+              disabled={sending || approvalSubmitting}
+              onRetryQuery={() => void send('今天一共摄入多少热量？')}
+            />
+          ) : null}
+          {message.role === 'assistant' &&
+          (!message.agentRunId || !taskProgressByRun[message.agentRunId]) &&
+          storedResults.get(message.id) ? (
+            <MealResultCard
+              result={storedResults.get(message.id)!}
+              disabled={sending || approvalSubmitting}
+              onRetryQuery={() => void send('今天一共摄入多少热量？')}
+            />
+          ) : null}
           {message.role === 'assistant' && message.agentRunId ? (
             <AgentFeedback runId={message.agentRunId} messageId={message.id} />
           ) : null}
@@ -4185,7 +4276,16 @@ function RealChatPage() {
           ) : null}
         </MessageBubble>
       ) : null}
-      {retryDailyQuery ? (
+      {activeRunId &&
+      taskProgressByRun[activeRunId] &&
+      !mappedMessages.some((message) => message.role === 'assistant' && message.agentRunId === activeRunId) ? (
+        <TaskProgressCard
+          progress={taskProgressByRun[activeRunId]}
+          disabled={sending || approvalSubmitting}
+          onRetryQuery={() => void send('今天一共摄入多少热量？')}
+        />
+      ) : null}
+      {retryDailyQuery && (!activeRunId || !taskProgressByRun[activeRunId]?.result) ? (
         <div className={styles.cardWrap}>
           <Button variant="outline" onClick={() => setInput('今天一共摄入多少热量？')}>单独查询今日摄入</Button>
         </div>

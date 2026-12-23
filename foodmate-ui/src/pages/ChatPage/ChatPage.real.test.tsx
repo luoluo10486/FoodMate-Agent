@@ -532,6 +532,48 @@ describe('ChatPage 真实历史会话回放', () => {
     expect(executeAgentWrite).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['run.task_completed', '已完成'],
+    ['run.task_skipped', '已取消'],
+  ])('记录任务终态 %s 清除轨迹中的待确认状态', async (eventType, expectedStatus) => {
+    let emit!: (type: string, payload: unknown, eventId?: string) => void;
+    openAgentRunStream.mockImplementation((_runId, onEvent) => {
+      emit = onEvent;
+      onEvent('run.tasks_planned', {
+        tasks: [{ task_id: 'task-1', intent: 'record', task_text: '记录早餐' }],
+      });
+      onEvent('run.tool_finished', {
+        proposal_id: 'proposal-1',
+        tool_name: 'food_log_writer',
+        status: 'confirmation_required',
+      });
+      return { close: vi.fn(), getConnection: () => ({ state: 'connected', attempt: 1, maxAttempts: 5 }) };
+    });
+    loadSessionMessages.mockResolvedValue([
+      {
+        message_id: 'm1',
+        session_id: 'session-1',
+        agent_run_id: 'run-1',
+        role: 'user',
+        content: '记录早餐',
+        sequence_no: 1,
+        created_at: '2026-12-22T00:00:00Z',
+      },
+    ]);
+    render(
+      <MemoryRouter initialEntries={['/chat/session-1']}>
+        <Routes>
+          <Route path="/chat/:session_id" element={<ChatPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const trace = await screen.findByRole('complementary', { name: '运行轨迹' });
+    expect(within(trace).getByText('待确认')).toBeInTheDocument();
+    act(() => emit(eventType, { task_id: 'task-1', intent: 'record' }));
+    expect(within(trace).getByText(expectedStatus)).toBeInTheDocument();
+    expect(within(trace).queryByText('待确认')).not.toBeInTheDocument();
+  });
+
   it('意图不明确时展示澄清问题和可选目标，不暴露内部错误码', async () => {
     openAgentRunStream.mockImplementation(
       (_runId: string, onEvent: (type: string, payload: unknown, eventId?: string) => void) => {
