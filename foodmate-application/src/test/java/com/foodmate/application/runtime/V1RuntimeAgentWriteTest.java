@@ -14,12 +14,31 @@ import com.foodmate.application.runtime.service.impl.V1RuntimeEventServiceImpl;
 import com.foodmate.shared.runtime.V1RunEvent;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
 class V1RuntimeAgentWriteTest {
+    @Test
+    void persistedHistoryCanBeReadWhileAnotherThreadHoldsTheServiceMonitor() throws Exception {
+        RuntimeEventRepository store = mock(RuntimeEventRepository.class);
+        when(store.events(42L)).thenReturn(List.of());
+        when(store.status(42L)).thenReturn("completed");
+        V1RuntimeEventServiceImpl service =
+                new V1RuntimeEventServiceImpl(provider(store), () -> 1L);
+
+        // 审批事务可能已持有 Run 行锁，读取历史时不能等待事件消费者的 JVM 锁。
+        synchronized (service) {
+            var read = CompletableFuture.supplyAsync(() -> service.events("42"));
+            var status = CompletableFuture.supplyAsync(() -> service.status("42"));
+            assertEquals(List.of(), read.get(3, TimeUnit.SECONDS));
+            assertEquals("completed", status.get(3, TimeUnit.SECONDS));
+        }
+    }
+
     @Test
     void approvalCompletionIsIdempotentAndCreatesOnlyOneTerminalEventInMemory() {
         V1RuntimeEventServiceImpl service = new V1RuntimeEventServiceImpl(nullProvider(), () -> 1L);

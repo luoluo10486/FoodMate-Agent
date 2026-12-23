@@ -590,7 +590,7 @@ class RuntimeStateMachineTest {
     }
 
     @Test
-    void recoveryRejectedConfirmationFailsOnlyTheRejectedTask() throws Exception {
+    void recoveryRejectedConfirmationSkipsTheRejectedTask() throws Exception {
         JsonNode taskPlan =
                 mapper.createObjectNode()
                         .put("task_plan_version", "task-plan-v1")
@@ -628,8 +628,8 @@ class RuntimeStateMachineTest {
                                 List.of()));
 
         assertEquals("completed", service.dispatch(command).status());
-        assertTrue(eventTypes().contains("run.task_failed"));
-        assertEquals("failed", completed().path("payload").path("result_type").asText());
+        assertTrue(eventTypes().contains("run.task_skipped"));
+        assertEquals("partial", completed().path("payload").path("result_type").asText());
     }
 
     @Test

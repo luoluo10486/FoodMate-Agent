@@ -100,11 +100,14 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
 
     @Transactional
     @Override
-    public synchronized EventResult accept(V1RunEvent event) {
+    public EventResult accept(V1RunEvent event) {
         validateRoutedTasks(event);
         // 先做幂等、dispatch fencing 和连续 event_seq 校验，合法事件才允许推进状态。
         if (store == null) {
-            EventResult result = acceptMemory(event);
+            EventResult result;
+            synchronized (this) {
+                result = acceptMemory(event);
+            }
             if (metrics != null)
                 metrics.count(
                         "local", "event", result.duplicate() ? "duplicate" : "success", "memory");
@@ -115,6 +118,8 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
             throw new com.foodmate.shared.runtime.RuntimeException(
                     "RUNTIME_STATE_CONFLICT", "run does not exist");
         }
+        // 持久化模式按 Run 行锁串行化事件，避免持有 JVM 锁等待审批事务的行锁。
+        long streamSeq = store.lockNextSseSequence(runId);
         String known = store.eventHash(runId, event.eventId());
         if (known != null) {
             if (!known.equals(event.requestHash()))
@@ -175,8 +180,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
             // 任一合法终态都结束同一 dispatch 的取消意图，避免完成/失败事件留下悬挂 drain。
             store.resolveCancel(runId, event.dispatchId());
         }
-        // AgentRun 行锁保证同一个 run 的 SSE stream_seq 严格递增。
-        long streamSeq = store.lockNextSseSequence(runId);
+        // Run 行锁保证同一个 run 的 SSE stream_seq 严格递增。
         String sseId = "sse_" + ids.nextId();
         store.insertSse(
                 ids.nextId(),
@@ -226,7 +230,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
 
     @Override
     @Transactional
-    public synchronized EventResult completeAgentWrite(
+    public EventResult completeAgentWrite(
             long runId,
             long approvalRequestId,
             Long resourceId,
@@ -247,7 +251,43 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
 
     @Override
     @Transactional
-    public synchronized EventResult completeAgentWrite(
+    public EventResult completeAgentWrite(
+            long runId,
+            long approvalRequestId,
+            Long resourceId,
+            String requestId,
+            String traceId,
+            String resourceType,
+            String operation,
+            Long secondaryResourceId,
+            boolean written) {
+        if (store == null) {
+            synchronized (this) {
+                return completeAgentWriteInternal(
+                        runId,
+                        approvalRequestId,
+                        resourceId,
+                        requestId,
+                        traceId,
+                        resourceType,
+                        operation,
+                        secondaryResourceId,
+                        written);
+            }
+        }
+        return completeAgentWriteInternal(
+                runId,
+                approvalRequestId,
+                resourceId,
+                requestId,
+                traceId,
+                resourceType,
+                operation,
+                secondaryResourceId,
+                written);
+    }
+
+    private EventResult completeAgentWriteInternal(
             long runId,
             long approvalRequestId,
             Long resourceId,
@@ -322,8 +362,12 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
     }
 
     @Override
-    public synchronized List<V1RunEvent> events(String runId) {
-        if (store == null) return List.copyOf(memoryEvents.getOrDefault(runId, List.of()));
+    public List<V1RunEvent> events(String runId) {
+        if (store == null) {
+            synchronized (this) {
+                return List.copyOf(memoryEvents.getOrDefault(runId, List.of()));
+            }
+        }
         return store.events(parseRunId(runId)).stream()
                 .map(
                         row ->
@@ -344,9 +388,9 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
     }
 
     @Override
-    public synchronized List<ChatEvent> chatEvents(String runId) {
+    public List<ChatEvent> chatEvents(String runId) {
         if (store == null) {
-            return memoryEvents.getOrDefault(runId, List.of()).stream()
+            return events(runId).stream()
                     .map(
                             event ->
                                     new ChatEvent(
@@ -379,16 +423,20 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
 
     /** 返回 Run 是否属于 V1 持久化 Runtime，而不是内存测试 Runtime。 */
     @Override
-    public synchronized boolean exists(String runId) {
-        if (store == null) return memoryEvents.containsKey(runId);
+    public boolean exists(String runId) {
+        if (store == null) {
+            synchronized (this) {
+                return memoryEvents.containsKey(runId);
+            }
+        }
         return store.runExists(parseRunId(runId));
     }
 
     @Override
-    public synchronized List<SseRecord> sseEvents(String runId, long afterSequence) {
+    public List<SseRecord> sseEvents(String runId, long afterSequence) {
         if (store == null) {
             List<SseRecord> replay =
-                    memoryEvents.getOrDefault(runId, List.of()).stream()
+                    events(runId).stream()
                             .filter(event -> event.eventSeq() > afterSequence)
                             .map(
                                     event ->
@@ -422,7 +470,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
     }
 
     @Override
-    public synchronized long cursorFor(String runId, String cursor) {
+    public long cursorFor(String runId, String cursor) {
         if (cursor == null || cursor.isBlank()) return 0;
         try {
             return Math.max(0, Long.parseLong(cursor));
@@ -434,7 +482,7 @@ public class V1RuntimeEventServiceImpl implements V1RuntimeEventService {
     }
 
     @Override
-    public synchronized String status(String runId) {
+    public String status(String runId) {
         // agent_runs.status 是唯一权威；superseded 等 Java 侧终态不产生 Runtime 事件，只能从投影读取。
         if (store != null) {
             String stored = store.status(parseRunId(runId));
