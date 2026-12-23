@@ -54,6 +54,8 @@ export function flattenAgentEventPayload(payload: AgentEventRecord): AgentEventR
 export function isTerminalAgentEvent(eventType: string | undefined, payload: AgentEventRecord): boolean {
   const normalizedType = resolveAgentEventType(eventType, payload);
   if (terminalEventTypes.has(normalizedType)) return true;
+  // 工具结果也含有 success 状态，具名的中间事件不能结束整个 Run。
+  if (normalizedType !== 'run.event') return false;
 
   const nestedPayload = recordValue(payload.payload);
   return Boolean(

@@ -97,7 +97,10 @@ function toAuthUser(data: AuthResponse | CurrentUserResponse): AuthUser {
 
 export async function loadCurrentUser(signal?: AbortSignal): Promise<AuthUser> {
   if (import.meta.env.VITE_AGENT_MODE !== 'real') return mockAuthUser;
-  const user = toAuthUser(await apiRequest<CurrentUserResponse>('/api/users/me', signal ? { signal } : {}));
+  // 启动时的登录状态探测由路由守卫决定跳转，公开注册页需要保持可访问。
+  const user = toAuthUser(
+    await apiRequest<CurrentUserResponse>('/api/users/me', signal ? { signal } : {}, { redirectOnAuthFailure: false }),
+  );
   persistAuthUser(user);
   return user;
 }

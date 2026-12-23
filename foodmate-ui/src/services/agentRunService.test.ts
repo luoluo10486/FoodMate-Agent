@@ -170,6 +170,19 @@ describe('openAgentRunStream', () => {
     stream.close();
   });
 
+  it('keeps the stream open after a successful tool result', () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const received: string[] = [];
+    openAgentRunStream('42', (type) => received.push(type));
+    const source = FakeEventSource.instances[0];
+    source.emit('run.tool_finished', { status: 'success', task_id: 'task-1' }, 'tool-1');
+    source.emit('run.task_completed', { task_id: 'task-1' }, 'task-1-done');
+    expect(source.closed).toBe(false);
+    source.emit('run.completed', { status: 'completed' }, 'done');
+    expect(received).toEqual(['run.tool_finished', 'run.task_completed', 'run.completed']);
+    expect(source.closed).toBe(true);
+  });
+
   it('ignores a delayed error from an obsolete EventSource', () => {
     vi.useFakeTimers();
     vi.stubGlobal('EventSource', FakeEventSource);

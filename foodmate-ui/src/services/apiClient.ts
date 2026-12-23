@@ -121,14 +121,21 @@ function redirectToLogin(): void {
   if (window.location.pathname !== '/login') window.location.assign(`/login?redirect=${encodeURIComponent(redirect)}`);
 }
 
-export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  options: { redirectOnAuthFailure?: boolean } = {},
+): Promise<T> {
+  const handleAuthFailure = () => {
+    if (options.redirectOnAuthFailure !== false) redirectToLogin();
+  };
   let response = await send(path, init);
   if (response.status === 401 && path !== '/api/auth/refresh' && !path.startsWith('/api/auth/')) {
     try {
       await refreshAuthSession();
       response = await send(path, init);
     } catch {
-      redirectToLogin();
+      handleAuthFailure();
       throw new ApiError('AUTH_REQUIRED', '登录已失效，请重新登录', 401);
     }
   }
@@ -137,7 +144,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   // 只有受保护资源和 refresh 自身的 401 才代表当前会话不可用。
   const isProtectedRequest = !path.startsWith('/api/auth/');
   if (response.status === 401 && (isProtectedRequest || path === '/api/auth/refresh')) {
-    redirectToLogin();
+    handleAuthFailure();
     throw new ApiError('AUTH_REQUIRED', '登录已失效，请重新登录', 401);
   }
   if (response.status === 403)

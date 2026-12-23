@@ -41,6 +41,17 @@ describe('apiClient authentication recovery', () => {
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/auth/refresh')).toHaveLength(1);
   });
 
+  it('lets the route guard handle an unauthenticated session probe', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: false }), { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: false }), { status: 401 }));
+    await expect(apiRequest('/api/users/me', {}, { redirectOnAuthFailure: false })).rejects.toMatchObject({
+      code: 'AUTH_REQUIRED',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('does not recursively refresh the refresh endpoint', async () => {
     window.history.pushState({}, '', '/login');
     const fetchMock = vi.mocked(fetch);
