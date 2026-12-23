@@ -8,6 +8,9 @@ import { ChatPage } from './ChatPage';
 
 const {
   cancelAgentRun,
+  confirmAgentWrite,
+  executeAgentWrite,
+  loadApprovalProposal,
   createSession,
   deleteMessage,
   extendAgentRunBudget,
@@ -20,6 +23,9 @@ const {
   updateMessage,
 } = vi.hoisted(() => ({
   cancelAgentRun: vi.fn(),
+  confirmAgentWrite: vi.fn(),
+  executeAgentWrite: vi.fn(),
+  loadApprovalProposal: vi.fn(),
   createSession: vi.fn(),
   deleteMessage: vi.fn(),
   extendAgentRunBudget: vi.fn(),
@@ -50,7 +56,17 @@ vi.mock('../../services/agentRunService', async () => {
   const actual = await vi.importActual<typeof import('../../services/agentRunService')>(
     '../../services/agentRunService',
   );
-  return { ...actual, cancelAgentRun, extendAgentRunBudget, loadAgentRun, openAgentRunStream, retryAgentRun };
+  return {
+    ...actual,
+    cancelAgentRun,
+    confirmAgentWrite,
+    executeAgentWrite,
+    extendAgentRunBudget,
+    loadAgentRun,
+    loadApprovalProposal,
+    openAgentRunStream,
+    retryAgentRun,
+  };
 });
 
 vi.mock('../../services/authService', async () => {
@@ -81,6 +97,9 @@ describe('ChatPage 真实历史会话回放', () => {
   beforeEach(() => {
     vi.stubEnv('VITE_AGENT_MODE', 'real');
     cancelAgentRun.mockReset();
+    confirmAgentWrite.mockReset();
+    executeAgentWrite.mockReset();
+    loadApprovalProposal.mockReset();
     deleteMessage.mockReset();
     extendAgentRunBudget.mockReset();
     loadAgentRun.mockReset();
@@ -412,7 +431,7 @@ describe('ChatPage 真实历史会话回放', () => {
     expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
   });
 
-  it('工具检查点保持执行状态，单餐审批只显示一张可核对的确认卡片', async () => {
+  it.each(['executed', 'confirmed'])('单餐写入响应丢失后按原提案状态 %s 恢复', async (status) => {
     let emit!: (type: string, payload: unknown) => void;
     openAgentRunStream.mockImplementation((_runId, onEvent) => {
       emit = onEvent;
@@ -458,6 +477,25 @@ describe('ChatPage 真实历史会话回放', () => {
     expect(screen.getByText('燕麦 100g')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: '确认保存' })).toHaveLength(1);
     expect(screen.queryByText('需要确认你的目标')).not.toBeInTheDocument();
+
+    confirmAgentWrite.mockResolvedValue({ status: 'confirmed' });
+    executeAgentWrite.mockRejectedValueOnce(new Error('网络连接中断')).mockResolvedValue({ status: 'executed' });
+    loadApprovalProposal.mockResolvedValue({ status });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '确认保存' }));
+    await waitFor(() => expect(loadApprovalProposal).toHaveBeenCalledWith('42', expect.any(AbortSignal)));
+
+    if (status === 'confirmed') {
+      await user.click(await screen.findByRole('button', { name: '继续保存' }));
+    }
+    await waitFor(() => expect(screen.queryByText('燕麦 100g')).not.toBeInTheDocument());
+    expect(confirmAgentWrite).toHaveBeenCalledTimes(1);
+    expect(executeAgentWrite).toHaveBeenCalledTimes(status === 'confirmed' ? 2 : 1);
+    expect(executeAgentWrite).toHaveBeenLastCalledWith(
+      '42',
+      expect.objectContaining({ items: [{ name: '燕麦', amount: 100, unit: 'g' }] }),
+      expect.any(AbortSignal),
+    );
   });
 
   it('意图不明确时展示澄清问题和可选目标，不暴露内部错误码', async () => {

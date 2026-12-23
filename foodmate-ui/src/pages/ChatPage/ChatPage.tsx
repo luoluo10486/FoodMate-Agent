@@ -3044,6 +3044,8 @@ function RealChatPage() {
     details: NonNullable<AgentRunEvent['details']>;
   }>();
   const [approvalSubmitting, setApprovalSubmitting] = useState(false);
+  const [approvalRecovery, setApprovalRecovery] = useState<{ id: string; status: 'confirmed' | 'unknown' }>();
+  const approvalRecoveryStatus = approvalRecovery?.id === approval?.id ? approvalRecovery?.status : undefined;
   const [cancelling, setCancelling] = useState(false);
   const [cancelAcknowledged, setCancelAcknowledged] = useState(false);
   const [editingMessageId, setEditingMessageId] = useState<string>();
@@ -3551,6 +3553,40 @@ function RealChatPage() {
     if (runActionControllerRef.current === controller) runActionControllerRef.current = undefined;
   };
 
+  const reconcileApproval = async (approvalId: string, controller: AbortController) => {
+    try {
+      const proposal = await loadApprovalProposal(approvalId, controller.signal);
+      if (!isCurrentRunAction(controller)) return;
+      switch (proposal.status) {
+        case 'executed':
+        case 'rejected':
+        case 'expired':
+        case 'superseded':
+          setApproval((current) => (current?.id === approvalId ? undefined : current));
+          setApprovalRecovery(undefined);
+          setError(
+            proposal.status === 'executed' || proposal.status === 'rejected' ? undefined : '提案已失效，请核对最新记录。',
+          );
+          break;
+        case 'confirmed':
+          setApprovalRecovery({ id: approvalId, status: 'confirmed' });
+          setError('提案已确认。可以继续保存同一条记录。');
+          break;
+        case 'pending':
+          setApprovalRecovery(undefined);
+          setError('提案仍在等待确认，请重试。');
+          break;
+        default:
+          setApprovalRecovery({ id: approvalId, status: 'unknown' });
+          setError('暂时无法确认保存结果，请重新查询。');
+      }
+    } catch (reason) {
+      if (!isCurrentRunAction(controller) || isAbortError(reason)) return;
+      setApprovalRecovery({ id: approvalId, status: 'unknown' });
+      setError('暂时无法确认保存结果，请重新查询。');
+    }
+  };
+
   const submitApprovalAction = async (
     action: 'confirm' | 'reject',
     approvalId: string,
@@ -3559,7 +3595,12 @@ function RealChatPage() {
     if (approvalSubmitting) return;
     const controller = startRunAction();
     setApprovalSubmitting(true);
+    setError(undefined);
     try {
+      if (approvalRecoveryStatus === 'unknown') {
+        await reconcileApproval(approvalId, controller);
+        return;
+      }
       if (action === 'reject') {
         const rejected = await rejectAgentWrite(approvalId, parameters, controller.signal);
         if (!isCurrentRunAction(controller)) return;
@@ -3567,20 +3608,22 @@ function RealChatPage() {
         setApproval(undefined);
         return;
       }
-      const confirmed = await confirmAgentWrite(approvalId, parameters, controller.signal);
-      if (!isCurrentRunAction(controller)) return;
-      if (confirmed.status === 'executed') {
-        setApproval(undefined);
-        return;
+      if (approvalRecoveryStatus !== 'confirmed') {
+        const confirmed = await confirmAgentWrite(approvalId, parameters, controller.signal);
+        if (!isCurrentRunAction(controller)) return;
+        if (confirmed.status === 'executed') {
+          setApproval(undefined);
+          return;
+        }
+        if (confirmed.status !== 'confirmed') throw new Error('提案尚未确认，请检查当前状态。');
       }
-      if (confirmed.status !== 'confirmed') throw new Error('提案尚未确认，请检查当前状态。');
       const executed = await executeAgentWrite(approvalId, parameters, controller.signal);
       if (!isCurrentRunAction(controller)) return;
       if (executed.status !== 'executed') throw new Error('未能保存，请检查记录后重试。');
       setApproval(undefined);
     } catch (reason) {
       if (!isCurrentRunAction(controller) || isAbortError(reason)) return;
-      setError(reason instanceof Error ? reason.message : action === 'confirm' ? '饮食记录写入失败' : '取消写入失败');
+      await reconcileApproval(approvalId, controller);
     } finally {
       if (isCurrentRunAction(controller)) setApprovalSubmitting(false);
       finishRunAction(controller);
@@ -4087,7 +4130,10 @@ function RealChatPage() {
                     ? '确认后会创建餐食计划并生成购物清单。'
                     : '确认后会创建饮食记录；取消不会修改业务数据。'
                 }
-                confirmLabel={approvalSubmitting ? '处理中…' : '确认保存'}
+                confirmLabel={
+                  approvalSubmitting ? '处理中…' : approvalRecoveryStatus === 'unknown' ? '查询保存结果' :
+                    approvalRecoveryStatus === 'confirmed' ? '继续保存' : '确认保存'
+                }
                 state={approvalSubmitting || sending ? 'disabled' : supported ? 'normal' : 'error'}
                 errorText="当前写入类型无法识别，请重新发送需求。"
                 data={approvalData(approval.details, resourceType)}
