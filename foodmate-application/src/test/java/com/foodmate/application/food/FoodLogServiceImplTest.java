@@ -433,6 +433,14 @@ class FoodLogServiceImplTest {
         when(repository.findOwned(7L, 100L, false)).thenReturn(snapshotWithEmptyItems());
         FoodLogService service = service(repository, ids(100L, 101L, 102L));
 
+        var preview =
+                service.previewNutrition(
+                        List.of(new FoodLogService.ItemCommand("rice", BigDecimal.ONE, "杯")));
+        assertEquals("matched", preview.getFirst().status());
+        assertEquals(0, new BigDecimal("186").compareTo(preview.getFirst().normalizedAmount()));
+        assertEquals(0, new BigDecimal("241.8").compareTo(preview.getFirst().caloriesKcal()));
+        verify(repository, never()).insertFoodLog(any());
+
         service.create(
                 7L,
                 new FoodLogService.CreateCommand(

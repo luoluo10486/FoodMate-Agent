@@ -466,7 +466,12 @@ describe('ChatPage 真实历史会话回放', () => {
       details: {
         meal_type: 'breakfast',
         meal_time: '2026-12-22T00:00:00Z',
-        items: [{ name: '燕麦', amount: 100, unit: 'g' }],
+        items: [{ name: '米饭', amount: 1, unit: 'cup' }],
+        nutrition_preview_key: 'preview-42',
+        nutrition_preview: [{
+          status: 'matched', normalized_amount: 186, normalized_unit: 'g',
+          calories_kcal: 241.8, protein_g: 5.02, source: 'USDA FoodData Central',
+        }],
       },
     };
     act(() => {
@@ -474,7 +479,9 @@ describe('ChatPage 真实历史会话回放', () => {
       emit('run.clarification_requested', approval);
     });
     expect(screen.getByText('早餐')).toBeInTheDocument();
-    expect(screen.getByText('燕麦 100g')).toBeInTheDocument();
+    expect(screen.getByText('米饭 1杯，约 186g，约 241.8 千卡')).toBeInTheDocument();
+    expect(screen.getByText('约 241.8 千卡')).toBeInTheDocument();
+    expect(screen.getByText('约 5.02 克')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: '确认保存' })).toHaveLength(1);
     expect(screen.queryByText('需要确认你的目标')).not.toBeInTheDocument();
 
@@ -488,12 +495,15 @@ describe('ChatPage 真实历史会话回放', () => {
     if (status === 'confirmed') {
       await user.click(await screen.findByRole('button', { name: '继续保存' }));
     }
-    await waitFor(() => expect(screen.queryByText('燕麦 100g')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('热量预览')).not.toBeInTheDocument());
     expect(confirmAgentWrite).toHaveBeenCalledTimes(1);
     expect(executeAgentWrite).toHaveBeenCalledTimes(status === 'confirmed' ? 2 : 1);
     expect(executeAgentWrite).toHaveBeenLastCalledWith(
       '42',
-      expect.objectContaining({ items: [{ name: '燕麦', amount: 100, unit: 'g' }] }),
+      expect.objectContaining({
+        items: [{ name: '米饭', amount: 1, unit: 'cup' }],
+        nutrition_preview_key: 'preview-42',
+      }),
       expect.any(AbortSignal),
     );
   });

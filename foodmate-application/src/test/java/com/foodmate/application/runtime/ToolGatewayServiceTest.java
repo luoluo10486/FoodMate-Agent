@@ -3,6 +3,7 @@ package com.foodmate.application.runtime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
@@ -12,8 +13,10 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.foodmate.application.common.service.OperationAuditService;
 import com.foodmate.application.food.service.ApprovalService;
+import com.foodmate.application.food.service.FoodLogService;
 import com.foodmate.application.knowledge.service.KnowledgeSearchService;
 import com.foodmate.application.knowledge.service.KnowledgeSearchService.Citation;
 import com.foodmate.application.runtime.port.out.ToolGatewayPort;
@@ -286,6 +289,52 @@ class ToolGatewayServiceTest {
         assertEquals("100", result.confirmationRef());
         assertEquals("100", result.rows().getFirst().path("approval_request_id").asText());
         verify(approvals).propose(eq(7L), any());
+    }
+
+    @Test
+    void asksForGramsWithoutCreatingApprovalWhenThePortionCannotBeConverted() {
+        ApprovalService approvals = Mockito.mock(ApprovalService.class);
+        when(store.runContext(42L)).thenReturn(new ToolGatewayPort.RunContext(7L, 8L));
+        var input = (ObjectNode) writerInput();
+        ((ObjectNode) input.at("/items/0")).put("unit", "cup").put("amount", 1);
+        when(approvals.previewFoodLog(input))
+                .thenReturn(
+                        new ApprovalService.FoodLogPreview(
+                                "preview",
+                                List.of(
+                                        new FoodLogService.NutritionPreview(
+                                                "pending", null, null, null, null, null, null, null,
+                                                null, null, null))));
+        ToolGatewayService service =
+                new ToolGatewayServiceImpl(
+                        store,
+                        () -> 99L,
+                        approvals,
+                        new com.fasterxml.jackson.databind.ObjectMapper(),
+                        null,
+                        null,
+                        null,
+                        Mockito.mock(OperationAuditService.class));
+        var result =
+                service.execute(
+                        new ToolGatewayService.ProposalCommand(
+                                "proposal-writer",
+                                "42",
+                                "tool",
+                                "v1",
+                                "food_log_writer",
+                                null,
+                                input,
+                                new ToolGatewayService.ProposalPayload(
+                                        "", "inv-writer", "key-writer")));
+
+        assertEquals("clarification_required", result.status());
+        assertEquals(
+                "没有可靠的份量换算，rice吃了多少克？",
+                result.rows().getFirst().path("clarification_question").asText());
+        assertFalse(result.rows().getFirst().at("/details/items/0").has("amount"));
+        assertEquals("g", result.rows().getFirst().at("/details/items/0/unit").asText());
+        verify(approvals, Mockito.never()).propose(anyLong(), any());
     }
 
     @Test

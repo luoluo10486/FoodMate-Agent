@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 
@@ -90,9 +91,29 @@ class MealChatRequestTest {
 
     @Test
     void requestsExplicitGramsInsteadOfSavingAnUnsupportedServing() {
-        var result = MealChatRequest.parse("早餐吃了燕麦100克和一杯牛奶", null, now, mapper).writer();
+        var result = MealChatRequest.parse("早餐吃了燕麦100克和一碗米饭", null, now, mapper).writer();
         assertTrue(result.has("clarification_question"));
         assertFalse(result.has("input"));
+    }
+
+    @Test
+    void parsesCommonPortionsAndUsesGramsWhenReplacingAnUnknownConversion() {
+        var input =
+                MealChatRequest.parse("早餐吃了两个鸡蛋和牛奶半杯、豆浆150毫升", null, now, mapper)
+                        .writer()
+                        .path("input");
+        assertEquals("piece", input.at("/items/0/unit").asText());
+        assertEquals(2, input.at("/items/0/amount").asInt());
+        assertEquals("cup", input.at("/items/1/unit").asText());
+        assertEquals(0.5, input.at("/items/1/amount").asDouble());
+        assertEquals("milliliter", input.at("/items/2/unit").asText());
+        var draft = (ObjectNode) input.deepCopy();
+        ((ObjectNode) draft.at("/items/1")).remove("amount");
+        var filled =
+                MealChatRequest.parse("120克", draft.toString(), now, mapper).writer().path("input");
+        assertEquals("piece", filled.at("/items/0/unit").asText());
+        assertEquals("g", filled.at("/items/1/unit").asText());
+        assertEquals(120, filled.at("/items/1/amount").asInt());
     }
 
     @Test

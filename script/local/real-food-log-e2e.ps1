@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$JavaBaseUrl = "http://127.0.0.1:8080",
     [int]$RunTimeoutSeconds = 180,
@@ -332,12 +332,19 @@ function Get-FoodLogParameters([object]$Payload) {
     $mealTime = Get-CanonicalInstantText (Get-Field $details @("meal_time"))
     $mealType = [string](Get-Field $details @("meal_type"))
     if ([string]::IsNullOrWhiteSpace($mealTime) -or @("breakfast", "lunch", "dinner", "snack") -notcontains $mealType) { throw "food log clarification fields are invalid" }
-    return [ordered]@{
+    $parameters = [ordered]@{
         meal_time = $mealTime
         meal_type = $mealType
-        notes = Get-Field $details @("notes")
         items = @($safeItems)
     }
+    if ($details.PSObject.Properties["notes"]) {
+        $parameters["notes"] = Get-Field $details @("notes")
+    }
+    $previewKey = Get-Field $details @("nutrition_preview_key")
+    if ($previewKey) {
+        $parameters["nutrition_preview_key"] = $previewKey
+    }
+    return $parameters
 }
 
 function Assert-FoodLogResponse([object]$Response, [string]$ExpectedId, [string]$ExpectedRunId) {
