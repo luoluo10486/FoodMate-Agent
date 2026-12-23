@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -229,6 +230,44 @@ class AgentRunCommandServiceImplTest {
         assertTrue(payload.getValue().contains("\"memory_id\":\"memory-1\""));
         assertTrue(payload.getValue().contains("\"confirmation_status\":\"confirmed\""));
         assertTrue(payload.getValue().contains("\"expires_at\":"));
+    }
+
+    @Test
+    void dailyCaloriesQueryDoesNotSupersedePendingMeal() {
+        AgentRunCommandRepository store = mock(AgentRunCommandRepository.class);
+        UserAccountService accounts = mock(UserAccountService.class);
+        AgentRunBudgetDefaults budgets = mock(AgentRunBudgetDefaults.class);
+        AgentAdmissionService admission = mock(AgentAdmissionService.class);
+        String message = "今天一共摄入多少热量？";
+        when(store.waitingRun(9L)).thenReturn(7L);
+        when(store.dailyCaloriesStatement(any(Instant.class), any(Instant.class)))
+                .thenReturn("SELECT 1");
+        when(accounts.addMessage(eq(7L), eq(9L), eq("user"), eq(message), isNull(), eq(100L)))
+                .thenReturn(
+                        new UserAccountService.MessageRecord(
+                                101L, 9L, 100L, "user", message, "{}", 1, Instant.now()));
+        when(admission.admit("100", 7L, 9L, 0))
+                .thenReturn(
+                        new AgentAdmissionService.Admission(
+                                AgentAdmissionService.State.ACTIVE, List.of()));
+        when(budgets.maxCostCny()).thenReturn(BigDecimal.ONE);
+        AgentRunCommandServiceImpl service =
+                new AgentRunCommandServiceImpl(
+                        provider(store),
+                        () -> 100L,
+                        accounts,
+                        budgets,
+                        admission,
+                        mock(SessionSummaryService.class),
+                        provider(null),
+                        provider(null));
+
+        service.createUserMessageRunDetails(7L, 9L, message, "trace-1");
+
+        verify(store).insertRun(100L, 9L, "trace-1", 7L, null);
+        verify(store, never()).supersede(anyLong(), anyLong());
+        verify(store, never()).pendingFoodDraft(anyLong());
+        verify(store).dailyCaloriesStatement(any(Instant.class), any(Instant.class));
     }
 
     private static AgentRunCommandServiceImpl service(

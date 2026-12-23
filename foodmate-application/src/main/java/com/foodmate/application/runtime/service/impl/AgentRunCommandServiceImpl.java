@@ -164,9 +164,17 @@ public class AgentRunCommandServiceImpl implements AgentRunCommandService {
                         Map.of("session_id", sessionId));
                 return result;
             }
-            // waiting_user 的旧 Run 由本次补充消息接续：新 Run 记 parent，旧 Run 迁移为 superseded 终态。
             accounts.listMessages(userId, sessionId, 1, 1);
-            Long parentRunId = store.waitingRun(sessionId);
+            Instant receivedAt = Instant.now();
+            MealChatRequest request = MealChatRequest.parse(content, null, receivedAt, mapper);
+            // 今日热量查询单独执行，保留待补充或待确认的原饮食任务。
+            Long parentRunId = request.calorieDate() == null ? store.waitingRun(sessionId) : null;
+            if (parentRunId != null) {
+                String draft = store.pendingFoodDraft(parentRunId);
+                if (draft != null) {
+                    request = MealChatRequest.parse(content, draft, receivedAt, mapper);
+                }
+            }
 
             // 消息外键依赖 agent_runs，因此先建运行记录，再保存消息并回填 user_message_id。
             store.insertRun(runId, sessionId, traceId, userId, parentRunId);
@@ -229,9 +237,6 @@ public class AgentRunCommandServiceImpl implements AgentRunCommandService {
                                                     memory.expiresAt(),
                                                     memory.isDeleted()))
                             .toList();
-            // 只有被当前消息接续的父任务可以提供草稿，普通历史对话不会触发写入。
-            String draft = parentRunId == null ? null : store.pendingFoodDraft(parentRunId);
-            var request = MealChatRequest.parse(content, draft, Instant.now(), mapper);
             V1RunCommand.AuthorizedContext authorizedContext =
                     new V1RunCommand.AuthorizedContext(
                             Long.toString(sessionId),
