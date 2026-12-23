@@ -8,6 +8,7 @@ import com.foodmate.application.common.service.OperationAuditService;
 import com.foodmate.application.food.service.ApprovalService;
 import com.foodmate.application.food.service.NutritionUnitNormalizer;
 import com.foodmate.application.knowledge.service.KnowledgeSearchService;
+import com.foodmate.application.runtime.port.out.ModelProviderException;
 import com.foodmate.application.runtime.port.out.ToolGatewayPort;
 import com.foodmate.application.runtime.port.out.ToolInvocationControlPort;
 import com.foodmate.application.runtime.service.CalculatorEvaluator;
@@ -1011,22 +1012,15 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                     searchResult.citations().stream().limit(limit).map(this::citationRow).toList();
             auditTool(numericRunId, invocationId, "knowledge_search", "success", null, query);
             return toolResult(proposalId, runId, "succeeded", null, rows, null, "knowledge_search");
-        } catch (java.lang.RuntimeException exception) {
-            auditTool(
-                    numericRunId,
-                    invocationId,
-                    "knowledge_search",
-                    "failed",
-                    "TOOL_EXECUTION_FAILED",
-                    query);
+        } catch (RuntimeException exception) {
+            // 保留可诊断的状态码，避免向 SSE 写入供应商报错正文。
+            String errorCode =
+                    exception instanceof ModelProviderException provider
+                            ? provider.code()
+                            : "TOOL_EXECUTION_FAILED";
+            auditTool(numericRunId, invocationId, "knowledge_search", "failed", errorCode, query);
             return toolResult(
-                    proposalId,
-                    runId,
-                    "failed",
-                    "TOOL_EXECUTION_FAILED",
-                    List.of(),
-                    null,
-                    "knowledge_search");
+                    proposalId, runId, "failed", errorCode, List.of(), null, "knowledge_search");
         }
     }
 

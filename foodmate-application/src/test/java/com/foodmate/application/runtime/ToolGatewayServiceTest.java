@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.foodmate.application.common.service.OperationAuditService;
@@ -19,6 +20,7 @@ import com.foodmate.application.food.service.ApprovalService;
 import com.foodmate.application.food.service.FoodLogService;
 import com.foodmate.application.knowledge.service.KnowledgeSearchService;
 import com.foodmate.application.knowledge.service.KnowledgeSearchService.Citation;
+import com.foodmate.application.runtime.port.out.ModelProviderException;
 import com.foodmate.application.runtime.port.out.ToolGatewayPort;
 import com.foodmate.application.runtime.service.ToolGatewayService;
 import com.foodmate.application.runtime.service.impl.ToolGatewayServiceImpl;
@@ -180,6 +182,44 @@ class ToolGatewayServiceTest {
         assertEquals("chunk-7", result.rows().getFirst().path("citation_id").asText());
         verify(knowledgeSearch).search("蛋白质");
         verify(store, org.mockito.Mockito.never()).executeRead(anyString());
+    }
+
+    @Test
+    void preservesEmbeddingFailureCodeWithoutInventingCitations() {
+        KnowledgeSearchService knowledgeSearch = mock(KnowledgeSearchService.class);
+        when(store.runExists(42L)).thenReturn(true);
+        when(knowledgeSearch.search("蛋白质"))
+                .thenThrow(
+                        new ModelProviderException(
+                                "MODEL_PROVIDER_UNAVAILABLE", "embedding is unavailable", true));
+        ToolGatewayService service =
+                new ToolGatewayServiceImpl(
+                        store,
+                        () -> 100L,
+                        null,
+                        new ObjectMapper(),
+                        null,
+                        null,
+                        null,
+                        knowledgeSearch,
+                        null);
+
+        var result =
+                service.execute(
+                        new ToolGatewayService.ProposalCommand(
+                                "proposal-knowledge-provider-failed",
+                                "42",
+                                "tool",
+                                "v1",
+                                "knowledge_search",
+                                null,
+                                JsonNodeFactory.instance.objectNode().put("query", "蛋白质"),
+                                new ToolGatewayService.ProposalPayload(
+                                        "", "inv-knowledge-provider-failed", "knowledge-key")));
+
+        assertEquals("failed", result.status());
+        assertEquals("MODEL_PROVIDER_UNAVAILABLE", result.errorCode());
+        assertEquals(List.of(), result.rows());
     }
 
     @Test
