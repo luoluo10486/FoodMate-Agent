@@ -2,10 +2,16 @@ package com.foodmate.application.food.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
+import java.util.List;
 
 /** Agent 和自然语言写操作的 Proposal -> Confirm -> Execute 用例。 */
 public interface ApprovalService {
     ProposalView propose(long userId, ProposalCommand command);
+
+    /** 预览工具提案的营养数据，并生成审批参数使用的版本摘要。 */
+    FoodLogPreview previewFoodLog(JsonNode parameters);
+
+    record FoodLogPreview(String key, List<FoodLogService.NutritionPreview> items) {}
 
     /** 查询当前用户拥有的审批请求权威状态。 */
     ProposalView get(long userId, long approvalRequestId);

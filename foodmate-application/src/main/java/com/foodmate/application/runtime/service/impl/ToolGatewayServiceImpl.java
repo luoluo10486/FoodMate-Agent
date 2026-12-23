@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.foodmate.application.common.service.OperationAuditService;
 import com.foodmate.application.food.service.ApprovalService;
+import com.foodmate.application.food.service.NutritionUnitNormalizer;
 import com.foodmate.application.knowledge.service.KnowledgeSearchService;
 import com.foodmate.application.runtime.port.out.ToolGatewayPort;
 import com.foodmate.application.runtime.port.out.ToolInvocationControlPort;
@@ -605,6 +606,25 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
         if (confirmationRef == null) {
             try {
                 boolean mealPlan = "meal_plan.save_plan".equals(toolName);
+                JsonNode approvalInput = proposal.input();
+                ApprovalService.FoodLogPreview preview =
+                        mealPlan ? null : approvals.previewFoodLog(approvalInput);
+                if (preview != null && approvalInput instanceof ObjectNode foodInput) {
+                    ObjectNode draft = portionClarification(foodInput, preview);
+                    if (draft != null) {
+                        return result(
+                                proposalId,
+                                runId,
+                                invocationId,
+                                "clarification_required",
+                                "FOOD_PORTION_CONVERSION_REQUIRED",
+                                List.of(draft),
+                                null,
+                                toolName);
+                    }
+                    approvalInput =
+                            foodInput.deepCopy().put("nutrition_preview_key", preview.key());
+                }
                 ApprovalService.ProposalView approval =
                         approvals.propose(
                                 context.userId(),
@@ -614,7 +634,7 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                                         mealPlan ? "save_plan" : "create",
                                         mealPlan ? "meal_plan" : "food_log",
                                         null,
-                                        proposal.input(),
+                                        approvalInput,
                                         idempotencyKey,
                                         900));
                 return result(
@@ -623,7 +643,12 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                         invocationId,
                         "confirmation_required",
                         "TOOL_CONFIRMATION_REQUIRED",
-                        confirmationRows(approval.approvalRequestId(), proposal.input(), toolName),
+                        List.of(
+                                confirmationDetails(
+                                        approval.approvalRequestId(),
+                                        approvalInput,
+                                        toolName,
+                                        preview)),
                         Long.toString(approval.approvalRequestId()),
                         toolName);
             } catch (BusinessException exception) {
@@ -746,16 +771,21 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
     }
 
     /** 返回给确认卡的最小业务摘要，不把完整请求原文写入运行事件。 */
-    private List<JsonNode> confirmationRows(
-            long approvalRequestId, JsonNode input, String toolName) {
+    private ObjectNode confirmationDetails(
+            Long approvalRequestId,
+            JsonNode input,
+            String toolName,
+            ApprovalService.FoodLogPreview preview) {
         ObjectNode row = mapper.createObjectNode();
-        row.put("approval_request_id", Long.toString(approvalRequestId));
+        if (approvalRequestId != null) {
+            row.put("approval_request_id", Long.toString(approvalRequestId));
+        }
         boolean mealPlan = "meal_plan.save_plan".equals(toolName);
         row.put("operation", mealPlan ? "save_plan" : "create");
         row.put("resource_type", mealPlan ? "meal_plan" : "food_log");
         if (mealPlan) {
             copySafePlan(row, input == null ? null : input.get("plan"));
-            return List.of(row);
+            return row;
         }
         if (input != null) {
             copySafeText(row, input, "meal_time");
@@ -776,11 +806,54 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                     if (item.path("amount").isNumber())
                         safeItem.set("amount", item.path("amount").deepCopy());
                     copySafeText(safeItem, item, "unit");
+                    if (item.path("nutrition_food_id").isIntegralNumber()) {
+                        safeItem.set("nutrition_food_id", item.path("nutrition_food_id"));
+                    }
                     items.add(safeItem);
                 }
             }
         }
-        return List.of(row);
+        if (preview != null) {
+            row.put("nutrition_preview_key", preview.key());
+            ArrayNode rows = row.putArray("nutrition_preview");
+            for (var item : preview.items()) {
+                ObjectNode data = rows.addObject().put("status", item.status());
+                data.put("normalized_amount", item.normalizedAmount());
+                data.put("normalized_unit", item.normalizedUnit());
+                data.put("calories_kcal", item.caloriesKcal());
+                data.put("protein_g", item.proteinG());
+                data.put("fat_g", item.fatG());
+                data.put("carbs_g", item.carbsG());
+                data.put("source", item.source());
+            }
+        }
+        return row;
+    }
+
+    private ObjectNode portionClarification(
+            JsonNode input, ApprovalService.FoodLogPreview preview) {
+        JsonNode items = input.path("items");
+        String firstMissingName = null;
+        ObjectNode details = null;
+        for (int index = 0; index < items.size(); index++) {
+            String unit = NutritionUnitNormalizer.normalize(items.get(index).path("unit").asText());
+            if (!"g".equals(unit) && !"matched".equals(preview.items().get(index).status())) {
+                if (details == null) {
+                    details = confirmationDetails(null, input, "food_log_writer", null);
+                }
+                ObjectNode item = (ObjectNode) details.path("items").get(index);
+                item.remove("amount");
+                item.put("unit", "g");
+                if (firstMissingName == null) {
+                    firstMissingName = item.path("name").asText(item.path("raw_name").asText());
+                }
+            }
+        }
+        return details == null
+                ? null
+                : mapper.createObjectNode()
+                        .put("clarification_question", "没有可靠的份量换算，" + firstMissingName + "吃了多少克？")
+                        .set("details", details);
     }
 
     /** 返回餐食计划确认所需的有限结构，不暴露运行凭据或对象存储信息。 */

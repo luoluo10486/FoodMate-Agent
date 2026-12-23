@@ -17,6 +17,7 @@ import java.math.RoundingMode;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +62,13 @@ public class FoodLogServiceImpl implements FoodLogService {
     @Transactional
     @Override
     public FoodLogView create(long userId, CreateCommand command) {
+        return create(userId, command, null);
+    }
+
+    @Transactional
+    @Override
+    public FoodLogView create(
+            long userId, CreateCommand command, List<NutritionPreview> expectedPreview) {
         String key = command == null ? null : command.idempotencyKey();
         String digest = null;
         String targetId = null;
@@ -110,6 +118,11 @@ public class FoodLogServiceImpl implements FoodLogService {
                     != 1) {
                 throw new BusinessException(ErrorCode.CONFLICT, "饮食记录关联资源不存在");
             }
+            if (expectedPreview != null
+                    && (compositeDish != null
+                            || expectedPreview.size() != command.items().size())) {
+                throw new BusinessException(ErrorCode.CONFLICT, "食材明细已更新，请重新核对预览");
+            }
             if (compositeDish != null) {
                 store.insertItem(
                         compositeDishItem(
@@ -119,6 +132,10 @@ public class FoodLogServiceImpl implements FoodLogService {
                     ItemCommand item = command.items().get(i);
                     FoodLogRepository.FoodLogItemWrite nutrition =
                             nutrition(item, foodLogId, i, userId);
+                    if (expectedPreview != null
+                            && !expectedPreview.get(i).equals(asPreview(nutrition))) {
+                        throw new BusinessException(ErrorCode.CONFLICT, "营养数据已更新，请重新核对预览");
+                    }
                     store.insertItem(
                             new FoodLogRepository.FoodLogItemWrite(
                                     ids.nextId(),
@@ -368,21 +385,7 @@ public class FoodLogServiceImpl implements FoodLogService {
             throw new BusinessException(ErrorCode.NOT_FOUND, "来源 AgentRun 不存在");
         if (command.mealPlanMealId() != null && command.mealPlanMealId() <= 0)
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "计划餐次无效");
-        for (ItemCommand item : command.items()) {
-            if (item == null
-                    || item.rawName() == null
-                    || item.rawName().isBlank()
-                    || item.rawName().length() > 255
-                    || item.amount() == null
-                    || item.amount().signum() <= 0
-                    || item.amount().scale() > 3
-                    || item.unit() == null
-                    || item.unit().isBlank()
-                    || item.unit().length() > 32
-                    || (item.nutritionFoodId() != null && item.nutritionFoodId() <= 0)) {
-                throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "食材明细无效");
-            }
-        }
+        validateItems(command.items());
     }
 
     private void validateUpdate(UpdateCommand command) {
@@ -404,7 +407,41 @@ public class FoodLogServiceImpl implements FoodLogService {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "备注过长");
         if (command.mealPlanMealId() != null && command.mealPlanMealId() <= 0)
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "计划餐次无效");
-        for (ItemCommand item : command.items()) {
+        validateItems(command.items());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<NutritionPreview> previewNutrition(List<ItemCommand> items) {
+        if (items == null || items.isEmpty() || items.size() > MAX_ITEMS) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "食材明细数量无效");
+        }
+        validateItems(items);
+        List<NutritionPreview> preview = new ArrayList<>(items.size());
+        for (int index = 0; index < items.size(); index++) {
+            var item = nutrition(items.get(index), 0L, index, 0L);
+            preview.add(asPreview(item));
+        }
+        return List.copyOf(preview);
+    }
+
+    private static NutritionPreview asPreview(FoodLogRepository.FoodLogItemWrite item) {
+        return new NutritionPreview(
+                item.nutritionStatus(),
+                item.nutritionFoodId(),
+                item.normalizedAmount(),
+                item.normalizedUnit(),
+                item.conversionId(),
+                item.caloriesKcal(),
+                item.proteinG(),
+                item.fatG(),
+                item.carbsG(),
+                item.nutritionSource(),
+                item.nutritionVersion());
+    }
+
+    private static void validateItems(List<ItemCommand> items) {
+        for (ItemCommand item : items) {
             if (item == null
                     || item.rawName() == null
                     || item.rawName().isBlank()
@@ -452,7 +489,7 @@ public class FoodLogServiceImpl implements FoodLogService {
         String normalizedUnit = null;
         String nutritionSource = food.sourceName();
         String nutritionVersion = food.sourceVersion();
-        if (food.basisUnit().equals(sourceUnit)) {
+        if (NutritionUnitNormalizer.normalize(food.basisUnit()).equals(sourceUnit)) {
             normalizedAmount = item.amount().setScale(3, RoundingMode.HALF_UP);
             normalizedUnit = food.basisUnit();
         } else {

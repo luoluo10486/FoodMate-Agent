@@ -224,6 +224,20 @@ public final class RuntimeStateMachine {
                         .put("tool_name", result.toolName())
                         .put("status", result.status())
                         .put("error_code", result.errorCode() == null ? "" : result.errorCode()));
+        if ("clarification_required".equals(result.status())
+                && "food_log_writer".equals(proposal.toolName())
+                && !result.rows().isEmpty()
+                && result.rows().getFirst() instanceof ObjectNode clarification) {
+            emit(
+                    context,
+                    "run.clarification_requested",
+                    clarification
+                            .deepCopy()
+                            .put("resource_type", "food_log")
+                            .put("task_id", taskId));
+            processedResults.put(result.proposalId(), result);
+            return finish(context, "waiting_user");
+        }
         if ("confirmation_required".equals(result.status())) {
             context.taskState(taskId, "waiting_confirmation");
             emit(

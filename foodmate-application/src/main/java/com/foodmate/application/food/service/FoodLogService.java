@@ -9,6 +9,25 @@ import java.util.List;
 public interface FoodLogService {
     FoodLogView create(long userId, CreateCommand command);
 
+    /** 仅在写入明细与已确认预览一致时保存。 */
+    FoodLogView create(long userId, CreateCommand command, List<NutritionPreview> expectedPreview);
+
+    /** 使用保存时的营养计算规则预览食材，保留匹配及换算来源。 */
+    List<NutritionPreview> previewNutrition(List<ItemCommand> items);
+
+    record NutritionPreview(
+            String status,
+            Long nutritionFoodId,
+            BigDecimal normalizedAmount,
+            String normalizedUnit,
+            Long conversionId,
+            BigDecimal caloriesKcal,
+            BigDecimal proteinG,
+            BigDecimal fatG,
+            BigDecimal carbsG,
+            String source,
+            String version) {}
+
     /** 使用乐观并发完整替换已有饮食记录的可编辑内容。 */
     FoodLogView update(long userId, long foodLogId, long revision, UpdateCommand command);
 

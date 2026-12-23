@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.foodmate.application.food.service.NutritionUnitNormalizer;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -33,6 +34,10 @@ record MealChatRequest(JsonNode writer, LocalDate calorieDate) {
                     "(?:请)?(?:帮我|给我)?(?:记录一下|记录|记一下|记下|记一笔)?[，,]?(?:今天|今日)?(?:的)?(早餐|午餐|晚餐|早饭|午饭|晚饭)(?:我)?(?:吃了|喝了|是|[：:])?(.+)");
     private static final Pattern GRAMS =
             Pattern.compile("([0-9]{1,4}(?:\\.[0-9]{1,2})?)(?:克|[gG])");
+    private static final Pattern PORTION =
+            Pattern.compile(
+                    "([0-9]{1,4}(?:\\.[0-9]{1,2})?|[一二两三四五六七八九十半])(杯|个|枚|片|根|份|毫升|[mM][lL])");
+    private static final String CHINESE_AMOUNTS = "一二三四五六七八九十";
     private static final Pattern FOOD = Pattern.compile("[\\p{IsHan}]{1,20}");
     private static final Pattern ITEM_SEPARATOR = Pattern.compile("还有|以及|和|[、，,]");
     private static final Pattern INVALID_FOOD =
@@ -82,9 +87,18 @@ record MealChatRequest(JsonNode writer, LocalDate calorieDate) {
 
     private static ObjectNode parseItem(String entry, ObjectMapper mapper) {
         String name = entry;
+        String unit = "g";
         BigDecimal amount = null;
+        var portion = PORTION.matcher(entry);
         var grams = GRAMS.matcher(entry);
-        if (grams.find() && (grams.start() == 0 || grams.end() == entry.length())) {
+        if (portion.find() && (portion.start() == 0 || portion.end() == entry.length())) {
+            amount = portionAmount(portion.group(1));
+            unit = NutritionUnitNormalizer.normalize(portion.group(2));
+            name =
+                    portion.start() == 0
+                            ? entry.substring(portion.end())
+                            : entry.substring(0, portion.start());
+        } else if (grams.find() && (grams.start() == 0 || grams.end() == entry.length())) {
             amount = new BigDecimal(grams.group(1));
             name =
                     grams.start() == 0
@@ -94,11 +108,24 @@ record MealChatRequest(JsonNode writer, LocalDate calorieDate) {
         if (!FOOD.matcher(name).matches() || INVALID_FOOD.matcher(name).matches()) {
             return null;
         }
-        ObjectNode item = mapper.createObjectNode().put("name", name).put("unit", "g");
+        ObjectNode item = mapper.createObjectNode().put("name", name).put("unit", unit);
         if (amount != null && amount.signum() > 0) {
             item.put("amount", amount);
+        } else {
+            item.put("unit", "g");
         }
         return item;
+    }
+
+    private static BigDecimal portionAmount(String value) {
+        if ("半".equals(value)) {
+            return new BigDecimal("0.5");
+        }
+        String numeral = "两".equals(value) ? "二" : value;
+        int index = CHINESE_AMOUNTS.indexOf(numeral);
+        return numeral.length() == 1 && index >= 0
+                ? BigDecimal.valueOf(index + 1)
+                : new BigDecimal(numeral);
     }
 
     private static MealChatRequest applyAmount(
@@ -112,6 +139,7 @@ record MealChatRequest(JsonNode writer, LocalDate calorieDate) {
                     || draft.path("items").isEmpty()) {
                 return askForMeal(mapper);
             }
+            draft.retain("meal_type", "meal_time", "notes", "items");
             JsonNode items = draft.path("items");
             for (JsonNode item : items) {
                 if (!(item instanceof ObjectNode) || !item.hasNonNull("name")) {
@@ -134,7 +162,7 @@ record MealChatRequest(JsonNode writer, LocalDate calorieDate) {
             if (grams.signum() <= 0) {
                 return ask(mapper, draft, target.path("name").asText() + "吃了多少克？");
             }
-            target.put("amount", grams);
+            target.put("amount", grams).put("unit", "g");
             return prepareWrite(draft, mapper);
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("无法读取上一轮饮食草稿", exception);

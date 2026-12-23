@@ -171,6 +171,15 @@ public class ApprovalServiceImpl implements ApprovalService {
         }
     }
 
+    @Override
+    public FoodLogPreview previewFoodLog(JsonNode parameters) {
+        if (foods == null) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "饮食日志服务不可用");
+        }
+        var preview = foods.previewNutrition(foodItems(parameters));
+        return new FoodLogPreview(digest(preview), preview);
+    }
+
     private ProposalView proposeInternal(long userId, ProposalCommand command) {
         validateProposal(command);
         String digest =
@@ -356,7 +365,19 @@ public class ApprovalServiceImpl implements ApprovalService {
                 && !expectedIdempotencyKey.equals(approval.idempotencyKey()))
             throw toolConflict("工具幂等键与确认事实不一致", "TOOL_IDEMPOTENCY_CONFLICT");
         requireOperation(approval);
-        requireDigest(approval, digestForExecution(approval, parameters));
+        boolean foodCreation =
+                "food_log".equals(approval.resourceType()) && "create".equals(approval.operation());
+        String suppliedDigest = digestForExecution(approval, parameters);
+        if (foodCreation
+                && expectedAgentRunId != null
+                && !approval.parametersDigest().equals(suppliedDigest)
+                && parameters instanceof ObjectNode input
+                && !input.has("nutrition_preview_key")) {
+            // 已恢复的工具命令保存的是原始输入，按现有目录重建审批摘要。
+            parameters = input.deepCopy().put("nutrition_preview_key", previewFoodLog(input).key());
+            suppliedDigest = digestForExecution(approval, parameters);
+        }
+        requireDigest(approval, suppliedDigest);
         if ("executed".equals(approval.status())) {
             Long shoppingListId = null;
             if ("meal_plan".equals(approval.resourceType())
@@ -389,6 +410,13 @@ public class ApprovalServiceImpl implements ApprovalService {
             PlanValidator.Validation validation = PlanValidator.evaluate(parameters.get("plan"));
             if (!validation.valid())
                 throw toolConflict("餐食计划未通过 Java 约束校验", "PLAN_CONSTRAINTS_UNSATISFIED");
+        }
+        FoodLogPreview checkedPreview = null;
+        if (foodCreation && parameters.hasNonNull("nutrition_preview_key")) {
+            checkedPreview = previewFoodLog(parameters);
+            if (!checkedPreview.key().equals(parameters.path("nutrition_preview_key").asText())) {
+                throw toolConflict("营养数据已更新，请重新核对预览", "TOOL_NUTRITION_PREVIEW_CHANGED");
+            }
         }
         if (store.markExecuted(userId, approvalRequestId, Instant.now()) != 1)
             throw new BusinessException(ErrorCode.CONFLICT, "确认请求执行状态已变化");
@@ -427,7 +455,7 @@ public class ApprovalServiceImpl implements ApprovalService {
                 plans.save(userId, resourceId, businessSaveKey(approval.idempotencyKey()));
             }
         } else if ("create".equals(approval.operation())) {
-            resourceId = createFoodLog(userId, approval, parameters);
+            resourceId = createFoodLog(userId, approval, parameters, checkedPreview);
             bindCreatedResource(userId, approvalRequestId, resourceId);
         } else if ("update".equals(approval.operation())) {
             foods.update(
@@ -845,18 +873,23 @@ public class ApprovalServiceImpl implements ApprovalService {
     }
 
     private long createFoodLog(
-            long userId, ApprovalRequestRepository.ApprovalSnapshot approval, JsonNode parameters) {
-        return foods.create(
-                        userId,
-                        new FoodLogService.CreateCommand(
-                                approval.sessionId(),
-                                approval.agentRunId(),
-                                instant(parameters, "meal_time"),
-                                mealType(parameters),
-                                text(parameters, "notes"),
-                                businessFoodLogKey("create", approval.idempotencyKey()),
-                                "agent",
-                                foodItems(parameters)))
+            long userId,
+            ApprovalRequestRepository.ApprovalSnapshot approval,
+            JsonNode parameters,
+            FoodLogPreview checkedPreview) {
+        var command =
+                new FoodLogService.CreateCommand(
+                        approval.sessionId(),
+                        approval.agentRunId(),
+                        instant(parameters, "meal_time"),
+                        mealType(parameters),
+                        text(parameters, "notes"),
+                        businessFoodLogKey("create", approval.idempotencyKey()),
+                        "agent",
+                        foodItems(parameters));
+        return (checkedPreview == null
+                        ? foods.create(userId, command)
+                        : foods.create(userId, command, checkedPreview.items()))
                 .foodLogId();
     }
 

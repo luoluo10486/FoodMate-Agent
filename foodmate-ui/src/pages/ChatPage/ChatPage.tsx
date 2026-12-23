@@ -54,7 +54,7 @@ import { isFigmaFixtureState } from '../../lib/figmaFixture';
 import { getAuthUser } from '../../services/authService';
 import { useAgentReplay } from '../../services/agentService';
 import { useRealAgentReplay } from '../../services/realAgentService';
-import { ApiError, isAbortError } from '../../services/apiClient';
+import { ApiError, apiFieldError, isAbortError } from '../../services/apiClient';
 import {
   createSession,
   deleteMessage,
@@ -221,23 +221,24 @@ function mergeToolCall(current: ToolCall[], payload: AgentRunEvent, phase: 'star
   const name = payload.tool_name || payload.tool_type || 'unknown_tool';
   const index = current.findIndex((tool) => tool.id === id);
   const previous = index >= 0 ? current[index] : undefined;
+  const needsPortion = payload.status === 'clarification_required';
   const next: ToolCall = {
     id,
     name,
     displayName: toolDisplayName(name),
-    status: phase === 'started' ? 'running' : toolStatus(payload.status),
+    status: phase === 'started' ? 'running' : needsPortion ? 'success' : toolStatus(payload.status),
     proposalId: payload.proposal_id ?? previous?.proposalId,
     skippable: payload.skippable === undefined ? previous?.skippable : payload.skippable === true,
     latencyMs: payload.latency_ms ?? previous?.latencyMs,
     summary:
       phase === 'started'
         ? '正在执行'
-        : payload.status !== 'confirmation_required' && payload.error_code
+        : needsPortion ? '等待补充份量' : payload.status !== 'confirmation_required' && payload.error_code
           ? `执行失败：${payload.error_code}`
           : payload.status === 'confirmation_required'
             ? '等待确认'
             : '已完成',
-    error: payload.status === 'confirmation_required' ? undefined : payload.error_code,
+    error: needsPortion || payload.status === 'confirmation_required' ? undefined : payload.error_code,
   };
   if (index < 0) return [...current, next];
   return current.map((tool, itemIndex) => (itemIndex === index ? { ...tool, ...next } : tool));
@@ -584,10 +585,12 @@ function approvalParameters(details: NonNullable<AgentRunEvent['details']>, reso
     meal_type: details.meal_type,
     // 摘要区分缺失字段与显式 null，确认时保持提案原貌。
     ...(details.notes === undefined ? {} : { notes: details.notes }),
+    ...(details.nutrition_preview_key ? { nutrition_preview_key: details.nutrition_preview_key } : {}),
     items: (details.items ?? []).map((item) => ({
-      name: item.name,
+      ...(item.name === undefined ? { raw_name: item.raw_name } : { name: item.name }),
       amount: item.amount,
       unit: item.unit,
+      ...(item.nutrition_food_id === undefined ? {} : { nutrition_food_id: item.nutrition_food_id }),
     })),
   };
 }
@@ -622,16 +625,50 @@ function approvalData(details: NonNullable<AgentRunEvent['details']>, resourceTy
       { label: '忌口', value: plan.dislikes?.join('、') || '无' },
     ];
   }
-  return [
+  const units: Record<string, string> = {
+    cup: '杯', piece: '个', slice: '片', stalk: '根', serving: '份', milliliter: '毫升',
+  };
+  const preview = details.nutrition_preview;
+  const formatAmount = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
+  const foods = (details.items ?? []).map((item, index) => {
+    const name = item.name ?? item.raw_name ?? '未命名';
+    const unit = item.unit ?? '';
+    const quantity = item.amount == null ? '' : ' ' + item.amount + (units[unit] ?? unit);
+    const nutrition = preview?.[index];
+    if (!nutrition) return name + quantity;
+    const converted = nutrition.normalized_amount != null && nutrition.normalized_unit && nutrition.normalized_unit !== unit
+      ? '，约 ' + formatAmount.format(nutrition.normalized_amount) + (units[nutrition.normalized_unit] ?? nutrition.normalized_unit)
+      : '';
+    const calories = nutrition.calories_kcal == null ? '，热量待匹配' : '，约 ' + formatAmount.format(nutrition.calories_kcal) + ' 千卡';
+    return name + quantity + converted + calories;
+  });
+  const rows = [
     { label: '餐型', value: mealLabels[details.meal_type ?? ''] ?? details.meal_type ?? '未识别' },
     { label: '时间', value: formatMealTime(details.meal_time) },
-    {
-      label: '食物',
-      value: (details.items ?? [])
-        .map((item) => `${item.name ?? '未命名'} ${item.amount ?? ''}${item.unit ?? ''}`)
-        .join('、'),
-    },
+    { label: '食物', value: foods.join('、') || '未识别' },
   ];
+  if (preview) {
+    const known = preview.filter((item) => item.calories_kcal != null);
+    const missing = preview.length - known.length;
+    if (known.length) {
+      const total = known.reduce((sum, item) => sum + (item.calories_kcal ?? 0), 0);
+      const missingLabel = missing ? '，' + missing + ' 项缺少热量数据' : '';
+      rows.push({ label: '热量预览', value: '约 ' + formatAmount.format(total) + ' 千卡' + missingLabel });
+    }
+    const nutrients = [
+      ['蛋白质', 'protein_g'], ['脂肪', 'fat_g'], ['碳水', 'carbs_g'],
+    ] as const;
+    for (const [label, field] of nutrients) {
+      const amounts = preview.flatMap((item) => item[field] == null ? [] : [item[field]]);
+      if (!amounts.length) continue;
+      const total = amounts.reduce((sum, amount) => sum + amount, 0);
+      const missingLabel = amounts.length < preview.length ? '（部分食物）' : '';
+      rows.push({ label, value: '约 ' + formatAmount.format(total) + ' 克' + missingLabel });
+    }
+    const sources = [...new Set(preview.flatMap((item) => item.source ? [item.source] : []))];
+    if (sources.length) rows.push({ label: '数据来源', value: sources.join('、') });
+  }
+  return rows;
 }
 
 export function ChatPage() {
@@ -3623,6 +3660,12 @@ function RealChatPage() {
       setApproval(undefined);
     } catch (reason) {
       if (!isCurrentRunAction(controller) || isAbortError(reason)) return;
+      if (apiFieldError(reason, 'tool_error_code') === 'TOOL_NUTRITION_PREVIEW_CHANGED') {
+        setApproval((current) => (current?.id === approvalId ? undefined : current));
+        setApprovalRecovery(undefined);
+        setError('营养数据已更新，请重新发送这餐的食物和份量以核对新预览。');
+        return;
+      }
       await reconcileApproval(approvalId, controller);
     } finally {
       if (isCurrentRunAction(controller)) setApprovalSubmitting(false);

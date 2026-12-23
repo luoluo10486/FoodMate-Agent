@@ -70,7 +70,18 @@ export type AgentRunEvent = {
     meal_time?: string;
     meal_type?: string;
     notes?: string | null;
-    items?: Array<{ name?: string; amount?: number; unit?: string }>;
+    items?: Array<{ name?: string; raw_name?: string; amount?: number; unit?: string; nutrition_food_id?: number }>;
+    nutrition_preview_key?: string;
+    nutrition_preview?: Array<{
+      status: string;
+      normalized_amount?: number | null;
+      normalized_unit?: string | null;
+      calories_kcal?: number | null;
+      protein_g?: number | null;
+      fat_g?: number | null;
+      carbs_g?: number | null;
+      source?: string | null;
+    }>;
     plan?: AgentRunEvent['plan'];
   };
   retryable?: boolean;
