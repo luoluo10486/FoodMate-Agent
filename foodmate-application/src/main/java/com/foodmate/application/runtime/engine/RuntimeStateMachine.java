@@ -481,10 +481,11 @@ public final class RuntimeStateMachine {
                 context.currentTaskId(rejectedTask);
                 context.taskState(rejectedTask, "started");
                 emit(context, "run.task_started", taskPayload(context, rejectedTask));
-                context.taskState(rejectedTask, "failed");
+                // 用户拒绝写入后，记录和依赖任务均跳过，保留明确的取消原因。
+                context.taskState(rejectedTask, "skipped");
                 emit(
                         context,
-                        "run.task_failed",
+                        "run.task_skipped",
                         taskPayload(context, rejectedTask)
                                 .put("error_code", "TOOL_CONFIRMATION_REJECTED"));
                 continue;
@@ -1116,7 +1117,11 @@ public final class RuntimeStateMachine {
                 skippedReasons
                         .addObject()
                         .put("task_id", entry.getKey())
-                        .put("reason", "TOOL_STEP_SKIPPED");
+                        .put(
+                                "reason",
+                                context.isRejectedTask(entry.getKey())
+                                        ? "TOOL_CONFIRMATION_REJECTED"
+                                        : "TOOL_STEP_SKIPPED");
             confirmations
                     .addObject()
                     .put("task_id", entry.getKey())

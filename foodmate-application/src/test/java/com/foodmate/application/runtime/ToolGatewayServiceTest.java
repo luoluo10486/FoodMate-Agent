@@ -90,6 +90,7 @@ class ToolGatewayServiceTest {
 
         assertEquals("rejected", result.status());
         assertEquals("TOOL_NAME_NOT_ALLOWED", result.errorCode());
+        assertEquals("42", result.runId());
         verifyNoInteractions(store);
     }
 

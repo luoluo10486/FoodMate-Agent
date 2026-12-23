@@ -5,6 +5,8 @@ import com.foodmate.application.runtime.port.out.RuntimeRecoveryRepository.Recov
 import com.foodmate.application.runtime.port.out.RuntimeRecoveryRepository.RecoveryRun;
 import java.time.Instant;
 import java.util.List;
+import org.apache.ibatis.annotations.Arg;
+import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -42,6 +44,20 @@ public interface RuntimeRecoveryMapper {
             WHERE r.agent_run_id=#{runId} AND r.created_by=#{userId} AND r.is_deleted=FALSE
             FOR UPDATE
             """)
+    // 显式绑定构造参数，避免新增预算列时按查询顺序错读 payload 和重试标记。
+    @ConstructorArgs({
+        @Arg(column = "status", javaType = String.class),
+        @Arg(column = "sessionId", javaType = long.class),
+        @Arg(column = "dispatchRowId", javaType = long.class),
+        @Arg(column = "previousDispatchId", javaType = String.class),
+        @Arg(column = "previousAttempt", javaType = int.class),
+        @Arg(column = "previousEpoch", javaType = long.class),
+        @Arg(column = "deadline", javaType = Instant.class),
+        @Arg(column = "budgetRevision", javaType = int.class),
+        @Arg(column = "payload", javaType = String.class),
+        @Arg(column = "retryableFailure", javaType = boolean.class),
+        @Arg(column = "maxStepRetries", javaType = int.class)
+    })
     RecoveryRun lockRun(long runId, long userId);
 
     @Select(
@@ -114,6 +130,7 @@ public interface RuntimeRecoveryMapper {
             """)
     List<String> completedToolResults(long runId);
 
+    // 工具输入保持原样；营养预览由审批执行时重新计算并与已确认摘要核对。
     @Select(
             """
             <script>
@@ -127,10 +144,7 @@ public interface RuntimeRecoveryMapper {
                            CASE WHEN p.payload_json->>'proposal_type'='sql_read' THEN 'database_query' END),
                        'confirmation_ref', COALESCE(
                            p.result_json->>'confirmation_ref', p.result_json->>'confirmationRef'),
-                       'input', CASE WHEN p.result_json #>> '{rows,0,nutrition_preview_key}' IS NOT NULL
-                           THEN (p.payload_json->'input') || jsonb_build_object(
-                               'nutrition_preview_key', p.result_json #>> '{rows,0,nutrition_preview_key}')
-                           ELSE p.payload_json->'input' END,
+                       'input', p.payload_json->'input',
                        'payload', p.payload_json->'payload'
                    )::text
             FROM runtime_tool_proposal_inbox p

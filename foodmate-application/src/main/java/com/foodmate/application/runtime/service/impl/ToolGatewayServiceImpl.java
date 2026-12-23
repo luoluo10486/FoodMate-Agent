@@ -203,7 +203,23 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
 
     /** 工具是否可跳过只能由 Java 注册表裁决，不能由 Runtime 或浏览器根据名称推断。 */
     private ProposalResult withToolMetadata(ProposalCommand proposal, ProposalResult result) {
-        if (proposal == null || result == null || registry == null) return result;
+        if (proposal == null || result == null) return result;
+        if (result.runId() == null) {
+            // 拒绝结果也要携带原 Run，Runtime 才能结束等待并处理错误。
+            result =
+                    new ProposalResult(
+                            result.proposalId(),
+                            proposal.runId(),
+                            result.status(),
+                            result.errorCode(),
+                            result.rows(),
+                            result.sqlAuditId(),
+                            result.toolName(),
+                            result.confirmationRef(),
+                            result.skippable(),
+                            result.taskId());
+        }
+        if (registry == null) return result;
         String toolName = text(result.toolName());
         if (toolName == null)
             toolName =
@@ -474,14 +490,8 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                         result.taskId());
             return result;
         } catch (RuntimeException exception) {
-            return new ProposalResult(
-                    proposal.proposalId(),
-                    proposal.runId(),
-                    "cancelled",
-                    "RUN_CANCELLED",
-                    List.of(),
-                    result.sqlAuditId(),
-                    result.toolName());
+            // 持久化故障交给消息消费者重试，避免把数据库错误当作用户取消。
+            throw new IllegalStateException("工具结果持久化失败", exception);
         } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
             return reject(proposal.proposalId(), "RUNTIME_INTERNAL_ERROR");
         }

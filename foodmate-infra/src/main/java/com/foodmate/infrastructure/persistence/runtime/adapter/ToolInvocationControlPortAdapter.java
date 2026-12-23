@@ -8,6 +8,7 @@ import com.foodmate.application.runtime.port.out.ToolInvocationControlPort.Invoc
 import com.foodmate.shared.id.IdGenerator;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
@@ -81,27 +82,33 @@ public class ToolInvocationControlPortAdapter implements ToolInvocationControlPo
         String status = persistedStatus(completion.kind(), completion.status());
         String executionState = executionState(completion.status());
         String errorColumn = completion.kind() == Kind.TOOL ? "error_code" : "reject_reason";
+        // 只有 SQL 审计表保存行数，普通工具调用表没有该列。
+        String rowCountUpdate = completion.kind() == Kind.SQL ? ",row_count=?" : "";
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(status);
+        parameters.add(executionState);
+        parameters.add(completion.status());
+        parameters.add(completion.resultHash());
+        parameters.add(completion.resultJson());
+        if (completion.kind() == Kind.SQL) parameters.add(completion.rowCount());
+        parameters.add(completion.errorCode());
+        parameters.add(completion.traceId());
+        parameters.add(completion.recordId());
+        parameters.add(completion.ownerToken());
         int updated =
                 jdbc.update(
                         "UPDATE "
                                 + table
-                                + " t SET status=?,execution_state=?,result_status=?,result_hash=?,result_json=CAST(? AS jsonb),row_count=? ,"
+                                + " t SET status=?,execution_state=?,result_status=?,result_hash=?,result_json=CAST(? AS jsonb)"
+                                + rowCountUpdate
+                                + ","
                                 + errorColumn
                                 + "=?,latency_ms=COALESCE(latency_ms,0),trace_id=?,owner_token=NULL,lease_until=NULL,updated_at=CURRENT_TIMESTAMP "
                                 + "WHERE t."
                                 + idColumn(completion.kind())
                                 + "=? AND t.owner_token=? AND t.execution_state='leased' "
                                 + "AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.agent_run_id=t.agent_run_id AND r.admission_state='open' AND r.status NOT IN ('completed','failed','cancelled','superseded') AND r.admission_epoch=t.admission_epoch AND r.cancellation_epoch=t.cancellation_epoch AND (t.dispatch_fencing_token IS NULL OR EXISTS (SELECT 1 FROM agent_run_dispatches d WHERE d.agent_run_dispatch_id=r.active_dispatch_id AND d.dispatch_arbitration_state='active' AND d.fencing_token=t.dispatch_fencing_token)))",
-                        status,
-                        executionState,
-                        completion.status(),
-                        completion.resultHash(),
-                        completion.resultJson(),
-                        completion.rowCount(),
-                        completion.errorCode(),
-                        completion.traceId(),
-                        completion.recordId(),
-                        completion.ownerToken());
+                        parameters.toArray());
         if (updated == 1) return completion;
 
         int cancelled =

@@ -430,7 +430,9 @@ class RuntimeStateMachineTest {
                     service.dispatch(mapper.treeToValue(body, V1RunCommand.class)).status());
             assertEquals(1, proposals().size());
             var rejected = readEvent(published.getLast().body()).path("payload");
-            assertEquals(2, rejected.at("/task_summary/skipped").asInt());
+            assertEquals(3, rejected.at("/task_summary/skipped").asInt());
+            assertEquals(0, rejected.at("/task_summary/failed").asInt());
+            assertEquals("partial", rejected.path("result_type").asText());
             assertTrue(rejected.path("answer").asText().contains("已取消保存"));
             return;
         }
