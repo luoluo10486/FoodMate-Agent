@@ -43,11 +43,14 @@ public class V1RunStreamController extends AuthenticatedControllerSupport {
             @PathVariable String runId,
             @RequestHeader(value = "Last-Event-ID", required = false) String header,
             @RequestParam(value = "lastEventId", required = false) String query,
-            HttpServletRequest request) {
+            HttpServletRequest request)
+            throws IOException {
         requireOwner(runId, request);
         // Last-Event-ID 可能是稳定的 sse_event_id，服务层会把它映射为真实 stream_seq。
         long after = events.cursorFor(runId, header == null ? query : header);
         SseEmitter emitter = new SseEmitter(120_000L);
+        // 待确认时可能没有新事件。先发送注释以提交响应，且不改变浏览器的续传游标。
+        emitter.send(SseEmitter.event().comment("connected"));
         AtomicBoolean closed = new AtomicBoolean();
         final long[] cursor = {after};
         java.util.concurrent.atomic.AtomicReference<ScheduledFuture<?>> taskReference =
