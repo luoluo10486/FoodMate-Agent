@@ -168,7 +168,10 @@ public class AgentRunCommandServiceImpl implements AgentRunCommandService {
             Instant receivedAt = Instant.now();
             MealChatRequest request = MealChatRequest.parse(content, null, receivedAt, mapper);
             // 今日热量查询单独执行，保留待补充或待确认的原饮食任务。
-            Long parentRunId = request.calorieDate() == null ? store.waitingRun(sessionId) : null;
+            Long parentRunId =
+                    request.calorieDate() != null && request.writer() == null
+                            ? null
+                            : store.waitingRun(sessionId);
             if (parentRunId != null) {
                 String draft = store.pendingFoodDraft(parentRunId);
                 if (draft != null) {
@@ -196,7 +199,12 @@ public class AgentRunCommandServiceImpl implements AgentRunCommandService {
             String dispatchId = "dsp_" + UUID.randomUUID().toString().replace("-", "");
             String requestId = "req_" + UUID.randomUUID().toString().replace("-", "");
             // 请求级 deadline 至少覆盖固化的执行预算，排队时间由独立 queue timeout 处理。
-            Instant deadline = Instant.now().plusSeconds(budgetDefaults.executionTimeoutSeconds());
+            long deadlineSeconds = budgetDefaults.executionTimeoutSeconds();
+            // 组合任务跨审批恢复时沿用原截止时间，给人工确认留出有界窗口。
+            if (request.writer() != null
+                    && request.writer().path("recommend_dinner").asBoolean(false))
+                deadlineSeconds += Math.min(900, budgetDefaults.waitingUserTimeoutSeconds());
+            Instant deadline = Instant.now().plusSeconds(deadlineSeconds);
             List<V1RunCommand.RecentMessage> recentMessages =
                     store.recentMessages(sessionId).reversed().stream()
                             .map(

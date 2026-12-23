@@ -43,7 +43,10 @@ public final class RouterNode implements RuntimeNode<RouterNode.Route> {
                     new Route(task.intent(), "database_query", "sql_read", false, riskLevel);
             case "record" -> new Route(task.intent(), "food_log_writer", "tool", true, riskLevel);
             case "planning" -> planningRoute(command, task, riskLevel);
-            case "knowledge_qna" -> new Route(task.intent(), null, null, false, riskLevel);
+            case "knowledge_qna" ->
+                    PlannerNode.isMealWorkflow(command)
+                            ? new Route(task.intent(), "knowledge_search", "tool", false, riskLevel)
+                            : new Route(task.intent(), null, null, false, riskLevel);
             default -> throw new IllegalArgumentException("unsupported task intent");
         };
     }

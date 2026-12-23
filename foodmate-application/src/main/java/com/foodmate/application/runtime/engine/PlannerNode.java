@@ -35,8 +35,44 @@ public final class PlannerNode implements RuntimeNode<List<V1IntentTask>> {
                         List.of(),
                         route.riskLevel(),
                         List.of());
-        V1IntentTask.validatePlan(List.of(task));
-        return List.of(task);
+        List<V1IntentTask> tasks = List.of(task);
+        if (isMealWorkflow(context.command())) {
+            tasks =
+                    List.of(
+                            task,
+                            new V1IntentTask(
+                                    "task-2",
+                                    2,
+                                    "查询当天摄入",
+                                    "analysis",
+                                    1.0,
+                                    mapper.createObjectNode(),
+                                    List.of(),
+                                    "low",
+                                    List.of("task-1")),
+                            new V1IntentTask(
+                                    "task-3",
+                                    3,
+                                    "推荐晚餐",
+                                    "knowledge_qna",
+                                    1.0,
+                                    mapper.createObjectNode(),
+                                    List.of(),
+                                    "low",
+                                    List.of("task-2")));
+        }
+        V1IntentTask.validatePlan(tasks);
+        return tasks;
+    }
+
+    /** 只有服务端解析并授权了写入和查询，才允许进入固定的组合计划。 */
+    static boolean isMealWorkflow(V1RunCommand command) {
+        var authorized = command.authorizedContext();
+        JsonNode writer = authorized.foodLogWriterRequest();
+        return authorized.foodLogWriterAuthorized()
+                && authorized.sqlReadRequest() != null
+                && writer != null
+                && writer.path("recommend_dinner").asBoolean(false);
     }
 
     private List<V1IntentTask> recoveredPlan(V1RunCommand.RecoveryContext recovery) {

@@ -88,12 +88,16 @@ public interface RuntimeRecoveryMapper {
     CheckpointFact latestCheckpoint(long runId, String dispatchId);
 
     @Select(
-            "SELECT tool_call_id::text FROM tool_calls WHERE agent_run_id=#{runId} AND status='success' AND is_deleted=FALSE ORDER BY created_at, tool_call_id")
+            "SELECT DISTINCT invocation_id FROM tool_calls WHERE agent_run_id=#{runId} AND status='success' AND is_deleted=FALSE AND invocation_id IS NOT NULL ORDER BY invocation_id")
     List<String> completedInvocationIds(long runId);
 
     @Select(
             """
             SELECT jsonb_build_object(
+                       'schema_version', 'v1',
+                       'run_id', p.payload_json->>'run_id',
+                       'tool_name', COALESCE(p.result_json->>'tool_name', p.payload_json->>'tool_name'),
+                       'confirmation_ref', p.result_json->>'confirmation_ref',
                        'proposal_id', p.proposal_id,
                        'invocation_id', p.payload_json #>> '{payload,invocation_id}',
                        'task_id', p.payload_json->>'task_id',
@@ -114,19 +118,26 @@ public interface RuntimeRecoveryMapper {
             """
             <script>
             SELECT jsonb_build_object(
+                       'schema_version', p.payload_json->>'schema_version',
+                       'proposal_type', p.payload_json->>'proposal_type',
+                       'request_hash', p.request_hash,
                        'proposal_id', p.proposal_id,
                        'task_id', p.payload_json->>'task_id',
                        'tool_name', COALESCE(p.payload_json->>'tool_name',
                            CASE WHEN p.payload_json->>'proposal_type'='sql_read' THEN 'database_query' END),
                        'confirmation_ref', COALESCE(
                            p.result_json->>'confirmation_ref', p.result_json->>'confirmationRef'),
-                       'input', p.payload_json->'input',
+                       'input', CASE WHEN p.result_json #>> '{rows,0,nutrition_preview_key}' IS NOT NULL
+                           THEN (p.payload_json->'input') || jsonb_build_object(
+                               'nutrition_preview_key', p.result_json #>> '{rows,0,nutrition_preview_key}')
+                           ELSE p.payload_json->'input' END,
                        'payload', p.payload_json->'payload'
                    )::text
             FROM runtime_tool_proposal_inbox p
             WHERE p.payload_json->>'run_id'=CAST(#{runId} AS text)
               AND p.status='completed'
               AND p.result_json IS NOT NULL
+              AND p.result_json->>'status'='confirmation_required'
               AND COALESCE(p.result_json->>'confirmation_ref', p.result_json->>'confirmationRef') IN
               <foreach collection="approvalRequestIds" item="approvalId" open="(" separator="," close=")">
                   #{approvalId}

@@ -698,7 +698,15 @@ public class ToolGatewayServiceImpl implements ToolGatewayService {
                             null,
                             (System.nanoTime() - started) / 1_000_000,
                             "proposal:" + proposalId));
-            return result(proposalId, runId, invocationId, "success", null, rows);
+            return result(
+                    proposalId,
+                    runId,
+                    invocationId,
+                    "success",
+                    null,
+                    rows,
+                    Long.toString(approvalId),
+                    toolName);
         } catch (BusinessException exception) {
             String toolErrorCode = exception.details().path("tool_error_code").asText(null);
             String status;

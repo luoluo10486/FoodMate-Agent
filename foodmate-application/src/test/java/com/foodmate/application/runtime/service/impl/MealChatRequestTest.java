@@ -43,6 +43,19 @@ class MealChatRequestTest {
     }
 
     @Test
+    void keepsTheCombinationWhenUserSuppliesMissingAmount() {
+        var first = MealChatRequest.parse("记录早餐吃了燕麦，再查询今天摄入，再推荐晚餐", null, now, mapper);
+        assertTrue(first.writer().path("recommend_dinner").asBoolean());
+        var draft = (com.fasterxml.jackson.databind.node.ObjectNode) first.writer().path("details");
+        draft.put("recommend_dinner", true);
+        var followUp =
+                MealChatRequest.parse("100 克", draft.toString(), now.plusSeconds(86400), mapper);
+        assertTrue(followUp.writer().path("recommend_dinner").asBoolean());
+        assertEquals(first.calorieDate(), followUp.calorieDate());
+        assertEquals(100, followUp.writer().at("/input/items/0/amount").asInt());
+    }
+
+    @Test
     void keepsExplicitGramAmountsForMultipleFoods() {
         var input =
                 MealChatRequest.parse("午餐吃了200克米饭、鸡胸肉150g和西兰花80克。", null, now, mapper)

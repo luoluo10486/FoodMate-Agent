@@ -35,6 +35,8 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.ObjectProvider;
 
 /** Phase 2 固定状态机的工具等待、结果回环和跳过语义测试。 */
@@ -372,6 +374,155 @@ class RuntimeStateMachineTest {
                                     }
                                 })
                         .toList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"completed", "rejected", "query_failed"})
+    void mealWorkflowContinuesOnlyAfterSavedResult(String outcome) throws Exception {
+        ObjectNode body = mapper.valueToTree(command("记录早餐燕麦100克，再查询今天摄入，再推荐晚餐", null));
+        ObjectNode auth = (ObjectNode) body.path("authorized_context");
+        auth.put("food_log_writer_authorized", true);
+        auth.putObject("sql_read_request").put("statement", "SELECT 1");
+        auth.putObject("food_log_writer_request")
+                .put("recommend_dinner", true)
+                .put("daily_target_kcal", 1800)
+                .putObject("input")
+                .put("meal_type", "breakfast");
+
+        var initial = mapper.treeToValue(body, V1RunCommand.class);
+        assertEquals("waiting_result", service.dispatch(initial).status());
+        var preview = proposal();
+        var details =
+                mapper.createObjectNode()
+                        .put("resource_type", "food_log")
+                        .put("operation", "create")
+                        .put("nutrition_preview_key", "preview-42");
+        var previewResult = workflowResult(preview, "confirmation_required", details, "42");
+        assertEquals("waiting_confirmation", service.applyToolResult(previewResult).status());
+        assertEquals(1, proposals().size());
+        assertEquals(
+                "resume",
+                mapper.readTree(published.getLast().body()).at("/payload/execution_mode").asText());
+
+        ObjectNode replay = mapper.valueToTree(preview);
+        replay.put("confirmation_ref", "42");
+        ((ObjectNode) replay.path("input")).put("nutrition_preview_key", "preview-42");
+        JsonNode plan =
+                published.stream()
+                        .filter(row -> row.body().contains("\"event_type\":\"run.tasks_planned\""))
+                        .map(row -> readEvent(row.body()).path("payload"))
+                        .findFirst()
+                        .orElseThrow();
+
+        body.put("dispatch_id", "dsp_recovered").put("attempt", 2);
+        ObjectNode recovery =
+                body.putObject("recovery_context")
+                        .put("previous_dispatch_id", initial.dispatchId())
+                        .put("previous_attempt", 1)
+                        .put("checkpoint_version", 1)
+                        .put("budget_revision", 1);
+        recovery.set("task_plan", plan);
+        recovery.putArray("completed_tool_results").add(mapper.valueToTree(previewResult));
+        if ("rejected".equals(outcome)) {
+            recovery.putArray("rejected_approval_request_ids").add("42");
+            assertEquals(
+                    "completed",
+                    service.dispatch(mapper.treeToValue(body, V1RunCommand.class)).status());
+            assertEquals(1, proposals().size());
+            var rejected = readEvent(published.getLast().body()).path("payload");
+            assertEquals(2, rejected.at("/task_summary/skipped").asInt());
+            assertTrue(rejected.path("answer").asText().contains("已取消保存"));
+            return;
+        }
+        recovery.putArray("confirmed_approval_request_ids").add("42");
+        recovery.putArray("confirmed_tool_proposals").add(replay);
+        assertEquals(
+                "waiting_result",
+                service.dispatch(mapper.treeToValue(body, V1RunCommand.class)).status());
+        var write = proposals().get(1);
+        assertEquals(preview.proposalId() + "_confirmed", write.proposalId());
+        assertEquals(preview.payload().idempotencyKey(), write.payload().idempotencyKey());
+        assertEquals("preview-42", write.input().path("nutrition_preview_key").asText());
+        assertEquals(
+                "waiting_result",
+                service.applyToolResult(
+                                workflowResult(
+                                        write,
+                                        "success",
+                                        mapper.createObjectNode().put("food_log_id", "101"),
+                                        null))
+                        .status());
+        var query = proposals().get(2);
+        assertEquals("database_query", query.toolName());
+        if ("query_failed".equals(outcome)) {
+            assertEquals(
+                    "completed",
+                    service.applyToolResult(
+                                    workflowResult(
+                                            query, "failed", mapper.createObjectNode(), null))
+                            .status());
+            assertEquals(3, proposals().size());
+            var partial = readEvent(published.getLast().body()).path("payload");
+            assertEquals("101", partial.path("food_log_id").asText());
+            assertEquals("partial", partial.path("result_type").asText());
+            assertTrue(partial.path("retry_daily_query").asBoolean());
+            return;
+        }
+        assertEquals(
+                "waiting_result",
+                service.applyToolResult(
+                                workflowResult(
+                                        query,
+                                        "succeeded",
+                                        mapper.createObjectNode()
+                                                .put("calories_kcal", 320)
+                                                .put("item_count", 2)
+                                                .put("matched_count", 2),
+                                        null))
+                        .status());
+        var search = proposals().get(3);
+        assertEquals("knowledge_search", search.toolName());
+        assertEquals(
+                "completed",
+                service.applyToolResult(
+                                workflowResult(
+                                        search,
+                                        "succeeded",
+                                        mapper.createObjectNode().put("citation_id", "citation-1"),
+                                        null))
+                        .status());
+        var completed = readEvent(published.getLast().body()).path("payload");
+        assertEquals("101", completed.path("food_log_id").asText());
+        assertEquals(3, completed.at("/task_summary/completed").asInt());
+        assertTrue(completed.path("answer").asText().contains("320 千卡"));
+        assertTrue(completed.path("answer").asText().contains("晚餐"));
+        assertTrue(completed.path("answer").asText().contains("1480 千卡"));
+    }
+
+    private JsonNode readEvent(String body) {
+        try {
+            return mapper.readTree(body);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private V1ToolResult workflowResult(
+            V1ToolProposal proposal, String status, JsonNode row, String approval) {
+        return new V1ToolResult(
+                "v1",
+                proposal.proposalId(),
+                proposal.requestHash(),
+                proposal.runId(),
+                proposal.payload().invocationId(),
+                status,
+                null,
+                List.of(row),
+                null,
+                proposal.toolName(),
+                approval,
+                proposal.taskId(),
+                false);
     }
 
     @Test

@@ -81,6 +81,24 @@ public final class ExecutionNode implements RuntimeNode<V1ToolProposal> {
                 + invocationId;
     }
 
+    /** 将已确认的饮食提案接回新 dispatch，执行与预览各有收件记录，业务幂等键相同。 */
+    public V1ToolProposal confirmedMeal(V1RunCommand command, V1ToolProposal original) {
+        return new V1ToolProposal(
+                "v1",
+                original.proposalId() + "_confirmed",
+                command.requestHash(),
+                command.runId(),
+                original.proposalType(),
+                false,
+                original.toolName(),
+                original.confirmationRef(),
+                original.input(),
+                original.payload(),
+                command.dispatchId(),
+                command.attempt(),
+                original.taskId());
+    }
+
     /** 将已确认的原始 Proposal 接回新 dispatch，保留其幂等键和 request hash。 */
     public V1ToolProposal replay(V1RunCommand command, V1ToolProposal original, String taskId) {
         return new V1ToolProposal(
@@ -102,6 +120,8 @@ public final class ExecutionNode implements RuntimeNode<V1ToolProposal> {
     private JsonNode input(
             RouterNode.Route route, V1RunCommand command, JsonNode request, String statement) {
         if (request != null && request.has("input")) return request.get("input");
+        if ("knowledge_search".equals(route.toolName()))
+            return mapper.createObjectNode().put("query", "均衡饮食 晚餐 蔬菜 全谷物 蛋白质").put("limit", 3);
         if ("calculator".equals(route.toolName())) {
             String expression = text(request, "expression");
             if (expression == null) expression = command.message().content();

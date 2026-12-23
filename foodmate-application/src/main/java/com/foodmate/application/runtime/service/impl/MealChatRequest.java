@@ -45,11 +45,29 @@ record MealChatRequest(JsonNode writer, LocalDate calorieDate) {
     private static final Pattern TODAY =
             Pattern.compile(
                     "(?:请)?(?:帮我)?(?:查一下|查询|统计一下|统计|看看)?(?:我)?(?:今天|今日)(?:我)?(?:的)?(?:总共|一共|总计|共)?(?:摄入了?|吃了?)?(?:多少)?(?:总)?(?:热量|卡路里|大卡)(?:是?多少|有多少)?[？?]?");
+    private static final Pattern COMBINED =
+            Pattern.compile(
+                    "(.+?)[，,。；;]?(?:然后|再|并|顺便|，|,)(?:帮我)?(?:查一下|查查|查询|看看|统计|分析)(?:今天|今日|当天)(?:的)?(?:总)?(?:摄入(?:量|情况)?|热量|卡路里)(?:多少)?[，,。；;]?(?:然后|再|并|顺便|，|,)(?:帮我)?(?:推荐|建议)(?:一下)?(?:今天的)?晚餐[？?]?");
+    private static final Pattern CALORIE_GOAL =
+            Pattern.compile(
+                    "[，,；;](?:全天|当日|今天|每日)?(?:热量)?目标(?:是|为)?([1-9][0-9]{0,3})(?:千卡|大卡|kcal)$");
     static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     static MealChatRequest parse(
             String message, String previous, Instant now, ObjectMapper mapper) {
         String text = message.replaceAll("\\s+", "").replaceFirst("[。！!]$", "");
+        var goal = CALORIE_GOAL.matcher(text);
+        boolean hasGoal = goal.find();
+        var combined = COMBINED.matcher(hasGoal ? text.substring(0, goal.start()) : text);
+        if (combined.matches()) {
+            MealChatRequest meal =
+                    parse(combined.group(1).replaceFirst("[，,。；;]$", ""), null, now, mapper);
+            if (meal.writer() instanceof ObjectNode writer) {
+                writer.put("recommend_dinner", true);
+                if (hasGoal) writer.put("daily_target_kcal", Integer.parseInt(goal.group(1)));
+                return new MealChatRequest(writer, now.atZone(ZONE).toLocalDate());
+            }
+        }
         if (TODAY.matcher(text).matches()) {
             // 固化用户所在时区的自然日，重试和跨午夜派发仍查询同一天。
             return new MealChatRequest(null, now.atZone(ZONE).toLocalDate());
@@ -139,34 +157,49 @@ record MealChatRequest(JsonNode writer, LocalDate calorieDate) {
                     || draft.path("items").isEmpty()) {
                 return askForMeal(mapper);
             }
+            boolean recommendDinner = draft.path("recommend_dinner").asBoolean(false);
+            int target = draft.path("daily_target_kcal").asInt();
             draft.retain("meal_type", "meal_time", "notes", "items");
-            JsonNode items = draft.path("items");
-            for (JsonNode item : items) {
-                if (!(item instanceof ObjectNode) || !item.hasNonNull("name")) {
-                    return askForMeal(mapper);
-                }
+            MealChatRequest updated = updateAmount(draft, grams, mapper);
+            if (recommendDinner && updated.writer() instanceof ObjectNode writer) {
+                writer.put("recommend_dinner", true);
+                if (target > 0) writer.put("daily_target_kcal", target);
+                var date =
+                        Instant.parse(draft.path("meal_time").asText()).atZone(ZONE).toLocalDate();
+                return new MealChatRequest(writer, date);
             }
-            ObjectNode target = null;
-            for (JsonNode item : items) {
-                if (!item.hasNonNull("amount")) {
-                    target = (ObjectNode) item;
-                    break;
-                }
-            }
-            if (target == null && items.size() == 1) {
-                target = (ObjectNode) items.get(0);
-            }
-            if (target == null) {
-                return ask(mapper, draft, "请重新发送整餐食物和各自的份量。");
-            }
-            if (grams.signum() <= 0) {
-                return ask(mapper, draft, target.path("name").asText() + "吃了多少克？");
-            }
-            target.put("amount", grams).put("unit", "g");
-            return prepareWrite(draft, mapper);
+            return updated;
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("无法读取上一轮饮食草稿", exception);
         }
+    }
+
+    private static MealChatRequest updateAmount(
+            ObjectNode draft, BigDecimal grams, ObjectMapper mapper) {
+        JsonNode items = draft.path("items");
+        for (JsonNode item : items) {
+            if (!(item instanceof ObjectNode) || !item.hasNonNull("name")) {
+                return askForMeal(mapper);
+            }
+        }
+        ObjectNode target = null;
+        for (JsonNode item : items) {
+            if (!item.hasNonNull("amount")) {
+                target = (ObjectNode) item;
+                break;
+            }
+        }
+        if (target == null && items.size() == 1) {
+            target = (ObjectNode) items.get(0);
+        }
+        if (target == null) {
+            return ask(mapper, draft, "请重新发送整餐食物和各自的份量。");
+        }
+        if (grams.signum() <= 0) {
+            return ask(mapper, draft, target.path("name").asText() + "吃了多少克？");
+        }
+        target.put("amount", grams).put("unit", "g");
+        return prepareWrite(draft, mapper);
     }
 
     private static MealChatRequest prepareWrite(ObjectNode input, ObjectMapper mapper) {

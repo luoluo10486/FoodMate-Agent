@@ -170,10 +170,7 @@ public final class RuntimeStateMachine {
                 && writer instanceof ObjectNode draft
                 && draft.hasNonNull("clarification_question")) {
             emit(context, "run.routed", object().put("intent", "record"));
-            emit(
-                    context,
-                    "run.clarification_requested",
-                    draft.deepCopy().put("resource_type", "food_log"));
+            emit(context, "run.clarification_requested", foodClarification(context, draft));
             return finish(context, "waiting_user");
         }
         planner.execute(context);
@@ -231,14 +228,11 @@ public final class RuntimeStateMachine {
             emit(
                     context,
                     "run.clarification_requested",
-                    clarification
-                            .deepCopy()
-                            .put("resource_type", "food_log")
-                            .put("task_id", taskId));
+                    foodClarification(context, clarification).put("task_id", taskId));
             processedResults.put(result.proposalId(), result);
             return finish(context, "waiting_user");
         }
-        if ("confirmation_required".equals(result.status())) {
+        if ("confirmation_required".equals(result.status()) && proposal.confirmationRef() == null) {
             context.taskState(taskId, "waiting_confirmation");
             emit(
                     context,
@@ -259,8 +253,15 @@ public final class RuntimeStateMachine {
                 confirmation.put("resource_type", preview.path("resource_type").asText());
                 confirmation.put("operation", preview.path("operation").asText());
                 confirmation.set("details", preview);
-                if (context.tasks().size() == 1 && "food_log_writer".equals(proposal.toolName()))
-                    confirmation.put("execution_mode", "direct");
+                if ("food_log_writer".equals(proposal.toolName())) {
+                    String mode =
+                            PlannerNode.isMealWorkflow(context.command())
+                                    ? "resume"
+                                    : context.tasks().size() == 1 ? "direct" : null;
+                    if (mode != null) confirmation.put("execution_mode", mode);
+                    if ("resume".equals(mode) && preview instanceof ObjectNode details)
+                        confirmation.set("details", copyMealGoal(context, details.deepCopy()));
+                }
             }
             emit(context, "run.clarification_requested", confirmation);
             if (confirmation.has("execution_mode")) {
@@ -345,6 +346,26 @@ public final class RuntimeStateMachine {
                 command.runId(), command.dispatchId(), command.attempt(), "cancelled");
     }
 
+    private ObjectNode foodClarification(RuntimeExecutionContext context, ObjectNode question) {
+        ObjectNode payload = question.deepCopy().put("resource_type", "food_log");
+        if (PlannerNode.isMealWorkflow(context.command())
+                && payload.get("details") instanceof ObjectNode draft) copyMealGoal(context, draft);
+
+        return payload;
+    }
+
+    private ObjectNode copyMealGoal(RuntimeExecutionContext context, ObjectNode draft) {
+        draft.put("recommend_dinner", true);
+        int target =
+                context.command()
+                        .authorizedContext()
+                        .foodLogWriterRequest()
+                        .path("daily_target_kcal")
+                        .asInt();
+        if (target > 0) draft.put("daily_target_kcal", target);
+        return draft;
+    }
+
     private void restoreRecovery(RuntimeExecutionContext context) {
         V1RunCommand.RecoveryContext recovery = context.command().recoveryContext();
         if (recovery == null) return;
@@ -384,6 +405,18 @@ public final class RuntimeStateMachine {
         }
         for (V1ToolResult result : recovery.completedToolResults()) {
             validateResult(result);
+            if ("confirmation_required".equals(result.status())) {
+                // 预览是等待点。恢复后只能由已确认提案执行，或由拒绝事实终止依赖任务。
+                if (result.taskId() != null
+                        && result.confirmationRef() != null
+                        && !"completed".equals(context.taskState(result.taskId()))) {
+                    context.taskState(result.taskId(), "waiting_confirmation");
+                    context.confirmationRef(result.taskId(), result.confirmationRef());
+                    if (recovery.rejectedApprovalRequestIds().contains(result.confirmationRef()))
+                        context.rejectTask(result.taskId());
+                }
+                continue;
+            }
             context.addResult(result);
             if (result.taskId() != null && !result.taskId().isBlank())
                 context.taskState(result.taskId(), terminalState(result.status()));
@@ -397,7 +430,10 @@ public final class RuntimeStateMachine {
                 if (!recovery.confirmedApprovalRequestIds().contains(original.confirmationRef()))
                     throw new IllegalArgumentException("confirmed proposal is not approved");
                 context.recoveredProposal(
-                        taskId, execution.replay(context.command(), original, taskId));
+                        taskId,
+                        PlannerNode.isMealWorkflow(context.command())
+                                ? execution.confirmedMeal(context.command(), original)
+                                : execution.replay(context.command(), original, taskId));
             } catch (JsonProcessingException | IllegalArgumentException exception) {
                 throw new RuntimeException(
                         "RECOVERY_CONTEXT_INVALID", "confirmed tool proposal is invalid");
@@ -406,7 +442,10 @@ public final class RuntimeStateMachine {
     }
 
     private void applyModelPlan(RuntimeExecutionContext context) {
-        if (modelNodes == null || hasRecoveredPlan(context.command())) return;
+        // 保留固定依赖关系，模型不得改写写入与查询的先后顺序。
+        if (modelNodes == null
+                || hasRecoveredPlan(context.command())
+                || PlannerNode.isMealWorkflow(context.command())) return;
         RuntimeModelNodeService.ModelResult<List<V1IntentTask>> result =
                 modelNodes.plan(context.command(), context.tasks(), context.modelTotals());
         context.modelTotals(result.invocation().totals());
@@ -557,7 +596,10 @@ public final class RuntimeStateMachine {
                     || ("waiting_confirmation".equals(state)
                             && context.recoveredProposal(task.taskId()) != null))) continue;
             if (task.dependsOn().stream()
-                    .allMatch(dependency -> "completed".equals(context.taskState(dependency))))
+                    .allMatch(
+                            dependency ->
+                                    Set.of("completed", "failed", "skipped")
+                                            .contains(context.taskState(dependency))))
                 return task.taskId();
         }
         return null;
@@ -1046,7 +1088,15 @@ public final class RuntimeStateMachine {
         long completed = context.taskStates().values().stream().filter("completed"::equals).count();
         long failed = context.taskStates().values().stream().filter("failed"::equals).count();
         long skipped = context.taskStates().values().stream().filter("skipped"::equals).count();
-        payload.put("result_type", failed > 0 ? "failed" : skipped > 0 ? "partial" : "normal");
+        boolean mealWorkflow = PlannerNode.isMealWorkflow(context.command());
+        payload.put(
+                "result_type",
+                failed > 0 && (!mealWorkflow || completed == 0)
+                        ? "failed"
+                        : failed > 0 || skipped > 0 ? "partial" : "normal");
+        if (mealWorkflow) {
+            composer.addMealFacts(context, payload);
+        }
         ObjectNode summary = payload.putObject("task_summary");
         summary.put("total", context.tasks().size());
         summary.put("completed", completed);
@@ -1083,11 +1133,14 @@ public final class RuntimeStateMachine {
 
     private String answer(RuntimeExecutionContext context, V1ToolResult latest) {
         String deterministic =
-                latest == null && context.results().isEmpty()
+                latest == null
+                                && context.results().isEmpty()
+                                && !PlannerNode.isMealWorkflow(context.command())
                         ? SIMPLE_ANSWER
                         : composer.execute(context).value().path("answer").asText();
         // 数值和缺失条目直接来自只读汇总，避免模型二次改写统计口径。
         if (modelNodes == null
+                || PlannerNode.isMealWorkflow(context.command())
                 || context.results().values().stream().anyMatch(ComposerNode::isDailySummary))
             return deterministic;
         RuntimeModelNodeService.ModelResult<String> result =
@@ -1105,7 +1158,7 @@ public final class RuntimeStateMachine {
         Instant startedAt = Instant.now();
         boolean success = context.taskStates().values().stream().allMatch("completed"::equals);
         ObjectNode payload;
-        if (modelNodes == null) {
+        if (modelNodes == null || PlannerNode.isMealWorkflow(context.command())) {
             payload =
                     object().put("eval_result", success ? "pass" : "degrade")
                             .put(

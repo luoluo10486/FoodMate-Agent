@@ -359,6 +359,8 @@ public class ApprovalServiceImpl implements ApprovalService {
             JsonNode parameters,
             boolean[] businessAttempted) {
         ApprovalRequestRepository.ApprovalSnapshot approval = require(userId, approvalRequestId);
+        if (expectedAgentRunId == null && hasExecutionMode(approval, "resume"))
+            throw new BusinessException(ErrorCode.CONFLICT, "该提案由 Agent 接续执行，请查看当前任务进度");
         if (expectedAgentRunId != null && !expectedAgentRunId.equals(approval.agentRunId()))
             throw new BusinessException(ErrorCode.FORBIDDEN, "确认请求不属于当前 AgentRun");
         if (expectedIdempotencyKey != null
@@ -488,7 +490,9 @@ public class ApprovalServiceImpl implements ApprovalService {
                 "approval.execute",
                 approval.parametersDigest(),
                 approval.idempotencyKey() + ":execute");
-        completeAgentWrite(approval, resourceId, secondaryResourceId, true);
+        // 工具执行的事务完成后由 Result 推进 Run，避免提前发布终态阻断依赖任务。
+        if (expectedAgentRunId == null || !hasExecutionMode(approval, "resume"))
+            completeAgentWrite(approval, resourceId, secondaryResourceId, true);
         return new ExecuteView(
                 approvalRequestId,
                 approval.operation(),
@@ -756,21 +760,24 @@ public class ApprovalServiceImpl implements ApprovalService {
         }
         if (confirmed.isEmpty() && rejected.isEmpty()) return false;
         // 单餐卡片通过 confirm → execute 完成。再恢复 dispatch 会与页面争用同一提案。
-        if (approvals.size() == 1 && isDirectFoodApproval(current)) return false;
+        if (approvals.size() == 1 && hasExecutionMode(current, "direct")) return false;
         // 恢复服务会在同一事务内再次核对 active dispatch 和 checkpoint，失败则回滚确认事实。
         runtimeRecovery.recoverFromPersistedCheckpoint(
                 userId, current.agentRunId(), confirmed, rejected);
         return true;
     }
 
-    private boolean isDirectFoodApproval(ApprovalRequestRepository.ApprovalSnapshot approval) {
-        if (runtimeEvents == null || !"food_log".equals(approval.resourceType())) return false;
+    private boolean hasExecutionMode(
+            ApprovalRequestRepository.ApprovalSnapshot approval, String mode) {
+        if (runtimeEvents == null
+                || approval.agentRunId() == null
+                || !"food_log".equals(approval.resourceType())) return false;
         String id = Long.toString(approval.approvalRequestId());
         for (var event : runtimeEvents.events(approval.agentRunId().toString()).reversed()) {
             if (!"run.clarification_requested".equals(event.eventType())) continue;
             JsonNode payload = event.payload();
-            return "direct".equals(payload.path("execution_mode").asText())
-                    && id.equals(payload.path("approval_request_id").asText());
+            if (id.equals(payload.path("approval_request_id").asText()))
+                return mode.equals(payload.path("execution_mode").asText());
         }
         return false;
     }
