@@ -26,3 +26,6 @@ __pycache__/
 # Local M1-4 process diagnostics
 java-m14.err
 legacy-m14-run.err
+
+# Local task temporary files
+.temp/
